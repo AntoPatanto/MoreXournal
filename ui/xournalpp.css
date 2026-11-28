@@ -1436,7 +1436,14 @@ window.mx-prefs-window .titlebar.mx-prefs-titlebar:backdrop {
 	border-radius: 0 0 0 12px;
 }
 
-/* Square off corners when maximized, tiled or fullscreen */
+/* Square off corners when maximized, tiled or fullscreen, and without a compositor (.solid-csd cannot clip them) */
+window.mx-prefs-window.solid-csd,
+window.mx-prefs-window.solid-csd decoration,
+window.mx-prefs-window.solid-csd .titlebar.mx-prefs-titlebar,
+window.mx-prefs-window.solid-csd .mx-prefs-titlebar-left,
+window.mx-prefs-window.solid-csd .mx-prefs-titlebar-right,
+window.mx-prefs-window.solid-csd .mx-prefs-sidebar,
+window.mx-prefs-window.solid-csd .mx-prefs-footer,
 window.mx-prefs-window.maximized,
 window.mx-prefs-window.tiled,
 window.mx-prefs-window.tiled-top,
