@@ -15,6 +15,8 @@
         <property name="can-focus">False</property>
         <property name="hexpand">True</property>
         <property name="xalign">0</property>
+        <property name="ellipsize">end</property>
+        <property name="max-width-chars">40</property>
       </object>
       <packing>
         <property name="expand">False</property>
