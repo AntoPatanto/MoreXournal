@@ -244,29 +244,38 @@ SettingsDialog::SettingsDialog(GladeSearchpath* gladeSearchPath, Settings* setti
                      this);
     g_signal_connect_swapped(searchEntry, "search-changed",
                              G_CALLBACK(+[](SettingsDialog* self) { self->onSearchChanged(); }), this);
+    // GtkSearchEntry consumes Escape via its stop-search binding before key-press-event _after runs.
+    g_signal_connect_swapped(searchEntry, "stop-search",
+                             G_CALLBACK(+[](SettingsDialog* self) { self->handleEscape(); }), this);
 
-    // Keyboard shortcuts: Ctrl+F focuses search; Esc clears search or closes dialog
+    // Primary+F (Ctrl+F on Linux/Windows, Cmd+F on macOS) focuses search even from inside text entries.
     g_signal_connect(window.get(), "key-press-event",
-                     G_CALLBACK(+[](GtkWidget*, GdkEventKey* event, gpointer data) -> gboolean {
+                     G_CALLBACK(+[](GtkWidget* widget, GdkEventKey* event, gpointer data) -> gboolean {
                          auto* self = static_cast<SettingsDialog*>(data);
-                         if ((event->state & GDK_CONTROL_MASK) != 0 &&
+                         GdkKeymap* keymap = gdk_keymap_get_for_display(gtk_widget_get_display(widget));
+                         const GdkModifierType primaryAccel =
+                                 keymap ? gdk_keymap_get_modifier_mask(keymap, GDK_MODIFIER_INTENT_PRIMARY_ACCELERATOR)
+                                        : GDK_CONTROL_MASK;
+                         if ((event->state & primaryAccel) != 0 &&
                              (event->keyval == GDK_KEY_f || event->keyval == GDK_KEY_F)) {
                              gtk_widget_grab_focus(GTK_WIDGET(self->searchEntry));
                              gtk_editable_select_region(GTK_EDITABLE(self->searchEntry), 0, -1);
                              return TRUE;
                          }
-                         if (event->keyval == GDK_KEY_Escape) {
-                             const char* txt = gtk_entry_get_text(GTK_ENTRY(self->searchEntry));
-                             if (txt && *txt) {
-                                 gtk_entry_set_text(GTK_ENTRY(self->searchEntry), "");
-                                 return TRUE;
-                             }
-                             gtk_window_close(self->window.get());
-                             return TRUE;
-                         }
                          return FALSE;
                      }),
                      this);
+
+    // Connect after the default handler so open popovers and focused children consume Escape first.
+    g_signal_connect_after(window.get(), "key-press-event",
+                           G_CALLBACK(+[](GtkWidget*, GdkEventKey* event, gpointer data) -> gboolean {
+                               if (event->keyval == GDK_KEY_Escape) {
+                                   static_cast<SettingsDialog*>(data)->handleEscape();
+                                   return TRUE;
+                               }
+                               return FALSE;
+                           }),
+                           this);
 
     // Control dependency signals
     g_signal_connect(GTK_RANGE(getWidget("zoomCallibSlider")), "value-changed",
@@ -2006,6 +2015,15 @@ void SettingsDialog::onNavRowSelected(GtkListBoxRow* row) {
     }
 
     gtk_stack_set_visible_child_name(contentStack, activePageId.c_str());
+}
+
+void SettingsDialog::handleEscape() {
+    const char* txt = gtk_entry_get_text(GTK_ENTRY(searchEntry));
+    if (txt && *txt) {
+        gtk_entry_set_text(GTK_ENTRY(searchEntry), "");
+        return;
+    }
+    gtk_window_close(window.get());
 }
 
 void SettingsDialog::onSearchChanged() {
