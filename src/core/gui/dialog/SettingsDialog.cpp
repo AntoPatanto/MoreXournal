@@ -220,7 +220,13 @@ SettingsDialog::SettingsDialog(GladeSearchpath* gladeSearchPath, Settings* setti
 
     capSettingsDialogDefaultSize(this->window.get(), this->control ? this->control->getGtkWindow() : nullptr);
 
-    // Footer Save / Cancel and titlebar Close
+    // Footer Save / Cancel and (on non-macOS) custom CSD titlebar
+#ifndef __APPLE__
+    gtk_window_set_titlebar(this->window.get(), builder.get("prefsTitlebar"));
+#else
+    // GTK Quartz keeps the native macOS title bar; drop the unused custom titlebar so CSD stays off.
+    gtk_widget_destroy(builder.get("prefsTitlebar"));
+#endif
     GtkWidget* btOk = builder.get("btOk");
     gtk_window_set_default(this->window.get(), btOk);
     g_signal_connect_swapped(btOk, "clicked", G_CALLBACK(+[](SettingsDialog* self) {
@@ -230,7 +236,9 @@ SettingsDialog::SettingsDialog(GladeSearchpath* gladeSearchPath, Settings* setti
                              }),
                              this);
     g_signal_connect_swapped(builder.get("btCancel"), "clicked", G_CALLBACK(gtk_window_close), window.get());
+#ifndef __APPLE__
     g_signal_connect_swapped(builder.get("btClose"), "clicked", G_CALLBACK(gtk_window_close), window.get());
+#endif
 
     // Navigation and search
     g_signal_connect(navList, "row-selected", G_CALLBACK(+[](GtkListBox*, GtkListBoxRow* row, gpointer self) {
@@ -249,22 +257,22 @@ SettingsDialog::SettingsDialog(GladeSearchpath* gladeSearchPath, Settings* setti
                              G_CALLBACK(+[](SettingsDialog* self) { self->handleEscape(); }), this);
 
     // Primary+F (Ctrl+F on Linux/Windows, Cmd+F on macOS) focuses search even from inside text entries.
-    g_signal_connect(window.get(), "key-press-event",
-                     G_CALLBACK(+[](GtkWidget* widget, GdkEventKey* event, gpointer data) -> gboolean {
-                         auto* self = static_cast<SettingsDialog*>(data);
-                         GdkKeymap* keymap = gdk_keymap_get_for_display(gtk_widget_get_display(widget));
-                         const GdkModifierType primaryAccel =
-                                 keymap ? gdk_keymap_get_modifier_mask(keymap, GDK_MODIFIER_INTENT_PRIMARY_ACCELERATOR)
-                                        : GDK_CONTROL_MASK;
-                         if ((event->state & primaryAccel) != 0 &&
-                             (event->keyval == GDK_KEY_f || event->keyval == GDK_KEY_F)) {
-                             gtk_widget_grab_focus(GTK_WIDGET(self->searchEntry));
-                             gtk_editable_select_region(GTK_EDITABLE(self->searchEntry), 0, -1);
-                             return TRUE;
-                         }
-                         return FALSE;
-                     }),
-                     this);
+    g_signal_connect(
+            window.get(), "key-press-event",
+            G_CALLBACK(+[](GtkWidget* widget, GdkEventKey* event, gpointer data) -> gboolean {
+                auto* self = static_cast<SettingsDialog*>(data);
+                GdkKeymap* keymap = gdk_keymap_get_for_display(gtk_widget_get_display(widget));
+                const GdkModifierType primaryAccel =
+                        keymap ? gdk_keymap_get_modifier_mask(keymap, GDK_MODIFIER_INTENT_PRIMARY_ACCELERATOR) :
+                                 GDK_CONTROL_MASK;
+                if ((event->state & primaryAccel) != 0 && (event->keyval == GDK_KEY_f || event->keyval == GDK_KEY_F)) {
+                    gtk_widget_grab_focus(GTK_WIDGET(self->searchEntry));
+                    gtk_editable_select_region(GTK_EDITABLE(self->searchEntry), 0, -1);
+                    return TRUE;
+                }
+                return FALSE;
+            }),
+            this);
 
     // Connect after the default handler so open popovers and focused children consume Escape first.
     g_signal_connect_after(window.get(), "key-press-event",
