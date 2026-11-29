@@ -85,11 +85,17 @@ void capSettingsDialogDefaultSize(GtkWindow* dialog, GtkWindow* parent) {
     gtk_window_set_default_size(dialog, width, height);
 }
 
-void updateCenteredMargins(GtkWidget* scroller, GtkAllocation* alloc, gpointer pageBoxPtr) {
+void updateCenteredMargins(GtkWidget* /*viewport*/, GtkAllocation* alloc, gpointer pageBoxPtr) {
     auto* pageBox = GTK_WIDGET(pageBoxPtr);
     constexpr int MAX_CONTENT_WIDTH = 640;
     constexpr int MIN_SIDE_MARGIN = 24;
-    const int sideMargin = std::max(MIN_SIDE_MARGIN, (alloc->width - MAX_CONTENT_WIDTH) / 2);
+    // Center against the content's own minimum width when it is wider than 640 px (e.g. the Advanced page in some
+    // languages). Otherwise the margins add to the minimum width, the window grows, and this runs again forever.
+    int minWidth = 0;
+    gtk_widget_get_preferred_width(pageBox, &minWidth, nullptr);
+    const int innerMinWidth = minWidth - gtk_widget_get_margin_start(pageBox) - gtk_widget_get_margin_end(pageBox);
+    const int contentWidth = std::max(MAX_CONTENT_WIDTH, innerMinWidth);
+    const int sideMargin = std::max(MIN_SIDE_MARGIN, (alloc->width - contentWidth) / 2);
     if (gtk_widget_get_margin_start(pageBox) != sideMargin) {
         gtk_widget_set_margin_start(pageBox, sideMargin);
         gtk_widget_set_margin_end(pageBox, sideMargin);
@@ -490,7 +496,9 @@ SettingsDialog::PageInfo& SettingsDialog::addPage(const char* id, const char* ti
     }
 
     gtk_container_add(GTK_CONTAINER(scroller), contentBox);
-    g_signal_connect(scroller, "size-allocate", G_CALLBACK(updateCenteredMargins), contentBox);
+    // The viewport's width excludes a non-overlay scrollbar, which would otherwise feed back into the margins
+    g_signal_connect(gtk_bin_get_child(GTK_BIN(scroller)), "size-allocate", G_CALLBACK(updateCenteredMargins),
+                     contentBox);
     gtk_stack_add_named(contentStack, scroller, id);
 
     info.scroller = GTK_SCROLLED_WINDOW(scroller);
@@ -2001,7 +2009,9 @@ void SettingsDialog::buildSearchResultsPage() {
     gtk_widget_set_valign(contentBox, GTK_ALIGN_START);
 
     gtk_container_add(GTK_CONTAINER(scroller), contentBox);
-    g_signal_connect(scroller, "size-allocate", G_CALLBACK(updateCenteredMargins), contentBox);
+    // The viewport's width excludes a non-overlay scrollbar, which would otherwise feed back into the margins
+    g_signal_connect(gtk_bin_get_child(GTK_BIN(scroller)), "size-allocate", G_CALLBACK(updateCenteredMargins),
+                     contentBox);
     gtk_stack_add_named(contentStack, scroller, "__search__");
     searchResultsBox = GTK_BOX(contentBox);
 }
