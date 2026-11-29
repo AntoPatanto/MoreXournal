@@ -118,9 +118,8 @@ auto postJsonToServer(uint16_t port, const std::string& token, const std::string
     GOutputStream* out = g_io_stream_get_output_stream(G_IO_STREAM(conn));
     gsize written = 0;
     if (!g_output_stream_write_all(out, wire.data(), wire.size(), &written, nullptr, &err)) {
-        res.connected = false;
+        res.errorDetail = std::string("Lost the connection to MoreXournal: ") + (err ? err->message : "write failed");
         if (err) {
-            res.errorDetail = err->message;
             g_error_free(err);
         }
         g_object_unref(conn);
@@ -135,9 +134,9 @@ auto postJsonToServer(uint16_t port, const std::string& token, const std::string
     for (;;) {
         gssize n = g_input_stream_read(in, buf, sizeof(buf), nullptr, &err);
         if (n < 0) {
-            res.connected = false;
+            res.errorDetail =
+                    std::string("Lost the connection to MoreXournal: ") + (err ? err->message : "read failed");
             if (err) {
-                res.errorDetail = err->message;
                 g_error_free(err);
             }
             g_object_unref(conn);
