@@ -46,6 +46,13 @@ auto getRecentDisplayLabel(const GtkRecentInfo* info) -> std::string {
         label = gtk_recent_info_get_display_name(const_cast<GtkRecentInfo*>(info));
     }
 
+    // A file name that isn't valid UTF-8 would make GMenu reject the label
+    if (!g_utf8_validate(label.c_str(), -1, nullptr)) {
+        gchar* valid = g_utf8_make_valid(label.c_str(), -1);
+        label = valid;
+        g_free(valid);
+    }
+
     // escape underscore
     StringUtils::replaceAllChars(label, {replace_pair('_', "__")});
     return label;
