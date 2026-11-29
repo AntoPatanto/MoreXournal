@@ -119,7 +119,10 @@ To turn it on, open **Preferences → AI assistants**, toggle **Allow AI assista
   ```json
   "morexournal": {
     "command": "<path-to-morexournal-mcp>",
-    "args": ["--port", "47615", "--token", "<token>"]
+    "args": ["--port", "47615"],
+    "env": {
+      "MOREXOURNAL_MCP_TOKEN": "<token>"
+    }
   }
   ```
 

@@ -115,4 +115,104 @@ auto isValidTokenFormat(std::string_view token) -> bool {
     return true;
 }
 
+auto redactMcpTokenInSettingsXml(std::string_view xml) -> std::string {
+    std::string out;
+    out.reserve(xml.size());
+
+    auto isSpace = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+
+    size_t cursor = 0;
+    while (cursor < xml.size()) {
+        size_t tagStart = xml.find("<property", cursor);
+        if (tagStart == std::string_view::npos) {
+            out.append(xml.substr(cursor));
+            break;
+        }
+        if (tagStart + 9 >= xml.size() || !isSpace(xml[tagStart + 9])) {
+            out.append(xml.substr(cursor, tagStart + 9 - cursor));
+            cursor = tagStart + 9;
+            continue;
+        }
+
+        // Find end of this XML start/empty tag while respecting quoted attribute values
+        size_t pos = tagStart + 9;
+        char quote = '\0';
+        size_t tagEnd = std::string_view::npos;
+        while (pos < xml.size()) {
+            char c = xml[pos];
+            if (quote != '\0') {
+                if (c == quote) {
+                    quote = '\0';
+                }
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '>') {
+                tagEnd = pos;
+                break;
+            }
+            ++pos;
+        }
+        if (tagEnd == std::string_view::npos) {
+            out.append(xml.substr(cursor));
+            break;
+        }
+
+        // Parse attributes inside <property ...>
+        bool isMcpToken = false;
+        size_t valStart = std::string_view::npos;
+        size_t valEnd = std::string_view::npos;
+
+        size_t p = tagStart + 9;
+        while (p < tagEnd) {
+            while (p < tagEnd && (isSpace(xml[p]) || xml[p] == '/')) {
+                ++p;
+            }
+            size_t attrNameStart = p;
+            while (p < tagEnd && !isSpace(xml[p]) && xml[p] != '=' && xml[p] != '/') {
+                ++p;
+            }
+            std::string_view attrName = xml.substr(attrNameStart, p - attrNameStart);
+            while (p < tagEnd && isSpace(xml[p])) {
+                ++p;
+            }
+            if (p >= tagEnd || xml[p] != '=') {
+                continue;
+            }
+            ++p;
+            while (p < tagEnd && isSpace(xml[p])) {
+                ++p;
+            }
+            if (p >= tagEnd || (xml[p] != '"' && xml[p] != '\'')) {
+                continue;
+            }
+            char q = xml[p++];
+            size_t vStart = p;
+            while (p < tagEnd && xml[p] != q) {
+                ++p;
+            }
+            size_t vEnd = p;
+            if (p < tagEnd) {
+                ++p;
+            }
+            if (attrName == "name" && xml.substr(vStart, vEnd - vStart) == "mcpToken") {
+                isMcpToken = true;
+            } else if (attrName == "value") {
+                valStart = vStart;
+                valEnd = vEnd;
+            }
+        }
+
+        if (isMcpToken && valStart != std::string_view::npos) {
+            out.append(xml.substr(cursor, valStart - cursor));
+            out.append("REDACTED");
+            out.append(xml.substr(valEnd, tagEnd + 1 - valEnd));
+        } else {
+            out.append(xml.substr(cursor, tagEnd + 1 - cursor));
+        }
+        cursor = tagEnd + 1;
+    }
+
+    return out;
+}
+
 }  // namespace xoj::mcp

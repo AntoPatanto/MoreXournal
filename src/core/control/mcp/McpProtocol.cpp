@@ -529,4 +529,30 @@ auto dispatchMcpRequest(const HttpRequest& req, const ToolCallHandler& toolHandl
     return outcome;
 }
 
+auto buildClaudeDesktopSnippet(std::string_view command, const std::vector<std::string>& prefixArgs, int port,
+                               std::string_view token) -> std::string {
+    const auto dumpStr = [](std::string_view s) {
+        return nlohmann::json(s).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    };
+
+    std::string argsJson = "[";
+    bool first = true;
+    auto appendArg = [&](std::string_view arg) {
+        if (!first) {
+            argsJson += ", ";
+        }
+        first = false;
+        argsJson += dumpStr(arg);
+    };
+    for (const auto& arg: prefixArgs) {
+        appendArg(arg);
+    }
+    appendArg("--port");
+    appendArg(std::to_string(port));
+    argsJson += "]";
+
+    return "\"morexournal\": {\n  \"command\": " + dumpStr(command) + ",\n  \"args\": " + argsJson +
+           ",\n  \"env\": {\n    \"MOREXOURNAL_MCP_TOKEN\": " + dumpStr(token) + "\n  }\n}";
+}
+
 }  // namespace xoj::mcp

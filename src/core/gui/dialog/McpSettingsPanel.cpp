@@ -2,15 +2,17 @@
 
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <string>
 #include <utility>
-
-#include <nlohmann/json.hpp>
+#include <vector>
 
 #include "control/Control.h"
+#include "control/mcp/McpProtocol.h"
 #include "control/mcp/McpServer.h"
 #include "control/mcp/McpToken.h"
 #include "control/settings/Settings.h"
+#include "util/GtkUtil.h"
 #include "util/PathUtil.h"
 #include "util/StringUtils.h"
 #include "util/gtk4_helper.h"
@@ -64,6 +66,8 @@ GtkWidget* makeSectionCaption(const char* text) {
 
 McpSettingsPanel::McpSettingsPanel(Control* control): control(control) {
     rootBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 20);
+    // Released in the destructor, which disconnects signals whichever of the panel and the window goes first.
+    g_object_ref_sink(rootBox);
 
     // Section 1: AI assistants
     GtkWidget* connectSection = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -121,15 +125,11 @@ GtkWidget* McpSettingsPanel::getTargetWidget(const char* id) const {
 McpSettingsPanel::~McpSettingsPanel() {
     clientRefreshTimer.cancel();
     copiedHideTimer.cancel();
-    // SettingsDialog destroys this panel before its window, and destroying the window can still emit notify
-    // signals (a GtkStack changes its visible child while its children are removed). Disconnect every handler
-    // bound to this object so none of them runs on a freed panel.
-    for (gpointer widget: {static_cast<gpointer>(enabledSwitch), static_cast<gpointer>(allowEditsSwitch),
-                           static_cast<gpointer>(showTokenBtn), static_cast<gpointer>(setupStack)}) {
-        if (widget) {
-            g_signal_handlers_disconnect_by_data(widget, this);
-        }
-    }
+    // SettingsDialog destroys this panel before its window, and destroying the window can still emit signals
+    // (a GtkStack changes its visible child while its children are removed). Disconnect every handler in the
+    // widget tree bound to this object so none of them runs on a freed panel.
+    xoj::util::gtk::disconnectTree(rootBox, this);
+    g_object_unref(rootBox);
 }
 
 GtkWidget* McpSettingsPanel::buildMainSwitchesGroup() {
@@ -338,7 +338,7 @@ void McpSettingsPanel::onEnabledSwitched() {
         return;
     }
     mcpEnabled = gtk_switch_get_active(enabledSwitch) != FALSE;
-    if (mcpEnabled && pendingToken.empty()) {
+    if (mcpEnabled && !xoj::mcp::isValidTokenFormat(pendingToken)) {
         pendingToken = xoj::mcp::generateToken();
     }
     if (!mcpEnabled) {
@@ -361,6 +361,7 @@ void McpSettingsPanel::onAllowEditsSwitched() {
 void McpSettingsPanel::onToggleShowToken() {
     tokenVisible = !tokenVisible;
     updateTokenDisplay();
+    updateSetupCommand();
 }
 
 void McpSettingsPanel::onGenerateNewToken() {
@@ -386,7 +387,7 @@ void McpSettingsPanel::onSetupTabChanged() {
 }
 
 void McpSettingsPanel::onCopyCommand() {
-    std::string snippet = buildCurrentSnippet();
+    std::string snippet = buildCurrentSnippet(true);
     GtkClipboard* clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
     if (clipboard) {
         gtk_clipboard_set_text(clipboard, snippet.c_str(), static_cast<gint>(snippet.size()));
@@ -468,7 +469,7 @@ void McpSettingsPanel::updateSetupCommand() {
             break;
     }
 
-    std::string snippet = buildCurrentSnippet();
+    std::string snippet = buildCurrentSnippet(tokenVisible);
     gtk_label_set_text(commandLabel, snippet.c_str());
 }
 
@@ -516,9 +517,9 @@ std::string McpSettingsPanel::resolveBridgeExecutablePath() {
     return std::string(char_cast(bridgePath.u8string().c_str()));
 }
 
-std::string McpSettingsPanel::buildCurrentSnippet() const {
+std::string McpSettingsPanel::buildCurrentSnippet(bool includeSecret) const {
     const std::string portStr = std::to_string(mcpPort);
-    const std::string tokenStr = pendingToken.empty() ? "<token>" : pendingToken;
+    const std::string tokenStr = (includeSecret && !pendingToken.empty()) ? pendingToken : "<token>";
     const std::string url = "http://127.0.0.1:" + portStr + "/mcp";
 
     switch (activeTab) {
@@ -530,12 +531,15 @@ std::string McpSettingsPanel::buildCurrentSnippet() const {
             return "[mcp_servers.morexournal]\nurl = \"" + url + "\"\nhttp_headers = { Authorization = \"Bearer " +
                    tokenStr + "\" }";
         case SetupTab::CLAUDE_DESKTOP: {
-            const std::string bridge = resolveBridgeExecutablePath();
-            // nlohmann::json::dump() handles JSON string escaping (including backslashes on Windows).
-            const std::string escapedCmd = nlohmann::json(bridge).dump();
-            const std::string escapedToken = nlohmann::json(tokenStr).dump();
-            return "\"morexournal\": {\n  \"command\": " + escapedCmd + ",\n  \"args\": [\"--port\", \"" + portStr +
-                   "\", \"--token\", " + escapedToken + "]\n}";
+            std::string cmd;
+            std::vector<std::string> prefixArgs;
+            if (const char* appImage = std::getenv("APPIMAGE"); appImage != nullptr && *appImage != '\0') {
+                cmd = appImage;
+                prefixArgs.emplace_back("--mcp-bridge");
+            } else {
+                cmd = resolveBridgeExecutablePath();
+            }
+            return xoj::mcp::buildClaudeDesktopSnippet(cmd, prefixArgs, mcpPort, tokenStr);
         }
     }
     return {};

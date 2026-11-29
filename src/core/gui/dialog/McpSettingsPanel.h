@@ -51,7 +51,7 @@ private:
     void updateSetupCommand();
     void refreshConnectedClients();
 
-    std::string buildCurrentSnippet() const;
+    std::string buildCurrentSnippet(bool includeSecret) const;
     static std::string resolveBridgeExecutablePath();
 
     Control* control = nullptr;

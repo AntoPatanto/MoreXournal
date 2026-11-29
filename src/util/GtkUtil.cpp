@@ -100,6 +100,16 @@ std::optional<double> getWidgetDPI(GtkWidget* w) {
     return std::nullopt;
 }
 
+void disconnectTree(GtkWidget* w, gpointer data) {
+    if (!w) {
+        return;
+    }
+    g_signal_handlers_disconnect_by_data(w, data);
+    if (GTK_IS_CONTAINER(w)) {
+        gtk_container_forall(GTK_CONTAINER(w), +[](GtkWidget* child, gpointer d) { disconnectTree(child, d); }, data);
+    }
+}
+
 
 #if GTK_MAJOR_VERSION == 3
 void setRadioButtonActionName(GtkRadioButton* btn, const char* actionNamespace, const char* actionName) {

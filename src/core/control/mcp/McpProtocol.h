@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -49,5 +50,9 @@ auto buildToolListJson() -> nlohmann::json;
 /// Dispatch a validated POST /mcp HTTP request through JSON-RPC 2.0 / MCP handling.
 auto dispatchMcpRequest(const HttpRequest& req, const ToolCallHandler& toolHandler, std::string_view serverVersion)
         -> McpDispatchOutcome;
+
+/// Build the Claude Desktop JSON config snippet, passing the token in env rather than args.
+auto buildClaudeDesktopSnippet(std::string_view command, const std::vector<std::string>& prefixArgs, int port,
+                               std::string_view token) -> std::string;
 
 }  // namespace xoj::mcp

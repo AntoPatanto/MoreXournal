@@ -9,6 +9,7 @@
 #include "control/settings/Settings.h"
 #include "control/shaperecognizer/ShapeRecognizer.h"
 #include "control/shaperecognizer/ShapeSensitivityLogic.h"
+#include "util/GtkUtil.h"
 #include "util/glib_casts.h"
 #include "util/i18n.h"
 #include "util/safe_casts.h"
@@ -147,14 +148,6 @@ void drawStrokePath(cairo_t* cr, const std::vector<Point>& pts, double zoom, dou
     cairo_restore(cr);
 }
 
-/// Disconnect the handlers connected with `data` on `w` and on every widget inside it
-void disconnectTree(GtkWidget* w, gpointer data) {
-    g_signal_handlers_disconnect_by_data(w, data);
-    if (GTK_IS_CONTAINER(w)) {
-        gtk_container_forall(GTK_CONTAINER(w), +[](GtkWidget* child, gpointer d) { disconnectTree(child, d); }, data);
-    }
-}
-
 }  // namespace
 
 ShapeSettingsPanel::ShapeSettingsPanel(std::function<double()> getZoom100): getZoom100(std::move(getZoom100)) {
@@ -189,8 +182,8 @@ ShapeSettingsPanel::~ShapeSettingsPanel() {
     animTimer.cancel();
     // SettingsDialog destroys the panel before its window, whose destruction can still emit signals (e.g. the pad's
     // grab-broken-event when it is unmapped mid-stroke)
-    disconnectTree(rootBox, this);
-    disconnectTree(advancedCard, this);
+    xoj::util::gtk::disconnectTree(rootBox, this);
+    xoj::util::gtk::disconnectTree(advancedCard, this);
     g_object_unref(rootBox);
     g_object_unref(advancedCard);
 }
