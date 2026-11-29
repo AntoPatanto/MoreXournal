@@ -39,7 +39,10 @@ DeviceClassConfigGui::~DeviceClassConfigGui() = default;
 
 void DeviceClassConfigGui::setDevice(const InputDevice& d) {
     this->device = d;
-    gtk_label_set_text(GTK_LABEL(this->labelDevice), (device.getName() + " (" + device.getType() + ")").c_str());
+    // Long device names (common on macOS) are ellipsized so they can't widen the Preferences window
+    const std::string label = device.getName() + " (" + device.getType() + ")";
+    gtk_label_set_text(GTK_LABEL(this->labelDevice), label.c_str());
+    gtk_widget_set_tooltip_text(this->labelDevice, label.c_str());
 
     loadSettings();
 }
