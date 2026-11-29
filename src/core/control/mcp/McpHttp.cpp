@@ -362,7 +362,7 @@ auto makeJsonErrorResponse(int status, std::string_view reason, std::string_view
     resp.reason = reason.empty() ? std::string(defaultReasonForStatus(status)) : std::string(reason);
     resp.contentType = "application/json";
     nlohmann::json errObj = {{"error", message}};
-    resp.body = errObj.dump();
+    resp.body = errObj.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     resp.extraHeaders = std::move(extraHeaders);
     return resp;
 }

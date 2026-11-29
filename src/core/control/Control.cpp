@@ -9,6 +9,7 @@
 #include <mutex>       // for lock_guard
 #include <optional>    // for opti...
 #include <regex>       // for regex
+#include <shared_mutex>
 #include <string>      // for string
 #include <utility>     // for move
 
@@ -1965,10 +1966,17 @@ void Control::askToAnnotatePdf() {
 void Control::print() {
     this->clearSelectionEndText();
 
-    this->doc->lock_shared();
+    struct PrintGuard {
+        bool& flag;
+        explicit PrintGuard(bool& f): flag(f) { flag = true; }
+        ~PrintGuard() { flag = false; }
+    } guard{this->isPrinting};
+
+    std::shared_lock<Document> lock(*this->doc);
     PrintHandler::print(this->doc, getCurrentPageNo(), this->getGtkWindow());
-    this->doc->unlock_shared();
 }
+
+auto Control::isBusy() const -> bool { return this->isBlocking || this->isPrinting; }
 
 void Control::block(const string& name) {
     if (this->isBlocking) {

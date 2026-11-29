@@ -1134,14 +1134,24 @@ auto isWriteTool(std::string_view toolName) -> bool {
            toolName == "go_to_page";
 }
 
+auto checkToolPreconditions(bool isBusy, std::string_view toolName, bool allowEdits) -> std::optional<ToolCallResult> {
+    if (isBusy) {
+        return ToolCallResult::text(std::string(BUSY_ERROR), true);
+    }
+    if (isWriteTool(toolName) && !allowEdits) {
+        return ToolCallResult::text(std::string(EDITS_DISABLED_ERROR), true);
+    }
+    return std::nullopt;
+}
+
 auto executeMcpToolOnMainThread(Control* control, const std::string& toolName, const nlohmann::json& args,
                                 bool allowEdits) -> ToolCallResult {
     if (!control) {
         return ToolCallResult::text("MoreXournal controller is unavailable", true);
     }
 
-    if (isWriteTool(toolName) && !allowEdits) {
-        return ToolCallResult::text(std::string(EDITS_DISABLED_ERROR), true);
+    if (auto blocked = checkToolPreconditions(control->isBusy(), toolName, allowEdits); blocked.has_value()) {
+        return std::move(*blocked);
     }
 
     if (toolName == "get_document_info") {

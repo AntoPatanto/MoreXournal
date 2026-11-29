@@ -26,7 +26,7 @@ auto makeJsonHttpResponse(int status, const nlohmann::json& payload, std::string
     resp.status = status;
     resp.reason = status == 200 ? "OK" : "Bad Request";
     resp.contentType = "application/json";
-    resp.body = payload.dump();
+    resp.body = payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     if (!protocolVersionHeader.empty()) {
         resp.extraHeaders["MCP-Protocol-Version"] = std::string(protocolVersionHeader);
     }
@@ -60,7 +60,9 @@ auto ToolCallResult::text(std::string message, bool error) -> ToolCallResult {
     return res;
 }
 
-auto ToolCallResult::jsonText(const nlohmann::json& data) -> ToolCallResult { return text(data.dump(2), false); }
+auto ToolCallResult::jsonText(const nlohmann::json& data) -> ToolCallResult {
+    return text(data.dump(2, ' ', false, nlohmann::json::error_handler_t::replace), false);
+}
 
 auto ToolCallResult::pngImage(std::string base64Data) -> ToolCallResult {
     ToolCallResult res;
