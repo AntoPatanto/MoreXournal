@@ -307,6 +307,7 @@ void MainWindow::createWindowBox() {
 
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_name(box, "windowBox");
+    this->windowBox = box;
 
     // Shown only while fullscreen or without client-side decorations, see placeTopBar()
     inlineBar = gtk_header_bar_new();
@@ -352,6 +353,33 @@ void MainWindow::createWindowBox() {
 
     gtk_container_add(GTK_CONTAINER(this->window), box);
     gtk_widget_show(box);
+}
+
+void MainWindow::showMcpAddressInUseNoticeOnce() {
+    if (this->mcpPortNoticeShown || !this->windowBox) {
+        return;
+    }
+    this->mcpPortNoticeShown = true;
+
+    GtkWidget* bar = gtk_info_bar_new();
+    gtk_info_bar_set_message_type(GTK_INFO_BAR(bar), GTK_MESSAGE_INFO);
+    gtk_info_bar_set_show_close_button(GTK_INFO_BAR(bar), TRUE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(bar), "mx-notice");
+
+    GtkWidget* label = gtk_label_new(_(
+            "AI assistants are connected to another MoreXournal window. They read and edit the document open there."));
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0F);
+    gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+    gtk_container_add(GTK_CONTAINER(gtk_info_bar_get_content_area(GTK_INFO_BAR(bar))), label);
+
+    g_signal_connect(bar, "response",
+                     G_CALLBACK(+[](GtkInfoBar* infoBar, gint, gpointer) { gtk_widget_destroy(GTK_WIDGET(infoBar)); }),
+                     nullptr);
+
+    gtk_box_pack_start(GTK_BOX(this->windowBox), bar, FALSE, FALSE, 0);
+    // Position directly after inlineBar (0) and menubarRevealer (1), right above mainOverlay
+    gtk_box_reorder_child(GTK_BOX(this->windowBox), bar, 2);
+    gtk_widget_show_all(bar);
 }
 
 void MainWindow::createTopBar() {

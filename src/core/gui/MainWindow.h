@@ -85,6 +85,9 @@ public:
     /// Shows the document name and its save state in the top bar
     void setDocumentTitle(const std::string& name, const std::string& status, bool unsaved = false);
 
+    /// Shows a dismissible notice once when another MoreXournal window already holds the MCP port
+    void showMcpAddressInUseNoticeOnce();
+
     void setMaximized(bool maximized);
     bool isMaximized() const;
 
@@ -220,6 +223,7 @@ private:
     int pendingAllocatedWidth = 0;
     guint resizeIdleId = 0;
 
+    GtkWidget* windowBox = nullptr;  ///< Vertical box wrapping inline top bar, menu bar, notices and mainOverlay
     GtkWidget* titlebar = nullptr;   ///< Header bar used as window title bar, owned by the window
     GtkWidget* inlineBar = nullptr;  ///< Header bar at the top of the content, owned by the window
 #ifdef __APPLE__
@@ -227,6 +231,7 @@ private:
 #endif
     GtkWidget* menubarRevealer = nullptr;  ///< Owned by the window
     GtkWidget* menubarWidget = nullptr;    ///< Owned by menubarRevealer
+    bool mcpPortNoticeShown = false;
 
     bool menubarPinned = false;     ///< The menu bar is always shown
     bool menubarTemporary = false;  ///< Shown by a lone Alt press

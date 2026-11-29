@@ -26,7 +26,7 @@ auto makeJsonHttpResponse(int status, const nlohmann::json& payload, std::string
     resp.status = status;
     resp.reason = status == 200 ? "OK" : "Bad Request";
     resp.contentType = "application/json";
-    resp.body = payload.dump();
+    resp.body = payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     if (!protocolVersionHeader.empty()) {
         resp.extraHeaders["MCP-Protocol-Version"] = std::string(protocolVersionHeader);
     }
@@ -60,7 +60,9 @@ auto ToolCallResult::text(std::string message, bool error) -> ToolCallResult {
     return res;
 }
 
-auto ToolCallResult::jsonText(const nlohmann::json& data) -> ToolCallResult { return text(data.dump(2), false); }
+auto ToolCallResult::jsonText(const nlohmann::json& data) -> ToolCallResult {
+    return text(data.dump(2, ' ', false, nlohmann::json::error_handler_t::replace), false);
+}
 
 auto ToolCallResult::pngImage(std::string base64Data) -> ToolCallResult {
     ToolCallResult res;
@@ -525,6 +527,32 @@ auto dispatchMcpRequest(const HttpRequest& req, const ToolCallHandler& toolHandl
     outcome.response =
             makeJsonHttpResponse(200, makeJsonRpcError(id, -32601, "Method not found: " + method), responseProtoHeader);
     return outcome;
+}
+
+auto buildClaudeDesktopSnippet(std::string_view command, const std::vector<std::string>& prefixArgs, int port,
+                               std::string_view token) -> std::string {
+    const auto dumpStr = [](std::string_view s) {
+        return nlohmann::json(s).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    };
+
+    std::string argsJson = "[";
+    bool first = true;
+    auto appendArg = [&](std::string_view arg) {
+        if (!first) {
+            argsJson += ", ";
+        }
+        first = false;
+        argsJson += dumpStr(arg);
+    };
+    for (const auto& arg: prefixArgs) {
+        appendArg(arg);
+    }
+    appendArg("--port");
+    appendArg(std::to_string(port));
+    argsJson += "]";
+
+    return "\"morexournal\": {\n  \"command\": " + dumpStr(command) + ",\n  \"args\": " + argsJson +
+           ",\n  \"env\": {\n    \"MOREXOURNAL_MCP_TOKEN\": " + dumpStr(token) + "\n  }\n}";
 }
 
 }  // namespace xoj::mcp

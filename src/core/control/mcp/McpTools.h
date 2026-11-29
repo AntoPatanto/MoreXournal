@@ -22,11 +22,14 @@
 #include "util/Color.h"
 #include "util/Point.h"
 
+#include "filesystem.h"
+
 class Control;
 
 namespace xoj::mcp {
 
 constexpr std::string_view EDITS_DISABLED_ERROR = "Edits are off. Turn on Allow edits in Preferences > AI assistants.";
+constexpr std::string_view BUSY_ERROR = "MoreXournal is busy saving, exporting or printing. Try again in a moment.";
 
 constexpr double PAGE_COORD_MARGIN_PT = 100.0;
 constexpr int DEFAULT_PAGE_IMAGE_MAX_PX = 1600;
@@ -100,6 +103,9 @@ auto parseHexColor(std::string_view s) -> std::optional<Color>;
 /// Format Color as lowercase "#rrggbb".
 auto formatColorHex(Color c) -> std::string;
 
+/// Return the document's file name for MCP messages, or "Untitled" when unsaved.
+auto documentDisplayName(const fs::path& filepath) -> std::string;
+
 /// Pure input validators (unit-testable without GTK or Control).
 auto validatePageImageArgs(const nlohmann::json& args, size_t pageCount, size_t currentPageIndex)
         -> ValidationResult<PageImageArgs>;
@@ -126,6 +132,9 @@ auto validateGoToPageArgs(const nlohmann::json& args, size_t pageCount) -> Valid
 
 /// Returns true if the tool name is a write tool gated by Allow edits.
 auto isWriteTool(std::string_view toolName) -> bool;
+
+/// Checks busy and Allow edits preconditions before running a tool; returns an error result when blocked.
+auto checkToolPreconditions(bool isBusy, std::string_view toolName, bool allowEdits) -> std::optional<ToolCallResult>;
 
 /// Execute a tool call on the GTK main thread against the active Control.
 auto executeMcpToolOnMainThread(Control* control, const std::string& toolName, const nlohmann::json& args,

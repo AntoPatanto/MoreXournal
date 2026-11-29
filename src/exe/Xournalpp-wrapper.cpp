@@ -9,10 +9,14 @@
  * @license GNU GPLv2
  */
 
+#include <cerrno>
+#include <cstring>
 #include <iostream>
 #include <regex>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include <gio/gio.h>
 #include <gtk/gtk.h>
@@ -22,6 +26,8 @@
 #include <windows.h>
 #include <shellapi.h>
 // clang-format on
+#else
+#include <unistd.h>
 #endif
 
 #include "util/PathUtil.h"
@@ -105,6 +111,23 @@ static void activate(GtkApplication* app, std::string* str) {
 }
 
 auto main(int argc, char* argv[]) -> int {
+#ifndef _WIN32
+    if (argc >= 2 && std::string_view(argv[1]) == "--mcp-bridge") {
+        const std::u8string bridgeU8 = (Util::getExePath() / "morexournal-mcp").u8string();
+        const std::string bridgePath(char_cast(bridgeU8.c_str()));
+        std::vector<char*> bridgeArgv;
+        bridgeArgv.reserve(static_cast<size_t>(argc));
+        bridgeArgv.push_back(const_cast<char*>(bridgePath.c_str()));
+        for (int i = 2; i < argc; ++i) {
+            bridgeArgv.push_back(argv[i]);
+        }
+        bridgeArgv.push_back(nullptr);
+        execv(bridgePath.c_str(), bridgeArgv.data());
+        std::cerr << "morexournal-wrapper: failed to exec " << bridgePath << ": " << std::strerror(errno) << '\n';
+        return 1;
+    }
+#endif
+
     GError* err = nullptr;
     std::stringstream errorlog;
     errorlog.imbue(std::locale::classic());

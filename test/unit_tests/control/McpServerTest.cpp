@@ -8,11 +8,17 @@
 
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <future>
 #include <limits>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 #include <gio/gio.h>
 #include <gtest/gtest.h>
@@ -580,4 +586,157 @@ TEST(McpSettingsTest, saveAndLoadRoundTrip) {
 
     std::error_code ec;
     fs::remove_all(tmpDir, ec);
+}
+
+TEST(McpProtocolTest, jsonTextReplacesInvalidUtf8) {
+    nlohmann::json data = {{"file_path", std::string("/tmp/caf\xe8.xopp")}};
+    ToolCallResult res;
+    ASSERT_NO_THROW(res = ToolCallResult::jsonText(data));
+    EXPECT_FALSE(res.isError);
+    ASSERT_TRUE(res.content.is_array());
+    ASSERT_EQ(res.content.size(), 1U);
+    const std::string dumped = res.content[0]["text"].get<std::string>();
+    EXPECT_NE(dumped.find("\xef\xbf\xbd"), std::string::npos);
+
+    HttpResponse errResp;
+    ASSERT_NO_THROW(errResp = makeJsonErrorResponse(500, "Internal Server Error", std::string("bad \xe8 utf8")));
+    EXPECT_NE(errResp.body.find("\xef\xbf\xbd"), std::string::npos);
+}
+
+TEST(McpToolsValidationTest, busyGuardBlocksAllTools) {
+    auto readBlocked = checkToolPreconditions(true, "get_document_info", true);
+    ASSERT_TRUE(readBlocked.has_value());
+    EXPECT_TRUE(readBlocked->isError);
+    EXPECT_EQ(readBlocked->content[0]["text"], BUSY_ERROR);
+
+    auto writeBlocked = checkToolPreconditions(true, "add_text", true);
+    ASSERT_TRUE(writeBlocked.has_value());
+    EXPECT_TRUE(writeBlocked->isError);
+    EXPECT_EQ(writeBlocked->content[0]["text"], BUSY_ERROR);
+
+    EXPECT_FALSE(checkToolPreconditions(false, "get_document_info", false).has_value());
+    EXPECT_FALSE(checkToolPreconditions(false, "add_text", true).has_value());
+
+    auto editsOff = checkToolPreconditions(false, "add_text", false);
+    ASSERT_TRUE(editsOff.has_value());
+    EXPECT_TRUE(editsOff->isError);
+    EXPECT_EQ(editsOff->content[0]["text"], EDITS_DISABLED_ERROR);
+}
+
+TEST(McpToolsValidationTest, documentDisplayName) {
+    EXPECT_EQ(documentDisplayName(fs::path()), "Untitled");
+    EXPECT_EQ(documentDisplayName(fs::path("/tmp/notes/lecture-07.xopp")), "lecture-07.xopp");
+}
+
+TEST(McpTokenTest, redactMcpTokenInSettingsXml) {
+    const std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                            "<settings>\n"
+                            "  <property name=\"mcpPort\" value=\"47615\"/>\n"
+                            "  <property name=\"mcpToken\" value=\"mx_0123456789abcdef\"/>\n"
+                            "  <property value='mx_secondsecret' name='mcpToken' />\n"
+                            "  <property name=\"other\" value=\"mcpToken\"/>\n"
+                            "</settings>\n";
+
+    const std::string redacted = redactMcpTokenInSettingsXml(xml);
+    EXPECT_EQ(redacted.find("mx_0123456789abcdef"), std::string::npos);
+    EXPECT_EQ(redacted.find("mx_secondsecret"), std::string::npos);
+    EXPECT_NE(redacted.find("<property name=\"mcpToken\" value=\"REDACTED\"/>"), std::string::npos);
+    EXPECT_NE(redacted.find("<property value='REDACTED' name='mcpToken' />"), std::string::npos);
+    EXPECT_NE(redacted.find("<property name=\"mcpPort\" value=\"47615\"/>"), std::string::npos);
+    EXPECT_NE(redacted.find("<property name=\"other\" value=\"mcpToken\"/>"), std::string::npos);
+}
+
+TEST(McpSettingsTest, invalidStoredTokenIsDroppedAndRegeneratedAndFileIsPrivate) {
+    fs::path tmpDir = fs::temp_directory_path() / ("morexournal-mcp-invalid-tok-" + generateToken().substr(3, 12));
+    fs::create_directories(tmpDir);
+    fs::path settingsFile = tmpDir / "settings.xml";
+
+    {
+        std::ofstream out(settingsFile, std::ios::binary);
+        out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+               "<settings>\n"
+               "  <property name=\"mcpEnabled\" value=\"true\"/>\n"
+               "  <property name=\"mcpToken\" value=\"not-a-valid-token\"/>\n"
+               "</settings>\n";
+    }
+
+    {
+        Settings loaded(settingsFile);
+        ASSERT_TRUE(loaded.load());
+        EXPECT_TRUE(loaded.getMcpToken().empty());
+
+        const std::string& regenerated = loaded.ensureMcpToken();
+        EXPECT_TRUE(isValidTokenFormat(regenerated));
+
+#ifndef _WIN32
+        struct stat st{};
+        ASSERT_EQ(stat(settingsFile.c_str(), &st), 0);
+        EXPECT_EQ(st.st_mode & 0777, 0600);
+#endif
+
+        loaded.setMcpToken("mx_short");
+        const std::string& replaced = loaded.ensureMcpToken();
+        EXPECT_TRUE(isValidTokenFormat(replaced));
+        EXPECT_NE(replaced, "mx_short");
+    }
+
+    std::error_code ec;
+    fs::remove_all(tmpDir, ec);
+}
+
+TEST(McpProtocolTest, claudeDesktopSnippetShapesAndEscaping) {
+    const std::string winCmd = R"(C:\Program Files\MoreXournal "v2"\morexournal-mcp.exe)";
+    const std::string tok = "mx_0123456789abcdef";
+    const std::string standard = buildClaudeDesktopSnippet(winCmd, {}, 47615, tok);
+    auto parsedStd = nlohmann::json::parse("{" + standard + "}");
+    ASSERT_TRUE(parsedStd.contains("morexournal"));
+    EXPECT_EQ(parsedStd["morexournal"]["command"], winCmd);
+    EXPECT_EQ(parsedStd["morexournal"]["args"], nlohmann::json::array({"--port", "47615"}));
+    EXPECT_EQ(parsedStd["morexournal"]["env"]["MOREXOURNAL_MCP_TOKEN"], tok);
+
+    const std::string appImg = "/home/user/MoreXournal-0.2.0.AppImage";
+    const std::string appSnippet = buildClaudeDesktopSnippet(appImg, {"--mcp-bridge"}, 48000, "<token>");
+    auto parsedApp = nlohmann::json::parse("{" + appSnippet + "}");
+    EXPECT_EQ(parsedApp["morexournal"]["command"], appImg);
+    EXPECT_EQ(parsedApp["morexournal"]["args"], nlohmann::json::array({"--mcp-bridge", "--port", "48000"}));
+    EXPECT_EQ(parsedApp["morexournal"]["env"]["MOREXOURNAL_MCP_TOKEN"], "<token>");
+}
+
+TEST(McpServerLiveTest, handlerExceptionReturns500JsonRpcError) {
+    const std::string token = generateToken();
+    McpServer server(
+            [](const std::string&, const nlohmann::json&) -> ToolCallResult {
+                throw std::runtime_error("simulated tool failure");
+            },
+            "0.2.0-test");
+    ASSERT_TRUE(server.start(0, token, false)) << server.getLastError();
+    const uint16_t port = server.getBoundPort();
+    const std::string host = "127.0.0.1:" + std::to_string(port);
+
+    std::string callBody =
+            R"({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_document_info","arguments":{}}})";
+    std::string resp =
+            sendRawHttp(port, makeRawPost("/mcp", callBody, "Authorization: Bearer " + token + "\r\n", host));
+    EXPECT_EQ(extractHttpStatus(resp), 500);
+    auto j = nlohmann::json::parse(extractHttpBody(resp));
+    EXPECT_EQ(j["error"]["code"], -32603);
+    EXPECT_NE(j["error"]["message"].get<std::string>().find("simulated tool failure"), std::string::npos);
+
+    server.stop();
+}
+
+TEST(McpServerLiveTest, bindAddressInUseReported) {
+    const std::string token = generateToken();
+    McpServer first([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "0.2.0-test");
+    ASSERT_TRUE(first.start(0, token, false)) << first.getLastError();
+    EXPECT_FALSE(first.isBindAddressInUse());
+    const uint16_t port = first.getBoundPort();
+
+    McpServer second([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); },
+                     "0.2.0-test");
+    EXPECT_FALSE(second.start(port, token, false));
+    EXPECT_TRUE(second.isBindAddressInUse());
+
+    second.stop();
+    first.stop();
 }

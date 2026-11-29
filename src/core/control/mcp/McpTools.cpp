@@ -490,10 +490,12 @@ auto handleAddText(Control* control, const nlohmann::json& args) -> ToolCallResu
 
     PageRef page;
     Layer* layer = nullptr;
+    std::string docName;
     {
         std::shared_lock<Document> lock(*doc);
         page = doc->getPage(params.pageIndex);
         layer = page->getSelectedLayer();
+        docName = documentDisplayName(doc->getFilepath());
     }
     if (!page || !layer) {
         return ToolCallResult::text("Target page or layer is unavailable", true);
@@ -523,6 +525,8 @@ auto handleAddText(Control* control, const nlohmann::json& args) -> ToolCallResu
 
     return ToolCallResult::jsonText({
             {"ok", true},
+            {"document", docName},
+            {"message", "Added text on page " + std::to_string(params.pageIndex + 1) + " in \"" + docName + "\""},
             {"page", params.pageIndex + 1},
             {"x", params.x},
             {"y", params.y},
@@ -553,10 +557,12 @@ auto handleAddStrokes(Control* control, const nlohmann::json& args) -> ToolCallR
 
     PageRef page;
     Layer* layer = nullptr;
+    std::string docName;
     {
         std::shared_lock<Document> lock(*doc);
         page = doc->getPage(params.pageIndex);
         layer = page->getSelectedLayer();
+        docName = documentDisplayName(doc->getFilepath());
     }
     if (!page || !layer) {
         return ToolCallResult::text("Target page or layer is unavailable", true);
@@ -587,8 +593,12 @@ auto handleAddStrokes(Control* control, const nlohmann::json& args) -> ToolCallR
 
     xoj::control::insertElementsWithGroupedUndo(control, page, layer, std::move(elements), true);
 
+    const std::string strokeWord = params.strokes.size() == 1 ? " stroke" : " strokes";
     return ToolCallResult::jsonText({
             {"ok", true},
+            {"document", docName},
+            {"message", "Added " + std::to_string(params.strokes.size()) + strokeWord + " on page " +
+                                std::to_string(params.pageIndex + 1) + " in \"" + docName + "\""},
             {"page", params.pageIndex + 1},
             {"strokes_added", params.strokes.size()},
             {"total_points", totalPoints},
@@ -615,10 +625,12 @@ auto handleAddShape(Control* control, const nlohmann::json& args) -> ToolCallRes
 
     PageRef page;
     Layer* layer = nullptr;
+    std::string docName;
     {
         std::shared_lock<Document> lock(*doc);
         page = doc->getPage(params.pageIndex);
         layer = page->getSelectedLayer();
+        docName = documentDisplayName(doc->getFilepath());
     }
     if (!page || !layer) {
         return ToolCallResult::text("Target page or layer is unavailable", true);
@@ -666,6 +678,9 @@ auto handleAddShape(Control* control, const nlohmann::json& args) -> ToolCallRes
 
     return ToolCallResult::jsonText({
             {"ok", true},
+            {"document", docName},
+            {"message", "Added " + params.typeName + " on page " + std::to_string(params.pageIndex + 1) + " in \"" +
+                                docName + "\""},
             {"page", params.pageIndex + 1},
             {"type", params.typeName},
             {"bounds", rectToJson(bbox)},
@@ -679,9 +694,11 @@ auto handleAddPage(Control* control, const nlohmann::json& args) -> ToolCallResu
     }
 
     size_t pageCount = 0;
+    std::string docName;
     {
         std::shared_lock<Document> lock(*doc);
         pageCount = doc->getPageCount();
+        docName = documentDisplayName(doc->getFilepath());
     }
 
     auto validated = validateAddPageArgs(args, pageCount, control->getCurrentPageNo());
@@ -707,6 +724,8 @@ auto handleAddPage(Control* control, const nlohmann::json& args) -> ToolCallResu
 
     return ToolCallResult::jsonText({
             {"ok", true},
+            {"document", docName},
+            {"message", "Added page " + std::to_string(params.insertPosition + 1) + " in \"" + docName + "\""},
             {"page", params.insertPosition + 1},
             {"page_count", pageCount + 1},
             {"width", width},
@@ -769,6 +788,15 @@ auto formatColorHex(Color c) -> std::string {
     uint32_t rgb = static_cast<uint32_t>(c) & 0x00ffffffU;
     std::snprintf(buf, sizeof(buf), "#%06x", rgb);
     return std::string(buf);
+}
+
+auto documentDisplayName(const fs::path& filepath) -> std::string {
+    if (filepath.empty()) {
+        return "Untitled";
+    }
+    std::u8string fn = filepath.filename().u8string();
+    std::string name(char_cast(fn.c_str()));
+    return name.empty() ? std::string("Untitled") : name;
 }
 
 auto validatePageImageArgs(const nlohmann::json& args, size_t pageCount, size_t currentPageIndex)
@@ -1134,14 +1162,24 @@ auto isWriteTool(std::string_view toolName) -> bool {
            toolName == "go_to_page";
 }
 
+auto checkToolPreconditions(bool isBusy, std::string_view toolName, bool allowEdits) -> std::optional<ToolCallResult> {
+    if (isBusy) {
+        return ToolCallResult::text(std::string(BUSY_ERROR), true);
+    }
+    if (isWriteTool(toolName) && !allowEdits) {
+        return ToolCallResult::text(std::string(EDITS_DISABLED_ERROR), true);
+    }
+    return std::nullopt;
+}
+
 auto executeMcpToolOnMainThread(Control* control, const std::string& toolName, const nlohmann::json& args,
                                 bool allowEdits) -> ToolCallResult {
     if (!control) {
         return ToolCallResult::text("MoreXournal controller is unavailable", true);
     }
 
-    if (isWriteTool(toolName) && !allowEdits) {
-        return ToolCallResult::text(std::string(EDITS_DISABLED_ERROR), true);
+    if (auto blocked = checkToolPreconditions(control->isBusy(), toolName, allowEdits); blocked.has_value()) {
+        return std::move(*blocked);
     }
 
     if (toolName == "get_document_info") {

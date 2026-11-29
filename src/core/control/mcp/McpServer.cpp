@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <exception>
 #include <future>
 #include <mutex>
 #include <unordered_map>
@@ -21,23 +22,34 @@ namespace xoj::mcp {
 namespace {
 
 constexpr auto CLIENT_ACTIVE_WINDOW = std::chrono::minutes(2);
+constexpr size_t MAX_UA_CACHE_ENTRIES = 64;
 
 struct PendingMainCall {
     std::promise<ToolCallResult> promise;
     std::atomic<bool> completed{false};
 };
 
-// Reads up to the end of the headers and parses them. The body is read separately, after the request has
-// passed the Host, Origin and token checks, so an unauthenticated client can't make the server allocate or wait
-// for a body of up to MAX_HTTP_BODY_BYTES.
-auto readHttpHeadersFromStream(GInputStream* in, GCancellable* cancellable, std::string& raw,
+// Reads up to the end of the headers and parses them within an overall deadline. The body is read separately, after
+// the request has passed the Host, Origin and token checks, so an unauthenticated client can't make the server
+// allocate or wait for a body of up to MAX_HTTP_BODY_BYTES.
+auto readHttpHeadersFromStream(GSocket* sock, GInputStream* in, GCancellable* cancellable, std::string& raw,
                                HttpHeaderParseResult& outParsed, HttpResponse& outError) -> bool {
     raw.reserve(2048);
     char chunk[4096];
     GError* err = nullptr;
 
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(HTTP_READ_TIMEOUT_SECONDS);
     size_t headerEnd = std::string::npos;
     while (headerEnd == std::string::npos) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            return false;
+        }
+        if (sock) {
+            auto remainingMs = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+            unsigned int remainingSec = static_cast<unsigned int>((remainingMs + 999) / 1000);
+            g_socket_set_timeout(sock, std::max(1U, remainingSec));
+        }
         gssize n = g_input_stream_read(in, chunk, sizeof(chunk), cancellable, &err);
         if (n <= 0) {
             if (err) {
@@ -114,6 +126,7 @@ struct McpServer::SharedState {
     bool running = false;
     uint16_t boundPort = 0;
     std::string lastError;
+    bool bindAddressInUse = false;
 
     // Connected client tracking (pruned to last 2 minutes)
     std::unordered_map<std::string, ConnectedClient> clients;
@@ -146,12 +159,22 @@ struct McpServer::SharedState {
                 ++it;
             }
         }
+        for (auto it = uaToClientName.begin(); it != uaToClientName.end();) {
+            if (!clients.contains(it->second)) {
+                it = uaToClientName.erase(it);
+            } else {
+                ++it;
+            }
+        }
 
         std::string ua = userAgent.has_value() ? std::string(*userAgent) : std::string();
         std::string displayName;
         if (initClientName.has_value() && !initClientName->empty()) {
             displayName = *initClientName;
             if (!ua.empty()) {
+                if (!uaToClientName.contains(ua) && uaToClientName.size() >= MAX_UA_CACHE_ENTRIES) {
+                    uaToClientName.erase(uaToClientName.begin());
+                }
                 uaToClientName[ua] = displayName;
             }
         } else if (!ua.empty()) {
@@ -220,6 +243,7 @@ auto McpServer::start(uint16_t port, const std::string& token, bool allowEdits) 
     g_object_unref(bindAddr);
 
     if (!ok) {
+        const bool addrInUse = err != nullptr && g_error_matches(err, G_IO_ERROR, G_IO_ERROR_ADDRESS_IN_USE);
         std::string msg = "Could not listen on port " + std::to_string(port) + ". Another program may be using it.";
         if (err) {
             g_warning("MCP server failed to bind 127.0.0.1:%u: %s", static_cast<unsigned>(port), err->message);
@@ -229,6 +253,7 @@ auto McpServer::start(uint16_t port, const std::string& token, bool allowEdits) 
         g_object_unref(threaded);
         std::lock_guard lock(state->mutex);
         state->lastError = std::move(msg);
+        state->bindAddressInUse = addrInUse;
         return false;
     }
 
@@ -253,6 +278,7 @@ auto McpServer::start(uint16_t port, const std::string& token, bool allowEdits) 
         state->running = true;
         state->boundPort = actualPort;
         state->lastError.clear();
+        state->bindAddressInUse = false;
     }
 
     g_socket_service_start(service);
@@ -269,6 +295,7 @@ void McpServer::stop() {
         std::lock_guard lock(state->mutex);
         state->running = false;
         state->boundPort = 0;
+        state->bindAddressInUse = false;
         state->clients.clear();
         state->uaToClientName.clear();
     }
@@ -292,6 +319,7 @@ void McpServer::applySettings(Settings& settings) {
         stop();
         std::lock_guard lock(state->mutex);
         state->lastError.clear();
+        state->bindAddressInUse = false;
         return;
     }
 
@@ -320,6 +348,11 @@ auto McpServer::getBoundPort() const -> uint16_t {
 auto McpServer::getLastError() const -> std::string {
     std::lock_guard lock(state->mutex);
     return state->lastError;
+}
+
+auto McpServer::isBindAddressInUse() const -> bool {
+    std::lock_guard lock(state->mutex);
+    return state->bindAddressInUse;
 }
 
 auto McpServer::getRecentClients() const -> std::vector<ConnectedClient> {
@@ -361,11 +394,15 @@ void McpServer::handleConnection(const std::shared_ptr<SharedState>& state, GSoc
     HttpResponse parseErr;
     parseErr.status = 0;
 
-    if (!readHttpHeadersFromStream(in, state->cancellable, raw, parsed, parseErr)) {
+    if (!readHttpHeadersFromStream(sock, in, state->cancellable, raw, parsed, parseErr)) {
         if (parseErr.status != 0 && !state->stopped.load()) {
             writeHttpResponseToStream(out, state->cancellable, parseErr);
         }
         return;
+    }
+
+    if (sock) {
+        g_socket_set_timeout(sock, HTTP_READ_TIMEOUT_SECONDS);
     }
 
     std::string currentToken;
@@ -422,7 +459,15 @@ void McpServer::handleConnection(const std::shared_ptr<SharedState>& state, GSoc
                     if (d->state->stopped.load() || !d->state->control) {
                         res = ToolCallResult::text("MCP server is stopping", true);
                     } else {
-                        res = executeMcpToolOnMainThread(d->state->control, d->name, d->arguments, d->allowEdits);
+                        try {
+                            res = executeMcpToolOnMainThread(d->state->control, d->name, d->arguments, d->allowEdits);
+                        } catch (const std::exception& e) {
+                            g_warning("MCP tool '%s' threw: %s", d->name.c_str(), e.what());
+                            res = ToolCallResult::text(std::string("Internal error: ") + e.what(), true);
+                        } catch (...) {
+                            g_warning("MCP tool '%s' threw an unknown exception", d->name.c_str());
+                            res = ToolCallResult::text("Internal error", true);
+                        }
                     }
                     if (!d->call->completed.exchange(true)) {
                         d->call->promise.set_value(std::move(res));
@@ -439,7 +484,32 @@ void McpServer::handleConnection(const std::shared_ptr<SharedState>& state, GSoc
         return future.get();
     };
 
-    McpDispatchOutcome outcome = dispatchMcpRequest(req, toolHandler, state->serverVersion);
+    McpDispatchOutcome outcome;
+    try {
+        outcome = dispatchMcpRequest(req, toolHandler, state->serverVersion);
+    } catch (const std::exception& e) {
+        g_warning("MCP request dispatch threw: %s", e.what());
+        nlohmann::json err = {
+                {"jsonrpc", "2.0"},
+                {"id", nullptr},
+                {"error", {{"code", -32603}, {"message", std::string("Internal error: ") + e.what()}}},
+        };
+        outcome.response.status = 500;
+        outcome.response.reason = "Internal Server Error";
+        outcome.response.contentType = "application/json";
+        outcome.response.body = err.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    } catch (...) {
+        g_warning("MCP request dispatch threw an unknown exception");
+        nlohmann::json err = {
+                {"jsonrpc", "2.0"},
+                {"id", nullptr},
+                {"error", {{"code", -32603}, {"message", "Internal error"}}},
+        };
+        outcome.response.status = 500;
+        outcome.response.reason = "Internal Server Error";
+        outcome.response.contentType = "application/json";
+        outcome.response.body = err.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    }
     state->recordClientActivity(outcome.clientName, req.header("user-agent"));
 
     if (!state->stopped.load()) {

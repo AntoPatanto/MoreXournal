@@ -9,6 +9,7 @@
 #include <type_traits>  // for add_const<>::type
 #include <utility>      // for pair, move, make_...
 
+#include <glib/gstdio.h>
 #include <libxml/globals.h>    // for xmlFree, xmlInden...
 #include <libxml/parser.h>     // for xmlKeepBlanksDefault
 #include <libxml/xmlstring.h>  // for xmlStrcmp, xmlChar
@@ -815,7 +816,13 @@ void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
         int parsedPort = static_cast<int>(g_ascii_strtoll(reinterpret_cast<const char*>(value), nullptr, 10));
         this->mcpPort = (parsedPort >= 1 && parsedPort <= 65535) ? parsedPort : DEFAULT_MCP_PORT;
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("mcpToken")) == 0) {
-        this->mcpToken = reinterpret_cast<const char*>(value);
+        std::string candidate = reinterpret_cast<const char*>(value);
+        if (candidate.empty() || xoj::mcp::isValidTokenFormat(candidate)) {
+            this->mcpToken = std::move(candidate);
+        } else {
+            g_warning("Ignoring invalid mcpToken in settings; a new token will be generated when needed.");
+            this->mcpToken.clear();
+        }
         /**
          * Stabilizer related settings
          */
@@ -1419,6 +1426,9 @@ void Settings::save() {
 
     xmlSaveFormatFileEnc(char_cast(savePath.u8string().c_str()), doc, "UTF-8", true);
     xmlFreeDoc(doc);
+#ifndef _WIN32
+    g_chmod(char_cast(savePath.u8string().c_str()), 0600);
+#endif
 }
 
 void Settings::saveData(xmlNodePtr root, const string& name, SElement& elem) {
@@ -3032,7 +3042,10 @@ void Settings::setMcpEnabled(bool enabled) {
         return;
     }
     this->mcpEnabled = enabled;
-    if (enabled && this->mcpToken.empty()) {
+    if (enabled && !xoj::mcp::isValidTokenFormat(this->mcpToken)) {
+        if (!this->mcpToken.empty()) {
+            g_warning("Replacing invalid MCP token with a newly generated token.");
+        }
         this->mcpToken = xoj::mcp::generateToken();
     }
     save();
@@ -3070,7 +3083,10 @@ void Settings::setMcpToken(const std::string& token) {
 }
 
 std::string const& Settings::ensureMcpToken() {
-    if (this->mcpToken.empty()) {
+    if (!xoj::mcp::isValidTokenFormat(this->mcpToken)) {
+        if (!this->mcpToken.empty()) {
+            g_warning("Replacing invalid MCP token with a newly generated token.");
+        }
         this->mcpToken = xoj::mcp::generateToken();
         save();
     }

@@ -35,6 +35,11 @@ void setWidgetFollowActionEnabled(GtkWidget* w, GAction* a);
  */
 std::optional<double> getWidgetDPI(GtkWidget* w);
 
+/**
+ * @brief Disconnect all signal handlers bound to `data` on `w` and recursively on its descendant widgets.
+ */
+void disconnectTree(GtkWidget* w, gpointer data);
+
 #if GTK_MAJOR_VERSION == 3
 /**
  * @brief RadioButton's and GAction don't work as expected in GTK3:

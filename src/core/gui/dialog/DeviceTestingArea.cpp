@@ -1,12 +1,14 @@
 #include "DeviceTestingArea.h"
 
 #include <bitset>
+#include <fstream>
 #include <sstream>
 
 #include <config-git.h>
 #include <config.h>
 #include <zip.h>
 
+#include "control/mcp/McpToken.h"
 #include "control/settings/Settings.h"
 #include "gui/Builder.h"
 #include "gui/dialog/XojSaveDlg.h"
@@ -155,12 +157,14 @@ static void saveLog(const std::stringstream& fullLog, const std::stringstream& e
             addSource("ellipsized-logs.txt", zip_source_buffer(zip, ellipsizedLog.data(), ellipsizedLog.length(), 0));
             addSource("full-logs.txt", zip_source_buffer(zip, fullLog.data(), fullLog.length(), 0));
             addSource("input-gdk_events.txt", zip_source_buffer(zip, gdkeventslog.data(), gdkeventslog.length(), 0));
-#ifdef ZIP_LENGTH_TO_END  // Only introduced in libzip 1.10.1 - ubuntu 22 has v1.7.3
-            addSource("settings.xml",
-                      zip_source_file(zip, char_cast(settings.u8string().c_str()), 0, ZIP_LENGTH_TO_END));
-#else
-            addSource("settings.xml", zip_source_file(zip, char_cast(settings.u8string().c_str()), 0, -1));
-#endif
+            std::string redactedSettings;
+            if (std::ifstream in(settings, std::ios::binary); in) {
+                std::ostringstream buf;
+                buf << in.rdbuf();
+                redactedSettings = xoj::mcp::redactMcpTokenInSettingsXml(buf.str());
+                addSource("settings.xml",
+                          zip_source_buffer(zip, redactedSettings.data(), redactedSettings.length(), 0));
+            }
             auto version = xoj::util::getVersionInfo();
             addSource("version.txt", zip_source_buffer(zip, version.data(), version.length(), 0));
 

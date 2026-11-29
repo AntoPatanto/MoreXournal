@@ -27,4 +27,7 @@ auto constantTimeEquals(std::string_view a, std::string_view b) -> bool;
 /// Validate that a token has the expected prefix and hex format.
 auto isValidTokenFormat(std::string_view token) -> bool;
 
+/// Replace the value of any mcpToken <property> element in settings.xml content with REDACTED.
+auto redactMcpTokenInSettingsXml(std::string_view xml) -> std::string;
+
 }  // namespace xoj::mcp

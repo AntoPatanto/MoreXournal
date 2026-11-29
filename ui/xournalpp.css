@@ -440,6 +440,41 @@ headerbar.mx-topbar {
 	box-shadow: none;
 }
 
+infobar.mx-notice,
+infobar.mx-notice > revealer > box {
+	background-color: @mx_chrome;
+	background-image: none;
+	color: @mx_text;
+	border: none;
+	box-shadow: none;
+}
+
+infobar.mx-notice {
+	border-bottom: 1px solid @mx_line;
+}
+
+/* Line the text up with the top bar's left edge */
+infobar.mx-notice > revealer > box {
+	padding: 0 4px 0 8px;
+}
+
+infobar.mx-notice label {
+	color: @mx_text;
+	text-shadow: none;
+}
+
+infobar.mx-notice button.close {
+	color: @mx_text;
+	background-color: transparent;
+	background-image: none;
+	border-color: transparent;
+	box-shadow: none;
+}
+
+infobar.mx-notice button.close:hover {
+	background-color: @mx_hover;
+}
+
 headerbar.mx-topbar.mx-macos-traffic-lights {
 	padding-left: 80px;
 }

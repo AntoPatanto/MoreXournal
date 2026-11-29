@@ -28,7 +28,14 @@ namespace {
 constexpr uint16_t DEFAULT_PORT = 47615;
 constexpr unsigned int IO_TIMEOUT_SECONDS = 30;
 constexpr size_t MAX_LINE_BYTES = 8 * 1024 * 1024;
+constexpr size_t MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 constexpr const char* NOT_RUNNING_MSG = "MoreXournal is not running or AI assistants are off in Preferences";
+constexpr const char* RESPONSE_TOO_LARGE_MSG =
+        "The reply from MoreXournal was larger than 64 MB. Ask for a smaller image (max_size_px).";
+
+auto hasCrLf(std::string_view s) -> bool {
+    return s.find('\r') != std::string_view::npos || s.find('\n') != std::string_view::npos;
+}
 
 auto toLowerAscii(std::string_view s) -> std::string {
     std::string out;
@@ -62,7 +69,14 @@ auto postJsonToServer(uint16_t port, const std::string& token, const std::string
         -> BridgeHttpResponse {
     BridgeHttpResponse res;
 
+    if (hasCrLf(token) || hasCrLf(protocolVersion) || hasCrLf(mcpMethod) || hasCrLf(mcpName)) {
+        res.connected = true;
+        res.errorDetail = "Invalid CR/LF characters in MCP request header";
+        return res;
+    }
+
     GSocketClient* client = g_socket_client_new();
+    g_socket_client_set_enable_proxy(client, FALSE);
     g_socket_client_set_timeout(client, IO_TIMEOUT_SECONDS);
 
     GError* err = nullptr;
@@ -104,9 +118,8 @@ auto postJsonToServer(uint16_t port, const std::string& token, const std::string
     GOutputStream* out = g_io_stream_get_output_stream(G_IO_STREAM(conn));
     gsize written = 0;
     if (!g_output_stream_write_all(out, wire.data(), wire.size(), &written, nullptr, &err)) {
-        res.connected = false;
+        res.errorDetail = std::string("Lost the connection to MoreXournal: ") + (err ? err->message : "write failed");
         if (err) {
-            res.errorDetail = err->message;
             g_error_free(err);
         }
         g_object_unref(conn);
@@ -121,9 +134,9 @@ auto postJsonToServer(uint16_t port, const std::string& token, const std::string
     for (;;) {
         gssize n = g_input_stream_read(in, buf, sizeof(buf), nullptr, &err);
         if (n < 0) {
-            res.connected = false;
+            res.errorDetail =
+                    std::string("Lost the connection to MoreXournal: ") + (err ? err->message : "read failed");
             if (err) {
-                res.errorDetail = err->message;
                 g_error_free(err);
             }
             g_object_unref(conn);
@@ -132,8 +145,8 @@ auto postJsonToServer(uint16_t port, const std::string& token, const std::string
         if (n == 0) {
             break;
         }
-        if (raw.size() + static_cast<size_t>(n) > MAX_LINE_BYTES + 65536) {
-            res.errorDetail = "Response from MoreXournal exceeded size limit";
+        if (raw.size() + static_cast<size_t>(n) > MAX_RESPONSE_BYTES) {
+            res.errorDetail = RESPONSE_TOO_LARGE_MSG;
             g_object_unref(conn);
             return res;
         }
@@ -186,7 +199,9 @@ auto postJsonToServer(uint16_t port, const std::string& token, const std::string
     return res;
 }
 
-void writeJsonLine(const nlohmann::json& j) { std::cout << j.dump() << '\n' << std::flush; }
+void writeJsonLine(const nlohmann::json& j) {
+    std::cout << j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << '\n' << std::flush;
+}
 
 void writeJsonRpcError(const nlohmann::json& id, int code, std::string_view message) {
     writeJsonLine({{"jsonrpc", "2.0"}, {"id", id}, {"error", {{"code", code}, {"message", message}}}});
@@ -232,6 +247,10 @@ int main(int argc, char* argv[]) {
 
     if (token.empty()) {
         std::cerr << "morexournal-mcp: missing access token (pass --token or set MOREXOURNAL_MCP_TOKEN)\n";
+        return 2;
+    }
+    if (hasCrLf(token)) {
+        std::cerr << "morexournal-mcp: access token must not contain CR or LF characters\n";
         return 2;
     }
 
@@ -307,7 +326,7 @@ int main(int argc, char* argv[]) {
         if (resp.status == 0) {
             std::cerr << "morexournal-mcp: " << resp.errorDetail << "\n";
             if (hasId) {
-                writeJsonRpcError(id, -32000, NOT_RUNNING_MSG);
+                writeJsonRpcError(id, -32000, resp.errorDetail.empty() ? NOT_RUNNING_MSG : resp.errorDetail);
             }
             continue;
         }

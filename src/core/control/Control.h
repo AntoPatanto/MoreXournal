@@ -331,6 +331,7 @@ public:
     PluginController* getPluginController() const;
     xoj::mcp::McpServer* getMcpServer() const;
     void applyMcpSettings();
+    bool isBusy() const;
     const Palette& getPalette() const;
 
     /**
@@ -551,6 +552,7 @@ private:
     GtkProgressBar* pgState = nullptr;
     size_t maxState = 0;
     bool isBlocking;
+    bool isPrinting = false;
 
     GladeSearchpath* gladeSearchPath;
 

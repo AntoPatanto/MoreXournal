@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: xournalpp\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 20:23+0100\n"
+"POT-Creation-Date: 2026-11-29 07:33+0100\n"
 "PO-Revision-Date: 2026-09-23 09:43\n"
 "Last-Translator: \n"
 "Language-Team: French\n"
@@ -27,19 +27,19 @@ msgstr ""
 "Veuillez définir le dossier d'enregistrement sous \"Préférences > "
 "Enregistrement audio\""
 
-#: ../src/core/control/Control.cpp:236
+#: ../src/core/control/Control.cpp:237
 #, c++-format
 msgid "Filesystem error: {1}"
 msgstr "Erreur du système de fichiers : {1}"
 
-#: ../src/core/control/Control.cpp:248
+#: ../src/core/control/Control.cpp:249
 #, c++-format
 msgid "Could not remove old autosave file \"{1}\": {2}"
 msgstr ""
 "Impossible de supprimer l'ancien fichier de sauvegarde automatique \"{1}\" : "
 "{2}"
 
-#: ../src/core/control/Control.cpp:300
+#: ../src/core/control/Control.cpp:301
 msgid ""
 "Initialization of audio devices failed. You can disable audio support in "
 "Settings->Audio"
@@ -47,33 +47,33 @@ msgstr ""
 "L'initialisation des périphériques audio a échoué. Vous pouvez désactiver la "
 "prise en charge audio dans Préférences -> Enregistrement audio"
 
-#: ../src/core/control/Control.cpp:815 ../src/core/control/Control.cpp:1884
-#: ../src/core/control/Control.cpp:2264
+#: ../src/core/control/Control.cpp:816 ../src/core/control/Control.cpp:1885
+#: ../src/core/control/Control.cpp:2272
 msgid "Cancel"
 msgstr "Annuler"
 
-#: ../src/core/control/Control.cpp:816
+#: ../src/core/control/Control.cpp:817
 msgid "Insert after current page"
 msgstr "Insérer après la page courante"
 
-#: ../src/core/control/Control.cpp:817
+#: ../src/core/control/Control.cpp:818
 msgid "Insert at end"
 msgstr "Insérer à la fin"
 
-#: ../src/core/control/Control.cpp:820
+#: ../src/core/control/Control.cpp:821
 msgid "_Journal"
 msgstr "_Journal"
 
-#: ../src/core/control/Control.cpp:820
+#: ../src/core/control/Control.cpp:821
 msgid "Paper B_ackground"
 msgstr "_Arrière-plan de papier"
 
-#: ../src/core/control/Control.cpp:821
+#: ../src/core/control/Control.cpp:822
 #: ../src/core/control/pagetype/PageTypeHandler.cpp:43
 msgid "With PDF background"
 msgstr "Avec fond PDF"
 
-#: ../src/core/control/Control.cpp:824
+#: ../src/core/control/Control.cpp:825
 #, c++-format
 msgid ""
 "Your current document does not contain PDF Page no {1}\n"
@@ -86,18 +86,18 @@ msgstr ""
 "\n"
 "Conseil : Vous pouvez sélectionner {2} pour insérer une page PDF."
 
-#: ../src/core/control/Control.cpp:867
+#: ../src/core/control/Control.cpp:868
 msgid ""
 "No pdf pages available to append. You may need to reopen the document first."
 msgstr ""
 "Aucune page PDF de disponible à ajouter. Vous devrez peut-être rouvrir le "
 "document d'abord."
 
-#: ../src/core/control/Control.cpp:881
+#: ../src/core/control/Control.cpp:882
 msgid "Unable to retrieve pdf page."
 msgstr "Impossible de récupérer la page PDF."
 
-#: ../src/core/control/Control.cpp:1506
+#: ../src/core/control/Control.cpp:1507
 #, c++-format
 msgid ""
 "Do not open Autosave files. They may will be overwritten!\n"
@@ -109,22 +109,22 @@ msgstr ""
 "Copier les fichiers vers un autre dossier.\n"
 "Les fichiers du dossier {1} ne peuvent pas être ouverts."
 
-#: ../src/core/control/Control.cpp:1526
+#: ../src/core/control/Control.cpp:1527
 #, c++-format
 msgid "file: {1}"
 msgstr "fichier : {1}"
 
-#: ../src/core/control/Control.cpp:1569
+#: ../src/core/control/Control.cpp:1570
 #, c++-format
 msgid "<i>Above error repeated {1} times</i>"
 msgstr "<i>Erreur ci-dessus répétée {1} fois</i>"
 
-#: ../src/core/control/Control.cpp:1581
+#: ../src/core/control/Control.cpp:1582
 #, c++-format
 msgid "<i>&lt;{1} more lines of error messages&gt;</i>"
 msgstr "<i>&lt;{1} lignes de messages d'erreur supplémentaires&gt;</i>"
 
-#: ../src/core/control/Control.cpp:1620
+#: ../src/core/control/Control.cpp:1621
 #, c++-format
 msgid ""
 "Error opening file \"{1}\".\n"
@@ -137,7 +137,7 @@ msgstr ""
 "<tt>{2}</tt>\n"
 "<b>{3}</b>"
 
-#: ../src/core/control/Control.cpp:1634
+#: ../src/core/control/Control.cpp:1635
 #, c++-format
 msgid ""
 "There were some errors while loading the file. Some information might have "
@@ -155,19 +155,19 @@ msgstr ""
 "Messages d'erreur :\n"
 "<tt>{1}</tt>"
 
-#: ../src/core/control/Control.cpp:1650
+#: ../src/core/control/Control.cpp:1651
 msgid "Yes"
 msgstr "Oui"
 
-#: ../src/core/control/Control.cpp:1650
+#: ../src/core/control/Control.cpp:1651
 msgid "No"
 msgstr "Non"
 
-#: ../src/core/control/Control.cpp:1652
+#: ../src/core/control/Control.cpp:1653
 msgid "File version mismatch"
 msgstr "La version du fichier ne correspond pas"
 
-#: ../src/core/control/Control.cpp:1653
+#: ../src/core/control/Control.cpp:1654
 msgid ""
 "The file being loaded has a file format version newer than the one currently "
 "supported by this version of Xournal++, so it may not load properly. Open "
@@ -178,29 +178,29 @@ msgstr ""
 "+, il pourrait par conséquent ne pas se charger correctement. L'ouvrir quand "
 "même ?"
 
-#: ../src/core/control/Control.cpp:1676
+#: ../src/core/control/Control.cpp:1677
 #, c++-format
 msgid ""
 "Error reading PDF file \"{1}\"\n"
 "{2}"
 msgstr "Erreur de lecture du fichier PDF \"{1}\" {2}"
 
-#: ../src/core/control/Control.cpp:1697
+#: ../src/core/control/Control.cpp:1698
 #, c++-format
 msgid "Error reading PNG file \"{1}\""
 msgstr "Erreur lors de la lecture du fichier PNG \"{1}\""
 
-#: ../src/core/control/Control.cpp:1732
+#: ../src/core/control/Control.cpp:1733
 #, c++-format
 msgid "Error reading template file \"{1}\""
 msgstr "Erreur lors de la lecture du fichier modèle \"{1}\""
 
-#: ../src/core/control/Control.cpp:1751
+#: ../src/core/control/Control.cpp:1752
 #, c++-format
 msgid "Failed to determine if path exists \"{1}\": {2}"
 msgstr "Impossible de déterminer si le chemin existe \"{1}\" : {2}"
 
-#: ../src/core/control/Control.cpp:1752
+#: ../src/core/control/Control.cpp:1753
 #, c++-format
 msgid ""
 "That file does not exist:\n"
@@ -209,7 +209,7 @@ msgstr ""
 "Ce fichier n'existe pas :\n"
 "\"{1}\""
 
-#: ../src/core/control/Control.cpp:1864
+#: ../src/core/control/Control.cpp:1865
 msgid ""
 "The attached background file could not be found. It might have been moved, "
 "renamed or deleted."
@@ -217,7 +217,7 @@ msgstr ""
 "Le fichier d'arrière-plan attaché est introuvable. Il a peut-être été "
 "déplacé, renommé ou supprimé."
 
-#: ../src/core/control/Control.cpp:1867
+#: ../src/core/control/Control.cpp:1868
 #, c++-format
 msgid ""
 "The background file \"{1}\" could not be found. It might have been moved, "
@@ -228,7 +228,7 @@ msgstr ""
 "déplacé, renommé ou supprimé.\n"
 "Il a été vu pour la dernière fois ici : \"{2}\""
 
-#: ../src/core/control/Control.cpp:1877
+#: ../src/core/control/Control.cpp:1878
 #, c++-format
 msgid ""
 "\n"
@@ -237,71 +237,71 @@ msgstr ""
 "\n"
 "Fichier de remplacement proposé : \"{1}\""
 
-#: ../src/core/control/Control.cpp:1882
+#: ../src/core/control/Control.cpp:1883
 msgid "Select another PDF"
 msgstr "Sélectionnez un autre PDF"
 
-#: ../src/core/control/Control.cpp:1883
+#: ../src/core/control/Control.cpp:1884
 msgid "Remove PDF Background"
 msgstr "Supprimer l'arrière-plan du PDF"
 
-#: ../src/core/control/Control.cpp:1887
+#: ../src/core/control/Control.cpp:1888
 msgid "Use proposed PDF"
 msgstr "Utiliser le PDF proposé"
 
-#: ../src/core/control/Control.cpp:1890
+#: ../src/core/control/Control.cpp:1891
 msgid "Missing PDF background file"
 msgstr "Fichier d'arrière-plan PDF manquant"
 
-#: ../src/core/control/Control.cpp:2021
+#: ../src/core/control/Control.cpp:2029
 msgid "Select font"
 msgstr "Choisir la police"
 
-#: ../src/core/control/Control.cpp:2040
+#: ../src/core/control/Control.cpp:2048
 #: ../src/core/gui/toolbarMenubar/ColorSelectorToolItem.cpp:57
 msgid "Select color"
 msgstr "Choisir la couleur"
 
-#: ../src/core/control/Control.cpp:2065 ../src/core/control/Control.cpp:2079
+#: ../src/core/control/Control.cpp:2073 ../src/core/control/Control.cpp:2087
 msgid "Unsaved Document"
 msgstr "Document non enregistré"
 
-#: ../src/core/control/Control.cpp:2085
+#: ../src/core/control/Control.cpp:2093
 msgid "Not saved yet"
 msgstr "Pas encore enregistré"
 
-#: ../src/core/control/Control.cpp:2085
+#: ../src/core/control/Control.cpp:2093
 msgid "Unsaved changes"
 msgstr "Modifications non enregistrées"
 
-#: ../src/core/control/Control.cpp:2085
+#: ../src/core/control/Control.cpp:2093
 msgid "Saved"
 msgstr "Enregistré"
 
-#: ../src/core/control/Control.cpp:2257
+#: ../src/core/control/Control.cpp:2265
 msgid "Document file was removed."
 msgstr "Le fichier du document a été supprimé."
 
-#: ../src/core/control/Control.cpp:2257
+#: ../src/core/control/Control.cpp:2265
 msgid "This document is not saved yet."
 msgstr "Ce document n'est pas encore enregistré."
 
-#: ../src/core/control/Control.cpp:2259
+#: ../src/core/control/Control.cpp:2267
 msgid "Save As..."
 msgstr "Enregistrer sous..."
 
-#: ../src/core/control/Control.cpp:2259 ../src/core/control/jobs/SaveJob.cpp:25
+#: ../src/core/control/Control.cpp:2267 ../src/core/control/jobs/SaveJob.cpp:25
 #: ../src/core/gui/dialog/PageTemplateDialog.cpp:136
 #: ../src/core/gui/dialog/XojSaveDlg.cpp:73
 #: ../src/core/gui/toolbarMenubar/ToolMenuHandler.cpp:266
 msgid "Save"
 msgstr "Sauvegarder"
 
-#: ../src/core/control/Control.cpp:2262
+#: ../src/core/control/Control.cpp:2270
 msgid "Discard"
 msgstr "Fermer sans enregistrer"
 
-#: ../src/core/control/Control.cpp:2342
+#: ../src/core/control/Control.cpp:2350
 #, c++-format
 msgid "Creating Gtk demo subprocess failed: {1} (exit code: {2})"
 msgstr ""
@@ -853,11 +853,11 @@ msgstr "Graphique isométrique"
 msgid "Image"
 msgstr "Image"
 
-#: ../src/core/control/settings/Settings.cpp:183
+#: ../src/core/control/settings/Settings.cpp:184
 msgid "%F-Note-%H-%M"
 msgstr "%F-Note-%H-%M"
 
-#: ../src/core/control/settings/Settings.cpp:184
+#: ../src/core/control/settings/Settings.cpp:185
 msgid "%{name}_annotated"
 msgstr "%{name}_annoté"
 
@@ -1162,7 +1162,7 @@ msgid "Zoom out"
 msgstr "Dézoomer"
 
 #: ../src/core/gui/FloatingTools.cpp:107
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1088
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1078
 msgid "Zoom"
 msgstr "Zoom"
 
@@ -1191,6 +1191,14 @@ msgstr ""
 #: ../src/core/gui/LinkPopover.cpp:70
 msgid "Double click to edit. CTRL + click to open."
 msgstr "Double-cliquez pour modifier. CTRL + cliquez pour ouvrir."
+
+#: ../src/core/gui/MainWindow.cpp:370
+msgid ""
+"AI assistants are connected to another MoreXournal window. They read and "
+"edit the document open there."
+msgstr ""
+"Les assistants IA sont connectés à une autre fenêtre MoreXournal. Ils lisent "
+"et modifient le document qui y est ouvert."
 
 #: ../src/core/gui/PageView.cpp:410
 #, c++-format
@@ -1389,7 +1397,7 @@ msgid "Lasso"
 msgstr "Lasso"
 
 #: ../src/core/gui/ToolPill.cpp:467 ../src/core/gui/ToolPill.cpp:955
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:123
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:124
 msgid "Rectangle"
 msgstr "Rectangle"
 
@@ -1494,8 +1502,8 @@ msgid "or tap the page"
 msgstr "ou appuyez sur la page"
 
 #: ../src/core/gui/ToolPill.cpp:904
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1726
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1729
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1716
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1719
 msgid "LaTeX"
 msgstr "LaTeX"
 
@@ -1537,7 +1545,7 @@ msgid "Main menu"
 msgstr "Menu principal"
 
 #: ../src/core/gui/TopBar.cpp:524 ../src/core/gui/dialog/ButtonConfigGui.cpp:79
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1271
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1261
 #: ../src/core/gui/toolbarMenubar/ToolMenuHandler.cpp:356
 #: ../src/core/gui/toolbarMenubar/ToolMenuHandler.cpp:481
 msgid "Pen"
@@ -1585,7 +1593,7 @@ msgid "Redo"
 msgstr "Refaire"
 
 #: ../src/core/gui/TopBar.cpp:591 ../src/core/gui/TopBar.cpp:857
-#: ../src/core/gui/dialog/SettingsDialog.cpp:945
+#: ../src/core/gui/dialog/SettingsDialog.cpp:935
 msgid "Page sidebar"
 msgstr "Barre latérale des pages"
 
@@ -1613,7 +1621,7 @@ msgid "New page"
 msgstr "Nouvelle page"
 
 #: ../src/core/gui/TopBar.cpp:667 ../src/core/gui/TopBar.cpp:868
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1223
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1213
 msgid "Fullscreen"
 msgstr "Plein écran"
 
@@ -1737,11 +1745,11 @@ msgstr "Dessin normal"
 msgid "Shape Recognizer"
 msgstr "Identificateur de forme"
 
-#: ../src/core/gui/dialog/DeviceTestingArea.cpp:175
+#: ../src/core/gui/dialog/DeviceTestingArea.cpp:179
 msgid "Export Logs"
 msgstr "Exporter les journaux"
 
-#: ../src/core/gui/dialog/DeviceTestingArea.cpp:175
+#: ../src/core/gui/dialog/DeviceTestingArea.cpp:179
 #: ../src/core/gui/dialog/XojSaveDlg.cpp:81
 msgid "Export"
 msgstr "Exporter"
@@ -1785,7 +1793,7 @@ msgstr "Fichiers LaTeX"
 
 #: ../src/core/gui/dialog/FormatDialog.cpp:50
 #: ../src/core/gui/dialog/PageTemplateDialog.cpp:94
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1474
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1464
 #: ../src/core/gui/menus/popoverMenus/PageTypeSelectionPopover.cpp:163
 msgid "Custom"
 msgstr "Personnalisé"
@@ -1799,7 +1807,7 @@ msgid "Previously selected language not available anymore!"
 msgstr "La langue sélectionnée précédemment n'est plus disponible !"
 
 #: ../src/core/gui/dialog/LatexSettingsPanel.cpp:65
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1740
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1730
 msgid "Editor theme"
 msgstr "Thème de l'éditeur"
 
@@ -1834,15 +1842,15 @@ msgstr ""
 "Erreur : {1} n'est pas un fichier normal. Veuillez vérifier les paramètres "
 "de votre fichier de modèle LaTeX. "
 
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:70
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1766
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1772
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1775
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:74
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1756
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1762
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1765
 msgid "AI assistants"
 msgstr "Assistants IA"
 
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:72
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1770
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:76
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1760
 msgid ""
 "Let AI tools on this computer, such as Claude Code or Codex, see the open "
 "document through the Model Context Protocol (MCP). Nothing leaves this "
@@ -1852,35 +1860,35 @@ msgstr ""
 "à consulter le document ouvert via le Model Context Protocol (MCP). Rien ne "
 "quitte cet ordinateur, sauf si l'outil d'IA l'envoie lui-même."
 
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:81
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1779
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1781
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1784
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:85
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1769
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1771
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1774
 msgid "Connection"
 msgstr "Connexion"
 
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:88
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1786
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:92
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1776
 msgid "Set up an assistant"
 msgstr "Configurer un assistant"
 
 #: ../src/core/gui/dialog/McpSettingsPanel.cpp:142
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1773
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1763
 msgid "Allow AI assistants to connect"
 msgstr "Autoriser la connexion des assistants IA"
 
 #: ../src/core/gui/dialog/McpSettingsPanel.cpp:149
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:423
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:424
 msgid "Off. No AI tool can connect."
 msgstr "Désactivé. Aucun outil d'IA ne peut se connecter."
 
 #: ../src/core/gui/dialog/McpSettingsPanel.cpp:169
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1775
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1765
 msgid "Allow edits"
 msgstr "Autoriser les modifications"
 
 #: ../src/core/gui/dialog/McpSettingsPanel.cpp:171
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1776
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1766
 msgid ""
 "Assistants can add text, strokes, shapes and pages. Each change is one undo "
 "step, and assistants can't delete what you wrote."
@@ -1890,17 +1898,17 @@ msgstr ""
 "assistants ne peuvent pas supprimer ce que vous avez écrit."
 
 #: ../src/core/gui/dialog/McpSettingsPanel.cpp:191
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1779
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1769
 msgid "Address"
 msgstr "Adresse"
 
 #: ../src/core/gui/dialog/McpSettingsPanel.cpp:202
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1781
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1771
 msgid "Access token"
 msgstr "Jeton d'accès"
 
 #: ../src/core/gui/dialog/McpSettingsPanel.cpp:210
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:453
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:454
 msgid "Show"
 msgstr "Afficher"
 
@@ -1909,7 +1917,7 @@ msgid "New token"
 msgstr "Nouveau jeton"
 
 #: ../src/core/gui/dialog/McpSettingsPanel.cpp:223
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1782
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1772
 msgid ""
 "A new token disconnects every AI tool until you paste the new setup command."
 msgstr ""
@@ -1917,7 +1925,7 @@ msgstr ""
 "la nouvelle commande de configuration."
 
 #: ../src/core/gui/dialog/McpSettingsPanel.cpp:230
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1784
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1774
 msgid "Connected now"
 msgstr "Connectés actuellement"
 
@@ -1934,7 +1942,7 @@ msgid "Claude Desktop"
 msgstr "Claude Desktop"
 
 #: ../src/core/gui/dialog/McpSettingsPanel.cpp:273
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:460
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:461
 msgid "Run once in a terminal:"
 msgstr "Exécutez une fois dans un terminal :"
 
@@ -1947,37 +1955,37 @@ msgstr "Copié"
 msgid "Copy"
 msgstr "Copier"
 
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:438
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:439
 msgid "On after you press Save. No AI tool can connect yet."
 msgstr ""
 "Activé après avoir cliqué sur Sauvegarder. Aucun outil d'IA ne peut encore "
 "se connecter."
 
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:444
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:445
 msgid "On. Listening on this computer only (127.0.0.1)."
 msgstr "Activé. Écoute uniquement sur cet ordinateur (127.0.0.1)."
 
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:450
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:451
 msgid "Hide"
 msgstr "Masquer"
 
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:463
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:464
 msgid "Add to ~/.codex/config.toml:"
 msgstr "Ajoutez à ~/.codex/config.toml :"
 
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:467
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:468
 msgid "Add to claude_desktop_config.json (uses the bundled stdio bridge):"
 msgstr "Ajoutez à claude_desktop_config.json (utilise le pont stdio inclus) :"
 
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:488
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:489
 msgid "None yet"
 msgstr "Aucun pour le moment"
 
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:500
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:501
 msgid "connected just now"
 msgstr "connecté à l'instant"
 
-#: ../src/core/gui/dialog/McpSettingsPanel.cpp:502
+#: ../src/core/gui/dialog/McpSettingsPanel.cpp:503
 #, c++-format
 msgid "connected {1} min ago"
 msgstr "connecté il y a {1} min"
@@ -2036,7 +2044,7 @@ msgstr "Entrée"
 msgid "Features"
 msgstr "Fonctionnalités"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:154
+#: ../src/core/gui/dialog/SettingsDialog.cpp:144
 msgid ""
 "%{name}\tFilename of the PDF background (if any)\n"
 "%{file}\t\tSaved filename of the document\n"
@@ -2094,51 +2102,51 @@ msgstr ""
 "\n"
 "Les caractères interdits sont remplacés par \"_\"."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:398
+#: ../src/core/gui/dialog/SettingsDialog.cpp:388
 msgid "Select folder for audio recordings"
 msgstr "Sélectionner le dossier des enregistrements audio"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:576
+#: ../src/core/gui/dialog/SettingsDialog.cpp:566
 msgid "Restart needed"
 msgstr "Redémarrage requis"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:802
+#: ../src/core/gui/dialog/SettingsDialog.cpp:792
 msgid "General"
 msgstr "Général"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:806
+#: ../src/core/gui/dialog/SettingsDialog.cpp:796
 msgid "Language"
 msgstr "Langue"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:810
-#: ../src/core/gui/dialog/SettingsDialog.cpp:812
+#: ../src/core/gui/dialog/SettingsDialog.cpp:800
+#: ../src/core/gui/dialog/SettingsDialog.cpp:802
 msgid "Interface language"
 msgstr "Langue de l'interface"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:811
-#: ../src/core/gui/dialog/SettingsDialog.cpp:813
-#: ../src/core/gui/dialog/SettingsDialog.cpp:873
-#: ../src/core/gui/dialog/SettingsDialog.cpp:875
-#: ../src/core/gui/dialog/SettingsDialog.cpp:878
-#: ../src/core/gui/dialog/SettingsDialog.cpp:880
-#: ../src/core/gui/dialog/SettingsDialog.cpp:919
-#: ../src/core/gui/dialog/SettingsDialog.cpp:921
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1502
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1504
+#: ../src/core/gui/dialog/SettingsDialog.cpp:801
+#: ../src/core/gui/dialog/SettingsDialog.cpp:803
+#: ../src/core/gui/dialog/SettingsDialog.cpp:863
+#: ../src/core/gui/dialog/SettingsDialog.cpp:865
+#: ../src/core/gui/dialog/SettingsDialog.cpp:868
+#: ../src/core/gui/dialog/SettingsDialog.cpp:870
+#: ../src/core/gui/dialog/SettingsDialog.cpp:909
+#: ../src/core/gui/dialog/SettingsDialog.cpp:911
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1492
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1494
 msgid "Takes effect after a restart."
 msgstr "Prend effet après un redémarrage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:818
+#: ../src/core/gui/dialog/SettingsDialog.cpp:808
 msgid "Autosave"
 msgstr "Enregistrement automatique"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:821
-#: ../src/core/gui/dialog/SettingsDialog.cpp:824
+#: ../src/core/gui/dialog/SettingsDialog.cpp:811
+#: ../src/core/gui/dialog/SettingsDialog.cpp:814
 msgid "Save a backup copy automatically"
 msgstr "Enregistrer automatiquement une copie de sauvegarde"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:822
-#: ../src/core/gui/dialog/SettingsDialog.cpp:825
+#: ../src/core/gui/dialog/SettingsDialog.cpp:812
+#: ../src/core/gui/dialog/SettingsDialog.cpp:815
 msgid ""
 "Saved next to the document as .autosave.xopp. Unsaved documents go to the "
 "configuration folder."
@@ -2146,128 +2154,128 @@ msgstr ""
 "Enregistrée à côté du document sous le nom .autosave.xopp. Les documents non "
 "enregistrés sont placés dans le dossier de configuration."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:828
-#: ../src/core/gui/dialog/SettingsDialog.cpp:830
+#: ../src/core/gui/dialog/SettingsDialog.cpp:818
+#: ../src/core/gui/dialog/SettingsDialog.cpp:820
 msgid "Interval"
 msgstr "Intervalle"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:829
+#: ../src/core/gui/dialog/SettingsDialog.cpp:819
 msgid "min"
 msgstr "min"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:829
+#: ../src/core/gui/dialog/SettingsDialog.cpp:819
 msgid "Turn on “Save a backup copy automatically” to change this."
 msgstr ""
 "Activez « Enregistrer automatiquement une copie de sauvegarde » pour "
 "modifier ce réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:836
+#: ../src/core/gui/dialog/SettingsDialog.cpp:826
 msgid "Default file names"
 msgstr "Noms de fichiers par défaut"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:840
-#: ../src/core/gui/dialog/SettingsDialog.cpp:841
+#: ../src/core/gui/dialog/SettingsDialog.cpp:830
+#: ../src/core/gui/dialog/SettingsDialog.cpp:831
 msgid "New documents"
 msgstr "Nouveaux documents"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:840
-#: ../src/core/gui/dialog/SettingsDialog.cpp:842
+#: ../src/core/gui/dialog/SettingsDialog.cpp:830
+#: ../src/core/gui/dialog/SettingsDialog.cpp:832
 msgid "Example: 2026-11-28-Note-09-15"
 msgstr "Exemple : 2026-11-28-Note-09-15"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:844
-#: ../src/core/gui/dialog/SettingsDialog.cpp:846
+#: ../src/core/gui/dialog/SettingsDialog.cpp:834
+#: ../src/core/gui/dialog/SettingsDialog.cpp:836
 msgid "Annotated PDF export"
 msgstr "Exportation de PDF annoté"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:845
-#: ../src/core/gui/dialog/SettingsDialog.cpp:847
+#: ../src/core/gui/dialog/SettingsDialog.cpp:835
+#: ../src/core/gui/dialog/SettingsDialog.cpp:837
 msgid "Example: lecture-07_annotated.pdf"
 msgstr "Exemple : cours-07_annoté.pdf"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:850
+#: ../src/core/gui/dialog/SettingsDialog.cpp:840
 #: ../src/core/gui/toolbarMenubar/ToolPageLayer.cpp:169
 msgid "Show all"
 msgstr "Afficher tout"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:853
-#: ../src/core/gui/dialog/SettingsDialog.cpp:855
+#: ../src/core/gui/dialog/SettingsDialog.cpp:843
+#: ../src/core/gui/dialog/SettingsDialog.cpp:845
 msgid "Placeholders"
 msgstr "Variables"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:854
-#: ../src/core/gui/dialog/SettingsDialog.cpp:856
+#: ../src/core/gui/dialog/SettingsDialog.cpp:844
+#: ../src/core/gui/dialog/SettingsDialog.cpp:846
 msgid "%F date, %H hour, %M minute, %{name} PDF name and more"
 msgstr "%F date, %H heure, %M minute, %{name} nom du PDF et plus encore"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:861
+#: ../src/core/gui/dialog/SettingsDialog.cpp:851
 msgid "Appearance"
 msgstr "Apparence"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:865
-#: ../src/core/gui/dialog/SettingsDialog.cpp:868
-#: ../src/core/gui/dialog/SettingsDialog.cpp:869
+#: ../src/core/gui/dialog/SettingsDialog.cpp:855
+#: ../src/core/gui/dialog/SettingsDialog.cpp:858
+#: ../src/core/gui/dialog/SettingsDialog.cpp:859
 msgid "Theme"
 msgstr "Thème"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:868
+#: ../src/core/gui/dialog/SettingsDialog.cpp:858
 msgid "System"
 msgstr "Système"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:868
+#: ../src/core/gui/dialog/SettingsDialog.cpp:858
 msgid "Light"
 msgstr "Clair"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:868
+#: ../src/core/gui/dialog/SettingsDialog.cpp:858
 msgid "Dark"
 msgstr "Sombre"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:872
+#: ../src/core/gui/dialog/SettingsDialog.cpp:862
 msgid "Color"
 msgstr "Couleur"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:872
+#: ../src/core/gui/dialog/SettingsDialog.cpp:862
 msgid "Lucide"
 msgstr "Lucide"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:872
-#: ../src/core/gui/dialog/SettingsDialog.cpp:874
+#: ../src/core/gui/dialog/SettingsDialog.cpp:862
+#: ../src/core/gui/dialog/SettingsDialog.cpp:864
 msgid "Icon style"
 msgstr "Style d'icônes"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:877
-#: ../src/core/gui/dialog/SettingsDialog.cpp:879
+#: ../src/core/gui/dialog/SettingsDialog.cpp:867
+#: ../src/core/gui/dialog/SettingsDialog.cpp:869
 msgid "Use system icons when available"
 msgstr "Utiliser les icônes système si disponibles"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:882
-#: ../src/core/gui/dialog/SettingsDialog.cpp:883
+#: ../src/core/gui/dialog/SettingsDialog.cpp:872
+#: ../src/core/gui/dialog/SettingsDialog.cpp:873
 msgid "Shadow behind pages"
 msgstr "Ombre derrière les pages"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:889
+#: ../src/core/gui/dialog/SettingsDialog.cpp:879
 msgid "Touch mode"
 msgstr "Mode tactile"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:892
+#: ../src/core/gui/dialog/SettingsDialog.cpp:882
 msgid "Automatic"
 msgstr "Automatique"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:892
+#: ../src/core/gui/dialog/SettingsDialog.cpp:882
 msgid "Off"
 msgstr "Désactivé"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:892
+#: ../src/core/gui/dialog/SettingsDialog.cpp:882
 msgid "On"
 msgstr "Activé"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:892
-#: ../src/core/gui/dialog/SettingsDialog.cpp:894
+#: ../src/core/gui/dialog/SettingsDialog.cpp:882
+#: ../src/core/gui/dialog/SettingsDialog.cpp:884
 msgid "Larger controls for fingers"
 msgstr "Contrôles agrandis pour les doigts"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:893
-#: ../src/core/gui/dialog/SettingsDialog.cpp:895
+#: ../src/core/gui/dialog/SettingsDialog.cpp:883
+#: ../src/core/gui/dialog/SettingsDialog.cpp:885
 msgid ""
 "Automatic switches on with finger touch and mouse. The pen keeps the current "
 "layout."
@@ -2275,136 +2283,136 @@ msgstr ""
 "Automatique s'active au doigt et à la souris. Le stylet conserve la "
 "disposition actuelle."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:901
+#: ../src/core/gui/dialog/SettingsDialog.cpp:891
 msgid "Window"
 msgstr "Fenêtre"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:904
-#: ../src/core/gui/dialog/SettingsDialog.cpp:906
+#: ../src/core/gui/dialog/SettingsDialog.cpp:894
+#: ../src/core/gui/dialog/SettingsDialog.cpp:896
 msgid "Always show the menu bar"
 msgstr "Toujours afficher la barre de menus"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:905
-#: ../src/core/gui/dialog/SettingsDialog.cpp:907
+#: ../src/core/gui/dialog/SettingsDialog.cpp:895
+#: ../src/core/gui/dialog/SettingsDialog.cpp:897
 msgid "Otherwise press Alt to show it. F10 toggles it."
 msgstr ""
 "Sinon, appuyez sur Alt pour l'afficher. F10 permet de l'afficher ou de la "
 "masquer."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:910
-#: ../src/core/gui/dialog/SettingsDialog.cpp:911
+#: ../src/core/gui/dialog/SettingsDialog.cpp:900
+#: ../src/core/gui/dialog/SettingsDialog.cpp:901
 msgid "File path in the title"
 msgstr "Chemin du fichier dans le titre"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:914
-#: ../src/core/gui/dialog/SettingsDialog.cpp:915
+#: ../src/core/gui/dialog/SettingsDialog.cpp:904
+#: ../src/core/gui/dialog/SettingsDialog.cpp:905
 msgid "Page number in the title"
 msgstr "Numéro de page dans le titre"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:919
-#: ../src/core/gui/dialog/SettingsDialog.cpp:920
+#: ../src/core/gui/dialog/SettingsDialog.cpp:909
+#: ../src/core/gui/dialog/SettingsDialog.cpp:910
 msgid "Tools in the title bar"
 msgstr "Outils dans la barre de titre"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:931
+#: ../src/core/gui/dialog/SettingsDialog.cpp:921
 msgid "Left-handed layout"
 msgstr "Disposition pour gaucher"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:934
-#: ../src/core/gui/dialog/SettingsDialog.cpp:935
+#: ../src/core/gui/dialog/SettingsDialog.cpp:924
+#: ../src/core/gui/dialog/SettingsDialog.cpp:925
 msgid "Page sidebar on the right"
 msgstr "Barre latérale des pages à droite"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:938
-#: ../src/core/gui/dialog/SettingsDialog.cpp:940
+#: ../src/core/gui/dialog/SettingsDialog.cpp:928
+#: ../src/core/gui/dialog/SettingsDialog.cpp:930
 msgid "Vertical scrollbar on the left"
 msgstr "Barre de défilement verticale à gauche"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:950
+#: ../src/core/gui/dialog/SettingsDialog.cpp:940
 msgid "None"
 msgstr "Aucune"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:950
+#: ../src/core/gui/dialog/SettingsDialog.cpp:940
 msgid "Below preview"
 msgstr "En dessous de la miniature"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:950
+#: ../src/core/gui/dialog/SettingsDialog.cpp:940
 msgid "Circle background"
 msgstr "Sur gommette circulaire"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:950
+#: ../src/core/gui/dialog/SettingsDialog.cpp:940
 msgid "Square background"
 msgstr "Sur gommette carrée"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:950
-#: ../src/core/gui/dialog/SettingsDialog.cpp:951
+#: ../src/core/gui/dialog/SettingsDialog.cpp:940
+#: ../src/core/gui/dialog/SettingsDialog.cpp:941
 msgid "Page numbers"
 msgstr "Numéros de page"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:957
+#: ../src/core/gui/dialog/SettingsDialog.cpp:947
 msgid "Scrollbars"
 msgstr "Barres de défilement"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:960
-#: ../src/core/gui/dialog/SettingsDialog.cpp:962
+#: ../src/core/gui/dialog/SettingsDialog.cpp:950
+#: ../src/core/gui/dialog/SettingsDialog.cpp:952
 msgid "Hide the horizontal scrollbar"
 msgstr "Masquer la barre de défilement horizontale"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:964
-#: ../src/core/gui/dialog/SettingsDialog.cpp:966
+#: ../src/core/gui/dialog/SettingsDialog.cpp:954
+#: ../src/core/gui/dialog/SettingsDialog.cpp:956
 msgid "Hide the vertical scrollbar"
 msgstr "Masquer la barre de défilement verticale"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:968
-#: ../src/core/gui/dialog/SettingsDialog.cpp:970
+#: ../src/core/gui/dialog/SettingsDialog.cpp:958
+#: ../src/core/gui/dialog/SettingsDialog.cpp:960
 msgid "Keep scrollbars visible"
 msgstr "Garder les barres de défilement visibles"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:969
-#: ../src/core/gui/dialog/SettingsDialog.cpp:971
+#: ../src/core/gui/dialog/SettingsDialog.cpp:959
+#: ../src/core/gui/dialog/SettingsDialog.cpp:961
 msgid "Turns off fading out when you stop scrolling."
 msgstr ""
 "Désactive la disparition progressive lorsque vous arrêtez de faire défiler."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:976
+#: ../src/core/gui/dialog/SettingsDialog.cpp:966
 msgid "Interface colors"
 msgstr "Couleurs de l'interface"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:979
-#: ../src/core/gui/dialog/SettingsDialog.cpp:981
+#: ../src/core/gui/dialog/SettingsDialog.cpp:969
+#: ../src/core/gui/dialog/SettingsDialog.cpp:971
 msgid "Current page and selection border"
 msgstr "Bordure de la page courante et de la sélection"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:983
-#: ../src/core/gui/dialog/SettingsDialog.cpp:984
+#: ../src/core/gui/dialog/SettingsDialog.cpp:973
+#: ../src/core/gui/dialog/SettingsDialog.cpp:974
 msgid "Background between pages"
 msgstr "Arrière-plan entre les pages"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:987
-#: ../src/core/gui/dialog/SettingsDialog.cpp:988
+#: ../src/core/gui/dialog/SettingsDialog.cpp:977
+#: ../src/core/gui/dialog/SettingsDialog.cpp:978
 msgid "Selection"
 msgstr "Sélection"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:987
-#: ../src/core/gui/dialog/SettingsDialog.cpp:989
+#: ../src/core/gui/dialog/SettingsDialog.cpp:977
+#: ../src/core/gui/dialog/SettingsDialog.cpp:979
 msgid "Selected text and strokes."
 msgstr "Texte et traits sélectionnés."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:991
-#: ../src/core/gui/dialog/SettingsDialog.cpp:992
+#: ../src/core/gui/dialog/SettingsDialog.cpp:981
+#: ../src/core/gui/dialog/SettingsDialog.cpp:982
 msgid "Active selection"
 msgstr "Sélection active"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:991
-#: ../src/core/gui/dialog/SettingsDialog.cpp:993
+#: ../src/core/gui/dialog/SettingsDialog.cpp:981
+#: ../src/core/gui/dialog/SettingsDialog.cpp:983
 msgid "Current search result."
 msgstr "Résultat de recherche actuel."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:998
+#: ../src/core/gui/dialog/SettingsDialog.cpp:988
 msgid "Recolor pages"
 msgstr "Recolorer les pages"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:999
+#: ../src/core/gui/dialog/SettingsDialog.cpp:989
 msgid ""
 "Recoloring makes pages follow a dark theme. It can slow down moving "
 "selections."
@@ -2412,370 +2420,370 @@ msgstr ""
 "La recoloration adapte les pages à un thème sombre. Cela peut ralentir le "
 "déplacement des sélections."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1001
+#: ../src/core/gui/dialog/SettingsDialog.cpp:991
 msgid "Turn on “Recolor the pages” to change this."
 msgstr "Activez « Recolorer les pages » pour modifier ce réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1003
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1004
+#: ../src/core/gui/dialog/SettingsDialog.cpp:993
+#: ../src/core/gui/dialog/SettingsDialog.cpp:994
 msgid "Recolor the pages"
 msgstr "Recolorer les pages"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1008
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1010
+#: ../src/core/gui/dialog/SettingsDialog.cpp:998
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1000
 msgid "Recolor sidebar previews"
 msgstr "Recolorer les aperçus de la barre latérale"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1012
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1013
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1002
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1003
 msgid "Light areas become"
 msgstr "Les zones claires deviennent"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1016
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1017
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1006
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1007
 msgid "Dark areas become"
 msgstr "Les zones sombres deviennent"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1023
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1013
 msgid "Pen cursor"
 msgstr "Curseur du stylo"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1027
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1017
 msgid "No icon"
 msgstr "Aucune icône"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1027
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1017
 msgid "Small dot icon"
 msgstr "Petite icône de point"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1027
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1017
 msgid "Big pen icon"
 msgstr "Grande icône de stylo"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1027
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1017
 msgid "System cursor"
 msgstr "Curseur système"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1028
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1029
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1018
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1019
 msgid "Cursor"
 msgstr "Curseur"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1032
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1036
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1022
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1026
 msgid "Highlight the cursor position"
 msgstr "Surligner la position du curseur"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1033
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1036
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1023
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1026
 msgid "Useful for screen recordings and presentations."
 msgstr "Utile pour les captures vidéo et les présentations."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1034
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1024
 msgid "Choose “Small dot icon” or “Big pen icon” for Cursor to change this."
 msgstr ""
 "Choisissez « Petite icône de point » ou « Grande icône de stylo » pour "
 "Curseur afin de modifier ce réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1039
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1029
 msgid "Turn on “Highlight the cursor position” to change this."
 msgstr "Activez « Surligner la position du curseur » pour modifier ce réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1040
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1041
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1030
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1031
 msgid "Circle color"
 msgstr "Couleur du cercle"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1045
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1046
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1035
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1036
 msgid "Radius"
 msgstr "Rayon"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1045
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1049
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1124
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1129
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1140
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1145
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1979
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1035
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1039
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1114
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1119
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1130
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1135
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1969
 msgid "px"
 msgstr "px"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1049
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1050
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1039
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1040
 msgid "Border width"
 msgstr "Épaisseur de la bordure"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1053
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1054
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1043
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1044
 msgid "Border color"
 msgstr "Couleur de la bordure"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1060
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1050
 msgid "Color palette"
 msgstr "Palette de couleurs"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1065
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1055
 msgid "Palette"
 msgstr "Palette"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1066
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1056
 msgid "Colors shown in the tool pill and the color menu."
 msgstr ""
 "Couleurs affichées dans la barre d'outils flottante et le menu des couleurs."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1069
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1059
 msgid "Open folder"
 msgstr "Ouvrir le dossier"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1076
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1078
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1066
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1068
 msgid "Add your own palettes"
 msgstr "Ajouter vos propres palettes"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1077
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1079
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1067
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1069
 msgid "Put .gpl files in the palettes folder."
 msgstr "Placez les fichiers .gpl dans le dossier des palettes."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1084
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1074
 msgid "Pages and zoom"
 msgstr "Pages et zoom"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1092
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1093
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1082
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1083
 msgid "Ctrl + scroll step"
 msgstr "Pas de Ctrl + molette"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1097
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1098
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1087
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1088
 msgid "Zoom in/out step"
 msgstr "Pas du zoom avant/arrière"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1101
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1103
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1091
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1093
 msgid "Fit the page when opening a document"
 msgstr "Ajuster la page à l'ouverture d'un document"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1108
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1098
 msgid "Space around pages"
 msgstr "Espace autour des pages"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1109
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1099
 msgid "Extra space lets you scroll a page edge to the middle of the screen."
 msgstr ""
 "L'espace supplémentaire permet de faire défiler le bord d'une page jusqu'au "
 "milieu de l'écran."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1112
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1113
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1102
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1103
 msgid "Unlimited scrolling"
 msgstr "Défilement illimité"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1116
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1106
 msgid "Available when “Unlimited scrolling” is off."
 msgstr "Disponible lorsque « Défilement illimité » est désactivé."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1118
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1119
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1108
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1109
 msgid "Extra space left and right"
 msgstr "Espace supplémentaire à gauche et à droite"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1122
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1112
 msgid ""
 "Turn on “Extra space left and right” while “Unlimited scrolling” is off."
 msgstr ""
 "Activez « Espace supplémentaire à gauche et à droite » lorsque « Défilement "
 "illimité » est désactivé."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1124
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1125
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1114
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1115
 msgid "Left space"
 msgstr "Espace à gauche"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1129
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1130
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1119
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1120
 msgid "Right space"
 msgstr "Espace à droite"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1134
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1135
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1124
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1125
 msgid "Extra space above and below"
 msgstr "Espace supplémentaire au-dessus et en dessous"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1138
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1128
 msgid ""
 "Turn on “Extra space above and below” while “Unlimited scrolling” is off."
 msgstr ""
 "Activez « Espace supplémentaire au-dessus et en dessous » lorsque "
 "« Défilement illimité » est désactivé."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1140
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1141
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1130
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1131
 msgid "Space above"
 msgstr "Espace au-dessus"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1145
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1146
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1135
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1136
 msgid "Space below"
 msgstr "Espace en dessous"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1152
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1142
 msgid "New pages"
 msgstr "Nouvelles pages"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1156
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1146
 msgid "When scrolling past the last page"
 msgstr "En défilant au-delà de la dernière page"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1158
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1148
 msgid "When drawing on the last page"
 msgstr "En dessinant sur la dernière page"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1159
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1336
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1149
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1326
 msgid "Never"
 msgstr "Jamais"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1169
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1171
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1159
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1161
 msgid "Add a blank page at the end"
 msgstr "Ajouter une page vierge à la fin"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1169
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1172
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1159
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1162
 msgid "Not for PDF documents."
 msgstr "Ne s'applique pas aux documents PDF."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1177
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1167
 #: ../src/core/gui/toolbarMenubar/ToolMenuHandler.cpp:301
 msgid "Paired pages"
 msgstr "Pages liées"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1180
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1182
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1170
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1172
 msgid "First page offset"
 msgstr "Décalage de la première page"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1181
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1183
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1171
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1173
 msgid "Usually 0 or 1. Use 1 to start a book with a single right-hand page."
 msgstr ""
 "Généralement 0 ou 1. Utilisez 1 pour commencer un livre par une page de "
 "droite seule."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1189
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1179
 msgid "Resizing"
 msgstr "Redimensionnement"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1192
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1194
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1182
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1184
 msgid "Keep line width when resizing"
 msgstr "Conserver l'épaisseur de trait lors du redimensionnement"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1199
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1189
 msgid "Snapping"
 msgstr "Ancrage"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1202
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1203
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1192
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1193
 msgid "Grid size"
 msgstr "Taille de la grille"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1207
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1208
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1197
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1198
 msgid "Grid snapping tolerance"
 msgstr "Tolérance de capture sur la grille"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1212
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1213
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1202
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1203
 msgid "Rotation snapping tolerance"
 msgstr "Tolérance de rotation"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1216
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1217
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1206
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1207
 msgid "Snap recognized shapes"
 msgstr "Ancrer les formes reconnues"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1226
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1227
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1252
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1253
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1216
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1217
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1242
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1243
 msgid "Show the menu bar"
 msgstr "Afficher la barre de menus"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1230
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1231
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1256
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1257
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1220
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1221
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1246
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1247
 msgid "Show the top bar"
 msgstr "Afficher la barre supérieure"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1234
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1235
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1260
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1261
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1224
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1225
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1250
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1251
 msgid "Show the page sidebar"
 msgstr "Afficher la barre latérale des pages"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1245
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1235
 #: ../src/core/gui/toolbarMenubar/ToolMenuHandler.cpp:303
 msgid "Presentation mode"
 msgstr "Mode présentation"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1248
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1249
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1238
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1239
 msgid "Go fullscreen"
 msgstr "Passer en plein écran"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1275
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1265
 msgid "Pressure"
 msgstr "Pression"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1278
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1280
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1268
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1270
 msgid "Pressure sensitivity"
 msgstr "Sensibilité à la pression"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1279
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1281
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1269
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1271
 msgid "Line width follows how hard you press."
 msgstr "L'épaisseur du trait dépend de la force de votre appui."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1283
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1273
 msgid ""
 "Turn on “Pressure sensitivity” or “Guess pressure from speed” to change this."
 msgstr ""
 "Activez « Sensibilité à la pression » ou « Estimer la pression selon la "
 "vitesse » pour modifier ce réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1285
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1286
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1275
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1276
 msgid "Minimum pressure"
 msgstr "Pression minimale"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1290
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1291
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1280
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1281
 msgid "Pressure multiplier"
 msgstr "Multiplicateur de pression"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1294
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1296
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1284
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1286
 msgid "Guess pressure from speed"
 msgstr "Estimer la pression selon la vitesse"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1295
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1297
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1285
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1287
 msgid "Used when the device reports no pressure, such as a mouse."
 msgstr ""
 "Utilisé lorsque le périphérique ne fournit pas de pression, comme une souris."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1303
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1293
 msgid "Pen buttons"
 msgstr "Boutons du stylet"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1305
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1439
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1295
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1429
 msgid ""
 "The tool is used while the button is held. Releasing it brings back the "
 "previous tool."
@@ -2783,57 +2791,57 @@ msgstr ""
 "L'outil est actif tant que le bouton est maintenu enfoncé. Le relâcher "
 "ramène l'outil précédent."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1311
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1312
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1301
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1302
 msgid "Side button 1"
 msgstr "Bouton latéral 1"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1311
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1313
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1301
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1303
 msgid "Usually the one closer to the tip"
 msgstr "Généralement le plus proche de la pointe"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1318
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1319
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1308
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1309
 msgid "Side button 2"
 msgstr "Bouton latéral 2"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1318
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1320
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1308
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1310
 msgid "Usually the one farther from the tip"
 msgstr "Généralement le plus éloigné de la pointe"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1325
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1326
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1315
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1316
 msgid "Eraser end"
 msgstr "Extrémité gomme"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1332
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1322
 msgid "Eraser cursor"
 msgstr "Curseur de la gomme"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1336
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1326
 msgid "Always"
 msgstr "Toujours"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1336
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1326
 msgid "When floating"
 msgstr "En survol"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1336
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1326
 msgid "When touching"
 msgstr "Au contact"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1337
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1339
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1327
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1329
 msgid "Show the pen's eraser on the page"
 msgstr "Afficher la gomme du stylet sur la page"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1344
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1334
 msgid "Stroke smoothing"
 msgstr "Lissage du trait"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1346
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1336
 msgid ""
 "Smoothing reduces shaky lines. Higher values add more lag between the pen "
 "and the line."
@@ -2841,86 +2849,86 @@ msgstr ""
 "Le lissage réduit les tremblements. Des valeurs plus élevées ajoutent "
 "davantage de retard entre le stylet et le trait."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1357
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1358
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1347
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1348
 msgid "Averaging"
 msgstr "Calcul de moyenne"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1362
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1363
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1352
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1353
 msgid "Buffer size"
 msgstr "Taille du tampon"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1366
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1368
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1356
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1358
 msgid "Gaussian σ"
 msgstr "σ gaussien"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1367
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1369
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1357
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1359
 msgid "Higher values smooth more and add more lag between cursor and tip."
 msgstr ""
 "Des valeurs plus élevées lissent davantage et ajoutent du retard entre le "
 "curseur et la pointe."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1380
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1381
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1370
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1371
 msgid "Preprocessor"
 msgstr "Préprocesseur"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1385
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1386
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1375
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1376
 msgid "Deadzone radius"
 msgstr "Rayon de la zone aveugle"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1389
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1390
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1379
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1380
 msgid "Cusp detection"
 msgstr "Détection des points de rebroussement"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1393
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1395
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1383
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1385
 msgid "Drag"
 msgstr "Frottement"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1394
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1396
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1384
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1386
 msgid "Too small causes oscillations; too high disables stabilization."
 msgstr ""
 "Une valeur trop faible provoque des oscillations ; trop élevée, elle "
 "désactive la stabilisation."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1399
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1401
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1389
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1391
 msgid "Mass"
 msgstr "Masse"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1400
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1402
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1390
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1392
 msgid "Higher mass adds more inertia and stabilization."
 msgstr "Une masse plus élevée ajoute davantage d'inertie et de stabilisation."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1406
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1410
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1396
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1400
 msgid "Finish the stroke at the pen position"
 msgstr "Terminer le trait à la position du stylet"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1407
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1411
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1397
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1401
 msgid "Fills the gap smoothing can leave at the end of a stroke."
 msgstr "Comble l'écart que le lissage peut laisser à la fin d'un trait."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1408
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1398
 msgid "Choose an averaging method or preprocessor to change this."
 msgstr ""
 "Choisissez une méthode de calcul de moyenne ou un préprocesseur pour "
 "modifier ce réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1417
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1407
 msgid "Stroke start fix"
 msgstr "Correction du début de trait"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1419
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1409
 msgid ""
 "Some pens draw a stray mark at the start of each stroke. Ignoring the first "
 "events removes it."
@@ -2928,59 +2936,59 @@ msgstr ""
 "Certains stylets tracent une marque parasite au début de chaque trait. "
 "Ignorer les premiers événements la supprime."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1422
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1424
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1412
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1414
 msgid "Ignore the first events of each stroke"
 msgstr "Ignorer les premiers événements de chaque trait"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1428
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1430
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1418
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1420
 msgid "Events to ignore"
 msgstr "Événements à ignorer"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1429
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1419
 msgid "Turn on “Ignore the first events of each stroke” to change this."
 msgstr ""
 "Activez « Ignorer les premiers événements de chaque trait » pour modifier ce "
 "réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1436
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1426
 msgid "Mouse"
 msgstr "Souris"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1438
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1428
 msgid "Mouse buttons"
 msgstr "Boutons de la souris"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1450
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1440
 msgid "Left button"
 msgstr "Bouton gauche"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1451
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1441
 msgid "Middle button"
 msgstr "Bouton central"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1452
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1442
 msgid "Right button"
 msgstr "Bouton droit"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1453
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1443
 msgid "Back button"
 msgstr "Bouton Précédent"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1454
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1444
 msgid "Forward button"
 msgstr "Bouton Suivant"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1458
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1448
 msgid "Touch"
 msgstr "Tactile"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1462
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1452
 msgid "Palm rejection"
 msgstr "Rejet de la paume"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1464
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1454
 msgid ""
 "If your hardware has no palm rejection, MoreXournal can turn off touch while "
 "the pen is near the screen."
@@ -2988,96 +2996,96 @@ msgstr ""
 "Si votre matériel ne gère pas le rejet de la paume, MoreXournal peut "
 "désactiver le tactile lorsque le stylet est proche de l'écran."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1468
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1470
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1458
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1460
 msgid "Turn off touch while the pen is near"
 msgstr "Désactiver le tactile lorsque le stylet est proche"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1473
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1463
 msgid "Turn on “Turn off touch while the pen is near” to change this."
 msgstr ""
 "Activez « Désactiver le tactile lorsque le stylet est proche » pour modifier "
 "ce réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1474
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1464
 msgid "Autodetect"
 msgstr "Détection automatique"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1474
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1464
 msgid "X11"
 msgstr "X11"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1475
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1476
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1465
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1466
 msgid "Method"
 msgstr "Méthode"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1480
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1482
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1470
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1472
 msgid "Turn touch back on after"
 msgstr "Réactiver le tactile après"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1480
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1718
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1470
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1708
 msgid "s"
 msgstr "s"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1487
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1477
 msgid "Finger drawing"
 msgstr "Dessin au doigt"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1490
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1492
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1480
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1482
 msgid "Draw with your finger"
 msgstr "Dessiner avec le doigt"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1491
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1493
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1481
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1483
 msgid "Otherwise one finger scrolls the page."
 msgstr "Sinon, un doigt fait défiler la page."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1498
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1501
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1503
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1488
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1491
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1493
 msgid "Pinch to zoom"
 msgstr "Pincer pour zoomer"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1508
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1510
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1498
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1500
 msgid "Start zooming after"
 msgstr "Commencer à zoomer après"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1508
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1511
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1498
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1501
 msgid "How much farther apart the two fingers must move."
 msgstr "Distance supplémentaire dont les deux doigts doivent s'écarter."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1509
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1499
 msgid "Turn on “Pinch to zoom” to change this."
 msgstr "Activez « Pincer pour zoomer » pour modifier ce réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1516
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1506
 msgid "Touch scrolling"
 msgstr "Défilement tactile"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1520
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1523
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1510
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1513
 msgid "Turn off GTK inertial scrolling"
 msgstr "Désactiver le défilement par inertie de GTK"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1521
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1524
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1511
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1514
 msgid ""
 "Works around scrolling bugs on some systems. Takes effect after a restart."
 msgstr ""
 "Contourne des bogues de défilement sur certains systèmes. Prend effet après "
 "un redémarrage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1530
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1520
 msgid "Touchscreen device"
 msgstr "Périphérique d'écran tactile"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1532
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1522
 msgid ""
 "You can configure a device not identified by GTK as a touchscreen to behave "
 "as if it were one."
@@ -3085,21 +3093,21 @@ msgstr ""
 "Vous pouvez configurer un périphérique non reconnu par GTK comme écran "
 "tactile afin qu'il se comporte comme tel."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1538
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1539
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1528
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1529
 msgid "Device action"
 msgstr "Action du périphérique"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1545
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1535
 #: ../src/core/gui/menus/menubar/Menubar.cpp:198
 msgid "Tools"
 msgstr "Outils"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1549
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1539
 msgid "Automatic shapes"
 msgstr "Formes automatiques"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1551
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1541
 msgid ""
 "Hold the pen still at the end of a stroke to turn it into a line, triangle, "
 "rectangle or circle."
@@ -3107,70 +3115,70 @@ msgstr ""
 "Maintenez le stylet immobile à la fin d'un trait pour le convertir en ligne, "
 "triangle, rectangle ou cercle."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1554
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1556
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1544
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1546
 msgid "Turn strokes into shapes when you hold still"
 msgstr "Convertir les traits en formes en restant immobile"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1564
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:240
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1554
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:233
 msgid "Hold time"
 msgstr "Temps de maintien"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1567
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:259
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1557
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:252
 msgid "Allowed movement while holding"
 msgstr "Mouvement toléré pendant le maintien"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1569
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:279
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1559
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:272
 msgid "Recognition"
 msgstr "Reconnaissance"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1572
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:327
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1562
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:320
 msgid "Smaller strokes stay freehand"
 msgstr "Les traits plus petits restent à main levée"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1574
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:170
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1564
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:163
 msgid "Try it"
 msgstr "Essayer"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1581
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:353
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1571
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:346
 msgid "Shape recognition thresholds"
 msgstr "Seuils de reconnaissance de formes"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1583
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:377
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1573
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:370
 msgid "Line straightness"
 msgstr "Rectitude des lignes"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1585
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:381
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1575
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:374
 msgid "Circle roundness"
 msgstr "Circularité du cercle"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1587
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:385
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1577
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:378
 msgid "Rectangle corner angle"
 msgstr "Angle des coins du rectangle"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1589
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1579
 msgid "Open corners allowed"
 msgstr "Coins ouverts tolérés"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1592
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:430
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1582
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:423
 msgid "Restore the default thresholds"
 msgstr "Rétablir les seuils par défaut"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1598
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1588
 msgid "Tap action"
 msgstr "Appui court"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1600
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1590
 msgid ""
 "A short tap with a drawing tool can select an object or open the floating "
 "toolbox instead of drawing a dot."
@@ -3178,226 +3186,226 @@ msgstr ""
 "Un appui court avec un outil de dessin peut sélectionner un objet ou ouvrir "
 "la boîte à outils flottante au lieu de tracer un point."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1603
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1593
 msgid "Turn on “Treat short taps as an action” to change this."
 msgstr ""
 "Activez « Traiter les appuis courts comme une action » pour modifier ce "
 "réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1605
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1607
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1595
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1597
 msgid "Treat short taps as an action"
 msgstr "Traiter les appuis courts comme une action"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1610
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1613
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1600
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1603
 msgid "Try to select an object first"
 msgstr "Essayer d'abord de sélectionner un objet"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1615
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1618
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1605
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1608
 msgid "Show the floating toolbox"
 msgstr "Afficher la boîte à outils flottante"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1620
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1622
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1610
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1612
 msgid "Time limit"
 msgstr "Limite de temps"
 
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1611
 #: ../src/core/gui/dialog/SettingsDialog.cpp:1621
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1631
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1655
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1645
 msgid "ms"
 msgstr "ms"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1626
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1627
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1616
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1617
 msgid "Length limit"
 msgstr "Limite de longueur"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1626
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1616
 msgid "mm"
 msgstr "mm"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1631
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1632
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1621
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1622
 msgid "Frequency limit"
 msgstr "Limite de fréquence"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1638
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1628
 msgid "Default tool"
 msgstr "Outil par défaut"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1639
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1629
 msgid "The tool and settings the Default tool button selects."
 msgstr "L'outil et les réglages sélectionnés par le bouton Outil par défaut."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1644
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1645
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1634
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1635
 msgid "Tool"
 msgstr "Outil"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1651
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1641
 #: ../src/core/gui/toolbarMenubar/ToolMenuHandler.cpp:480
 msgid "Laser pointer"
 msgstr "Pointeur laser"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1655
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1656
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1645
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1646
 msgid "Fade out after"
 msgstr "Estomper après"
 
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1653
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1658
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1661
 #: ../src/core/gui/dialog/SettingsDialog.cpp:1663
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1668
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1671
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1673
 msgid "Audio recording"
 msgstr "Enregistrement audio"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1664
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1654
 msgid "Turn on “Audio recording” to change this."
 msgstr "Activez « Enregistrement audio » pour modifier ce réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1672
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1674
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1662
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1664
 msgid "Record audio linked to your strokes. Takes effect after a restart."
 msgstr ""
 "Enregistrer de l'audio associé à vos traits. Prend effet après un "
 "redémarrage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1680
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1670
 msgid "Recording"
 msgstr "Enregistrement"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1683
-#: ../src/core/gui/dialog/SettingsDialog.cpp:3166
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1673
+#: ../src/core/gui/dialog/SettingsDialog.cpp:3156
 #: ../src/core/gui/dialog/XojOpenDlg.cpp:82
 msgid "Select folder"
 msgstr "Sélectionner un dossier"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1687
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1688
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1677
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1678
 msgid "Save recordings in"
 msgstr "Enregistrer les fichiers audio dans"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1691
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1692
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1681
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1682
 msgid "Microphone"
 msgstr "Microphone"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1696
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1686
 msgid "16000 Hz"
 msgstr "16 000 Hz"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1696
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1686
 msgid "44100 Hz"
 msgstr "44 100 Hz"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1696
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1686
 msgid "96000 Hz"
 msgstr "96 000 Hz"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1696
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1686
 msgid "192000 Hz"
 msgstr "192 000 Hz"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1697
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1698
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1687
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1688
 msgid "Sample rate"
 msgstr "Taux d'échantillonnage"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1702
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1703
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1692
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1693
 msgid "Gain"
 msgstr "Gain"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1709
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1699
 msgid "Playback"
 msgstr "Lecture"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1710
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1700
 msgid "Changes take effect on new recordings and playbacks."
 msgstr ""
 "Les modifications prennent effet pour les nouveaux enregistrements et les "
 "nouvelles lectures."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1713
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1714
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1703
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1704
 msgid "Speakers"
 msgstr "Haut-parleurs"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1718
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1719
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1708
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1709
 msgid "Skip forward and back by"
 msgstr "Saut avant et arrière de"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1730
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1720
 msgid "Generation command"
 msgstr "Commande de génération"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1733
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1723
 msgid "Check LaTeX is installed before running"
 msgstr "Vérifier que LaTeX est installé avant l'exécution"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1734
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1724
 msgid "Template file"
 msgstr "Fichier modèle"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1736
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1726
 msgid "Default formula"
 msgstr "Formule par défaut"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1739
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1729
 msgid "Formula editor"
 msgstr "Éditeur de formules"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1742
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1732
 msgid "Line numbers"
 msgstr "Numéros de ligne"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1744
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1734
 msgid "Syntax highlighting"
 msgstr "Coloration syntaxique"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1746
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1736
 msgid "Auto-indent"
 msgstr "Indentation automatique"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1748
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1738
 msgid "Wrap long lines"
 msgstr "Retour à la ligne automatique"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1750
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1740
 #: ../src/core/gui/toolbarMenubar/FontButton.cpp:47
 #: ../src/core/gui/toolbarMenubar/FontButton.cpp:96
 msgid "Font"
 msgstr "Police"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1753
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1743
 msgid "External LaTeX editor"
 msgstr "Éditeur LaTeX externe"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1754
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1744
 msgid "Edit formulas in another program"
 msgstr "Modifier les formules dans un autre programme"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1756
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1746
 msgid "Editor command"
 msgstr "Commande de l'éditeur"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1758
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1748
 msgid "Temporary file extension"
 msgstr "Extension de fichier temporaire"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1761
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1751
 msgid "Insert the formula when the editor closes"
 msgstr "Insérer la formule à la fermeture de l'éditeur"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1793
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1783
 msgid "Advanced"
 msgstr "Avancé"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1794
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1784
 msgid ""
 "Settings most people never need to change. Use them to fix a device that is "
 "not detected correctly, tune performance, or try experimental behavior."
@@ -3406,11 +3414,11 @@ msgstr ""
 "Utilisez-les pour corriger un périphérique mal détecté, ajuster les "
 "performances ou essayer un comportement expérimental."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1799
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1789
 msgid "Input devices"
 msgstr "Périphériques d'entrée"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1801
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1791
 msgid ""
 "Choose how each device behaves. Use this when a pen or touchscreen is not "
 "detected correctly."
@@ -3418,30 +3426,30 @@ msgstr ""
 "Choisissez le comportement de chaque périphérique. Utilisez ceci lorsqu'un "
 "stylet ou un écran tactile n'est pas correctement détecté."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1813
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1803
 msgid "Input devices and testing area"
 msgstr "Périphériques d'entrée et zone de test"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1814
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1804
 msgid "Change device classes, emulate tip contact, or inspect input logs."
 msgstr ""
 "Modifiez les classes de périphériques, émulez le contact de la pointe ou "
 "inspectez les journaux d'entrée."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1820
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1810
 msgid "Drawing input"
 msgstr "Entrée de dessin"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1823
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1825
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1813
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1815
 msgid "Keep drawing past the window edge"
 msgstr "Continuer à dessiner au-delà du bord de la fenêtre"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1830
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1820
 msgid "Custom palm rejection commands"
 msgstr "Commandes personnalisées de rejet de la paume"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1832
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1822
 msgid ""
 "Used with the Custom method. They run on the interface thread, so they must "
 "return quickly."
@@ -3449,7 +3457,7 @@ msgstr ""
 "Utilisées avec la méthode Personnalisé. Elles s'exécutent dans le fil "
 "d'interface et doivent donc se terminer rapidement."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1835
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1825
 msgid ""
 "Turn on “Turn off touch while the pen is near” and select the Custom method "
 "to change this."
@@ -3457,123 +3465,123 @@ msgstr ""
 "Activez « Désactiver le tactile lorsque le stylet est proche » et "
 "sélectionnez la méthode Personnalisé pour modifier ce réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1837
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1839
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1827
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1829
 msgid "Command to turn touch on"
 msgstr "Commande pour activer le tactile"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1838
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1843
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1828
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1833
 msgid "Test"
 msgstr "Test"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1842
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1845
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1832
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1835
 msgid "Command to turn touch off"
 msgstr "Commande pour désactiver le tactile"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1850
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1840
 msgid "Text tool"
 msgstr "Outil texte"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1853
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1854
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1843
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1844
 msgid "Tab inserts spaces"
 msgstr "Tab insère des espaces"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1859
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1860
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1849
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1850
 msgid "Spaces per Tab"
 msgstr "Espaces par tabulation"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1859
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1849
 msgid "Turn on “Tab inserts spaces” to change this."
 msgstr "Activez « Tab insère des espaces » pour modifier ce réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1866
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1856
 msgid "Opening documents"
 msgstr "Ouverture des documents"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1869
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1871
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1859
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1861
 msgid "Reopen the last document at startup"
 msgstr "Rouvrir le dernier document au démarrage"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1874
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1877
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1864
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1867
 msgid "Open the matching notes when opening a PDF"
 msgstr "Ouvrir les notes correspondantes à l'ouverture d'un PDF"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1875
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1878
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1865
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1868
 msgid "If lecture.pdf has a lecture.xopp next to it, open the notes instead."
 msgstr ""
 "Si cours.pdf est accompagné d'un fichier cours.xopp, ouvrir plutôt les notes."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1884
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1874
 msgid "Edge scrolling"
 msgstr "Défilement sur les bords"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1885
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1875
 msgid "Scrolls the page when you drag a selection to the window edge."
 msgstr ""
 "Fait défiler la page lorsque vous faites glisser une sélection vers le bord "
 "de la fenêtre."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1889
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1890
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1879
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1880
 msgid "Base speed"
 msgstr "Vitesse de base"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1893
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1895
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1883
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1885
 msgid "Maximum speed-up"
 msgstr "Accélération maximale"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1901
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1891
 msgid "Page preloading"
 msgstr "Préchargement des pages"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1905
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1906
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1895
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1896
 msgid "Pages to preload before"
 msgstr "Pages à précharger avant"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1910
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1911
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1900
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1901
 msgid "Pages to preload after"
 msgstr "Pages à précharger après"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1914
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1917
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1904
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1907
 msgid "Free hidden pages while scrolling"
 msgstr "Libérer les pages masquées pendant le défilement"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1915
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1917
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1905
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1907
 msgid "Uses less memory on large documents."
 msgstr "Utilise moins de mémoire pour les documents volumineux."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1923
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1913
 msgid "PDF rendering"
 msgstr "Rendu PDF"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1927
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1930
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1917
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1920
 msgid "Re-render PDFs when zoom changes by more than"
 msgstr "Recalculer le rendu des PDF quand le zoom change de plus de"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1928
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1931
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1918
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1921
 msgid "Sharper PDF backgrounds while zooming. Printing is not affected."
 msgstr ""
 "Arrière-plans PDF plus nets lors du zoom. L'impression n'est pas affectée."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1937
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1927
 msgid "Screen calibration"
 msgstr "Étalonnage de l'écran"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1940
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1930
 #, no-c-format
 msgid ""
 "Makes 100% zoom show real size. Hold a ruler to the screen and move the "
@@ -3582,68 +3590,68 @@ msgstr ""
 "Fait correspondre le zoom à 100 % à la taille réelle. Placez une règle "
 "contre l'écran et déplacez le curseur jusqu'à ce que les deux correspondent."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1943
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1944
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1933
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1934
 msgid "Detect automatically"
 msgstr "Détecter automatiquement"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1960
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1962
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1950
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1952
 msgid "Screen ruler (cm)"
 msgstr "Règle d'écran (cm)"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1961
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1951
 msgid "Available when “Detect automatically” is off."
 msgstr "Disponible lorsque « Détecter automatiquement » est désactivé."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1968
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1958
 msgid "Modifiers by draw direction"
 msgstr "Modificateurs selon la direction du tracé"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1969
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1959
 msgid "Drawing a shape up or left acts as if Shift or Ctrl were held."
 msgstr ""
 "Tracer une forme vers le haut ou vers la gauche agit comme si Maj ou Ctrl "
 "était maintenu."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1970
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1960
 msgid "Experimental"
 msgstr "Expérimental"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1972
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1974
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1962
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1964
 msgid "Set modifiers by draw direction"
 msgstr "Définir les modificateurs selon la direction du tracé"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1978
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1980
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1968
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1970
 msgid "Direction radius"
 msgstr "Rayon de direction"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:1979
+#: ../src/core/gui/dialog/SettingsDialog.cpp:1969
 msgid "Turn on “Set modifiers by draw direction” to change this."
 msgstr ""
 "Activez « Définir les modificateurs selon la direction du tracé » pour "
 "modifier ce réglage."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:2069
+#: ../src/core/gui/dialog/SettingsDialog.cpp:2059
 msgid "No settings match"
 msgstr "Aucun réglage ne correspond"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:2071
+#: ../src/core/gui/dialog/SettingsDialog.cpp:2061
 msgid "Try another word, such as pen, zoom or backup."
 msgstr "Essayez un autre mot, tel que stylo, zoom ou sauvegarde."
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:2078
+#: ../src/core/gui/dialog/SettingsDialog.cpp:2068
 msgid "Search results"
 msgstr "Résultats de recherche"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:2735
-#: ../src/core/gui/dialog/SettingsDialog.cpp:2748
+#: ../src/core/gui/dialog/SettingsDialog.cpp:2725
+#: ../src/core/gui/dialog/SettingsDialog.cpp:2738
 msgid "System default"
 msgstr "Valeur par défaut du système"
 
-#: ../src/core/gui/dialog/SettingsDialog.cpp:3172
+#: ../src/core/gui/dialog/SettingsDialog.cpp:3162
 msgid "Folder not set - Select a folder to enable recording"
 msgstr ""
 "Dossier non défini - Sélectionnez un dossier pour activer l'enregistrement"
@@ -3687,92 +3695,92 @@ msgstr "Nom"
 msgid "Palette has no Name"
 msgstr "La palette n'a pas de nom"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:119
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:120
 msgid "Line"
 msgstr "Ligne"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:121
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:122
 msgid "Triangle"
 msgstr "Triangle"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:125
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:126
 msgid "Circle"
 msgstr "Cercle"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:236
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:229
 msgid "Turn on “Turn strokes into shapes when you hold still” to change this."
 msgstr ""
 "Activez « Convertir les traits en formes en restant immobile » pour modifier "
 "ce réglage."
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:279
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:272
 msgid "All shapes together"
 msgstr "Toutes les formes ensemble"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:294
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:287
 msgid "Strict"
 msgstr "Strict"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:297
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:290
 msgid "Tolerant"
 msgstr "Tolérant"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:309
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:302
 msgctxt "shape sensitivity"
 msgid "Custom"
 msgstr "Personnalisé"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:356
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:349
 msgid "Fine-tune how strict recognition is for each shape."
 msgstr "Ajustez finement la tolérance de reconnaissance pour chaque forme."
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:379
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:372
 msgid "Polygon sides straightness"
 msgstr "Rectitude des côtés des polygones"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:383
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:376
 msgid "Circle radius error"
 msgstr "Erreur de rayon du cercle"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:387
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:380
 msgid "Open corners allowed (rectangle)"
 msgstr "Coins ouverts tolérés (rectangle)"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:390
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:383
 msgid "Open corners allowed (triangle)"
 msgstr "Coins ouverts tolérés (triangle)"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:393
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:386
 msgid "Straighten near-axis angle"
 msgstr "Aligner les angles proches des axes"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:431
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:424
 msgid "Restore defaults"
 msgstr "Rétablir les valeurs par défaut"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:453
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:446
 msgid "Try it here"
 msgstr "Essayez ici"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:458
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:451
 #: ../src/core/undo/AddUndoAction.cpp:88
 #: ../src/core/undo/DeleteUndoAction.cpp:90
 msgid "stroke"
 msgstr "trait"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:459
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:452
 msgid "recognized shape"
 msgstr "forme reconnue"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:460
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:453
 msgid "tolerance and delay"
 msgstr "tolérance et délai"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:462
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:455
 msgid "Clear"
 msgstr "Effacer"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:490
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:483
 msgid ""
 "Draw a line, triangle, rectangle or circle and hold still at the end without "
 "lifting."
@@ -3780,21 +3788,21 @@ msgstr ""
 "Tracez une ligne, un triangle, un rectangle ou un cercle et restez immobile "
 "à la fin sans lever le stylet."
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:628
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:621
 msgctxt "shape sensitivity"
 msgid "Default"
 msgstr "Par défaut"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:864
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:857
 msgid "Pad cleared."
 msgstr "Zone effacée."
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:875
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:868
 #, c++-format
 msgid "Recognized: {1}"
 msgstr "Reconnu : {1}"
 
-#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:878
+#: ../src/core/gui/dialog/ShapeSettingsPanel.cpp:871
 msgid "No shape"
 msgstr "Aucune forme"
 

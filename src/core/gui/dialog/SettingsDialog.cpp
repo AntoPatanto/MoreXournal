@@ -119,16 +119,6 @@ void navHeaderFunc(GtkListBoxRow* row, GtkListBoxRow* /*before*/, gpointer /*use
     }
 }
 
-void disconnectTree(GtkWidget* w, gpointer data) {
-    if (!w) {
-        return;
-    }
-    g_signal_handlers_disconnect_by_data(w, data);
-    if (GTK_IS_CONTAINER(w)) {
-        gtk_container_forall(GTK_CONTAINER(w), +[](GtkWidget* child, gpointer d) { disconnectTree(child, d); }, data);
-    }
-}
-
 std::string joinKeywords(const char* a, const char* b) {
     std::string out;
     if (a && *a) {
@@ -414,7 +404,7 @@ SettingsDialog::~SettingsDialog() {
     flashTimer.cancel();
     scrollIdle.cancel();
     clearFlash();
-    disconnectTree(GTK_WIDGET(window.get()), this);
+    xoj::util::gtk::disconnectTree(GTK_WIDGET(window.get()), this);
 }
 
 GtkWidget* SettingsDialog::getWidget(const char* name) {
