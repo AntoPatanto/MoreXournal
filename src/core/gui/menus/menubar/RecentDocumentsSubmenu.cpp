@@ -40,17 +40,12 @@ void clearRecentFilesCallback(GSimpleAction*, GVariant*, gpointer) { RecentManag
 auto getRecentDisplayLabel(const GtkRecentInfo* info) -> std::string {
     std::string label;
     if (auto path = Util::fromUri(gtk_recent_info_get_uri(const_cast<GtkRecentInfo*>(info)))) {
-        auto u8path = path->u8string();
-        label = StringUtils::ellipsizeLeft(char_cast(u8path), MAX_PATH_DISPLAY_LENGTH);
+        // A file name that isn't valid UTF-8 would break the ellipsizing and make GMenu reject the label
+        gchar* valid = g_utf8_make_valid(char_cast(path->u8string().c_str()), -1);
+        label = StringUtils::ellipsizeLeft(valid, MAX_PATH_DISPLAY_LENGTH);
+        g_free(valid);
     } else {
         label = gtk_recent_info_get_display_name(const_cast<GtkRecentInfo*>(info));
-    }
-
-    // A file name that isn't valid UTF-8 would make GMenu reject the label
-    if (!g_utf8_validate(label.c_str(), -1, nullptr)) {
-        gchar* valid = g_utf8_make_valid(label.c_str(), -1);
-        label = valid;
-        g_free(valid);
     }
 
     // escape underscore
