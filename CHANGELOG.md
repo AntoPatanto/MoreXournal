@@ -1,40 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-11-29)
+
+AI assistants on your computer can now read and annotate the open document, and Preferences has a new layout with search.
 
 ### Added
 
-* Built-in local Model Context Protocol (MCP) server (off by default, bound to `127.0.0.1` with bearer-token authentication) so AI tools on the same computer can read the open document and, when **Allow edits** is turned on, add text boxes, freehand strokes, editable shapes and pages as single undo steps
-* New **AI assistants** Preferences page with connection and edit switches, token rotation, active client list and copyable setup snippets for Claude Code, Codex and Claude Desktop
-* Bundled `morexournal-mcp` stdio bridge executable for MCP clients that launch local servers over stdio
-* Search field in Preferences (Ctrl+F) that also finds settings by their old Xournal++ tab names
+* AI assistants: a built-in local MCP server, off by default, lets AI tools on the same computer read the open document and, when **Allow edits** is on, add text boxes, freehand strokes, editable shapes and pages. Each edit is a single undo step (#36, #41)
+* A new **AI assistants** page in Preferences with the on/off and edit switches, the access token, the list of connected clients and copyable setup snippets for Claude Code, Codex and Claude Desktop (#36)
+* The bundled `morexournal-mcp` bridge for clients that start local servers over stdio, such as Claude Desktop. The AppImage runs it with `--mcp-bridge`, so the Claude Desktop setup keeps working after a restart (#36, #41)
+* The server listens only on `127.0.0.1` and needs the access token. The token never appears on a command line or in exported logs, the settings file that holds it is readable only by you on Linux and macOS, and the setup snippets hide it until you click Show (#36, #41)
+* While MoreXournal is saving, exporting or printing, assistants get a "busy" reply instead of changing the document. A second MoreXournal window shows a notice that assistants are connected to the first one (#41)
+* Search in Preferences (Ctrl+F, Cmd+F on macOS) that also finds settings by their old Xournal++ tab names (#37, #42)
 
 ### Changed
 
-* Preferences are reorganised into 11 pages in a sidebar (General, Appearance, Pages and zoom; Pen, Mouse, Touch; Tools, Audio recording, LaTeX, AI assistants; Advanced), with on/off switches, plainer setting names and a "Restart needed" tag on settings that apply after a restart
-* The Preferences window has rounded corners and no title strip: the sidebar reaches the top edge, a close button sits at the top right, and Cancel and Save moved to the bottom right
-* Every entry of the main menu now has an icon at its left; entries inside submenus and the classic menu bar keep their current look
-* Italian, German, French and Simplified Chinese translations cover every string again, including the new Preferences, the touch mode and the AI assistants page
-
-### Security
-
-* The AI access token no longer appears on the command line of the Claude Desktop bridge, in log exports or in a world-readable settings file, and Preferences hides it in setup snippets until you click Show
-* Malformed AI access tokens in settings are discarded and replaced automatically
-* The stdio bridge ignores system proxy settings when connecting to MoreXournal on `127.0.0.1` and rejects control characters in request headers
+* Preferences are reorganised into 11 pages in a sidebar (General, Appearance, Pages and zoom; Pen, Mouse, Touch; Tools, Audio recording, LaTeX, AI assistants; Advanced), with on/off switches, plainer setting names and a "Restart needed" tag on settings that apply after a restart (#37, #42)
+* The Preferences window has rounded corners and no title strip: the sidebar reaches the top edge, a close button sits at the top right, and Cancel and Save are at the bottom right. On macOS it keeps the system title bar (#40, #42)
+* Every entry of the main menu now has an icon at its left; entries inside submenus and the classic menu bar keep their current look (#38)
+* Italian, German, French and Simplified Chinese translations cover every string again, including the new Preferences, the touch mode and the AI assistants page (#39)
 
 ### Fixed
 
-* Interface texts with non-ASCII characters, such as curly quotes, in `.glade` files reached the translation template without those characters, so their translations never applied
-* Opening a file whose name is not valid UTF-8 no longer crashes MoreXournal when an AI assistant inspects the document
-* AI assistants wait with a clear message while MoreXournal is saving, exporting or printing, preventing freezes and lost edits
-* Claude Desktop setup snippets work when MoreXournal is run as a Linux AppImage
-* Large page images sent through the stdio bridge now work up to 64 MB and report a clear message when a reply exceeds that limit
-* Opening a second MoreXournal window while AI assistants are enabled now shows a dismissible banner explaining that assistants are connected to the first window, and edit confirmations name the document that was changed
-* Saving Preferences while audio recording is turned off no longer resets the saved sample rate, gain and skip time to their defaults
-* Pressing Escape while a popover is open in Preferences now closes the popover instead of closing the whole dialog
-* On macOS, Cmd+F now focuses the search field in Preferences
-* On macOS, the Preferences window no longer shows a second title bar below the native system title bar
-* A recent document whose file name is not valid UTF-8 no longer shows an empty entry in the Recent Documents menu
+* Interface texts with non-ASCII characters, such as curly quotes, lost those characters on the way to the translators, so their translations never applied (#39)
+* A recent document whose file name is not valid UTF-8 showed an empty entry in the Recent Documents menu (#42)
 
 ## 0.1.2 (2026-11-27)
 
