@@ -2746,26 +2746,26 @@ void SettingsDialog::load() {
                 gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioOutputDevice")), static_cast<gint>(i + 1));
             }
         }
-
-        switch (static_cast<int>(settings->getAudioSampleRate())) {
-            case 16000:
-                gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 0);
-                break;
-            case 96000:
-                gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 2);
-                break;
-            case 192000:
-                gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 3);
-                break;
-            case 44100:
-            default:
-                gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 1);
-                break;
-        }
-
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(getWidget("spAudioGain")), settings->getAudioGain());
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(getWidget("spDefaultSeekTime")), settings->getDefaultSeekTime());
     }
+
+    switch (static_cast<int>(settings->getAudioSampleRate())) {
+        case 16000:
+            gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 0);
+            break;
+        case 96000:
+            gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 2);
+            break;
+        case 192000:
+            gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 3);
+            break;
+        case 44100:
+        default:
+            gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 1);
+            break;
+    }
+
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(getWidget("spAudioGain")), settings->getAudioGain());
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(getWidget("spDefaultSeekTime")), settings->getDefaultSeekTime());
     updateAudioRows();
 #endif
 
