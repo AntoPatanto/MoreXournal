@@ -16,9 +16,20 @@
 * Every entry of the main menu now has an icon at its left; entries inside submenus and the classic menu bar keep their current look
 * Italian, German, French and Simplified Chinese translations cover every string again, including the new Preferences, the touch mode and the AI assistants page
 
+### Security
+
+* The AI access token no longer appears on the command line of the Claude Desktop bridge, in log exports or in a world-readable settings file, and Preferences hides it in setup snippets until you click Show
+* Malformed AI access tokens in settings are discarded and replaced automatically
+* The stdio bridge ignores system proxy settings when connecting to MoreXournal on `127.0.0.1` and rejects control characters in request headers
+
 ### Fixed
 
 * Interface texts with non-ASCII characters, such as curly quotes, in `.glade` files reached the translation template without those characters, so their translations never applied
+* Opening a file whose name is not valid UTF-8 no longer crashes MoreXournal when an AI assistant inspects the document
+* AI assistants wait with a clear message while MoreXournal is saving, exporting or printing, preventing freezes and lost edits
+* Claude Desktop setup snippets work when MoreXournal is run as a Linux AppImage
+* Large page images sent through the stdio bridge now work up to 64 MB and report a clear message when a reply exceeds that limit
+* Opening a second MoreXournal window while AI assistants are enabled now shows a dismissible banner explaining that assistants are connected to the first window, and edit confirmations name the document that was changed
 
 ## 0.1.2 (2026-11-27)
 

@@ -7,10 +7,11 @@ Version:        0.1.2
 Release:        1%{?dist}
 Summary:        Handwriting note-taking software with PDF annotation support
 
-License:        GPL-2.0-or-later
+License:        GPL-2.0-or-later AND MIT
 URL:            https://github.com/AntoPatanto/MoreXournal
 Packager:       MoreXournal maintainers <https://github.com/AntoPatanto/MoreXournal/issues>
 Source0:        https://github.com/AntoPatanto/MoreXournal/releases/download/v%{version}/%{name}-%{version}.tar.gz
+Provides:       bundled(nlohmann-json) = 3.12.0
 
 BuildRequires:  cmake >= 3.18
 BuildRequires:  desktop-file-utils
