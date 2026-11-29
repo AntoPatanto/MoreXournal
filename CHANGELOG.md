@@ -24,6 +24,8 @@ AI assistants on your computer can now read and annotate the open document, and 
 
 * Interface texts with non-ASCII characters, such as curly quotes, lost those characters on the way to the translators, so their translations never applied (#39)
 * A recent document whose file name is not valid UTF-8 showed an empty entry in the Recent Documents menu (#42)
+* Saving Preferences while audio recording was turned off reset the sample rate, gain and seek time to their defaults (#42)
+* The Windows installer and uninstaller no longer crash in `windows.storage.dll` on x64 and ARM64 (#36)
 
 ## 0.1.2 (2026-11-27)
 
