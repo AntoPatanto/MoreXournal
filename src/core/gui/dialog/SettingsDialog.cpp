@@ -89,7 +89,13 @@ void updateCenteredMargins(GtkWidget* scroller, GtkAllocation* alloc, gpointer p
     auto* pageBox = GTK_WIDGET(pageBoxPtr);
     constexpr int MAX_CONTENT_WIDTH = 640;
     constexpr int MIN_SIDE_MARGIN = 24;
-    const int sideMargin = std::max(MIN_SIDE_MARGIN, (alloc->width - MAX_CONTENT_WIDTH) / 2);
+    // Center against the content's own minimum width when it is wider than 640 px (e.g. the Advanced page in some
+    // languages). Otherwise the margins add to the minimum width, the window grows, and this runs again forever.
+    int minWidth = 0;
+    gtk_widget_get_preferred_width(pageBox, &minWidth, nullptr);
+    const int innerMinWidth = minWidth - gtk_widget_get_margin_start(pageBox) - gtk_widget_get_margin_end(pageBox);
+    const int contentWidth = std::max(MAX_CONTENT_WIDTH, innerMinWidth);
+    const int sideMargin = std::max(MIN_SIDE_MARGIN, (alloc->width - contentWidth) / 2);
     if (gtk_widget_get_margin_start(pageBox) != sideMargin) {
         gtk_widget_set_margin_start(pageBox, sideMargin);
         gtk_widget_set_margin_end(pageBox, sideMargin);
