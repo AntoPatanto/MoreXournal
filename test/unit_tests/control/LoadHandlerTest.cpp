@@ -10,13 +10,16 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -42,12 +45,40 @@
 #include "util/OutputStream.h"
 #include "util/PathUtil.h"
 #include "util/StringUtils.h"
+#include "util/Util.h"
 
 #include "filesystem.h"
 
 static constexpr double DOUBLE_COMPARE_ERROR = 1e-8;
 
 // Common test Functions
+
+static auto makeUniqueTempPath(const fs::path& dir, std::string_view suffix) -> fs::path {
+    static std::atomic<size_t> seq{0};
+    const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
+    std::string name = "xournalpp-test-units_";
+    if (info) {
+        name += info->test_suite_name();
+        name += '_';
+        name += info->name();
+        name += '_';
+    }
+    name += std::to_string(Util::getPid());
+    name += '_';
+    name += std::to_string(seq.fetch_add(1, std::memory_order_relaxed));
+    name += suffix;
+    return dir / name;
+}
+
+struct DeleteFileUponReturn {
+    ~DeleteFileUponReturn() {
+        std::error_code ec;
+        if (fs::exists(file, ec)) {
+            EXPECT_NO_THROW(fs::remove(file)) << "Failed to remove the temporary file";
+        }
+    }
+    fs::path file;
+};
 
 /**
  * Load a test file, and verify that loading does not throw.
@@ -103,7 +134,8 @@ static void testLoadStoreLoadHelper(const fs::path& filepath, double tol = DOUBL
     auto elements1 = getElements(doc1.get());
 
     SaveHandler h;
-    auto tmp = Util::getTmpDirSubfolder() / "save.xopp";
+    auto tmp = makeUniqueTempPath(Util::getTmpDirSubfolder(), "_save.xopp");
+    DeleteFileUponReturn safeguard{tmp};
     h.prepareSave(doc1.get(), tmp);
     h.saveTo(tmp);
 
@@ -272,19 +304,16 @@ static void compareMatrices(const xoj::util::Matrix& m1, const xoj::util::Matrix
 
 /// Saves the document to a temporary location, reloads it and compares with the original
 static void checkSaveAndReload(const std::unique_ptr<Document>& doc) {
-    const fs::path outPath = fs::temp_directory_path() / "xournalpp-test-units.xopp";
+    const fs::path outPath = makeUniqueTempPath(fs::temp_directory_path(), ".xopp");
     ASSERT_TRUE(!fs::exists(outPath));
+    // Ensure the file we just created gets deleted even if an assertion fails
+    DeleteFileUponReturn safeguard{outPath};
 
     {
         SaveHandler saver;
         saver.prepareSave(doc.get(), outPath);
         saver.saveTo(outPath);
     }
-    // Ensure the file we just created gets deleted even if an assertion fails
-    struct DeleteFileUponReturn {
-        ~DeleteFileUponReturn() { EXPECT_NO_THROW(fs::remove(file)) << "Failed to remove the temporary file"; }
-        fs::path file;
-    } safeguard(outPath);
 
     auto reloadedDoc = loadTestDocument(outPath);
     ASSERT_TRUE(reloadedDoc) << "Failed to reload Document \"" << char_cast(doc->getFilepath().u8string()) << "\"";
@@ -904,9 +933,9 @@ TEST(ControlLoadHandler, imageSaveJpegBackwardCompat) {
     // File format version <= 4 requires images to be encoded as PNG in base64, but the version has not been bumped yet.
     // For backward compatibility, check that loaded JPEG images are saved in PNG format.
 
-    // FIXME: use a path in CMAKE_BINARY_DIR or CMAKE_CURRENT_BINARY_DIR
-    const fs::path outPath = fs::temp_directory_path() / "xournalpp-test-units_ControlLoaderHandler_imageLoadJpeg.xopp";
+    const fs::path outPath = makeUniqueTempPath(fs::temp_directory_path(), ".xopp");
     ASSERT_TRUE(!fs::exists(outPath));
+    DeleteFileUponReturn safeguard{outPath};
 
     // save journal containing JPEG image
     {
@@ -930,8 +959,6 @@ TEST(ControlLoadHandler, imageSaveJpegBackwardCompat) {
     const Image* img = dynamic_cast<const Image*>(layer->getElementsView()[0]);
     ASSERT_TRUE(img) << "element should be an image";
     checkImageFormat(img, "png");
-
-    fs::remove(outPath);
 }
 
 TEST(ControlLoadHandler, testLatex_v4) {
@@ -997,10 +1024,9 @@ TEST(ControlLoadHandler, testLatex_v5) {
 }
 
 TEST(ControlLoadHandler, linebreaksLatex) {
-    // FIXME: use a path in CMAKE_BINARY_DIR or CMAKE_CURRENT_BINARY_DIR
-    const fs::path outPath =
-            fs::temp_directory_path() / "xournalpp-test-units_ControlLoaderHandler_linebreaksLatex.xopp";
+    const fs::path outPath = makeUniqueTempPath(fs::temp_directory_path(), ".xopp");
     ASSERT_TRUE(!fs::exists(outPath));
+    DeleteFileUponReturn safeguard{outPath};
 
     // save journal containing latex object with linebreaks.
     {
@@ -1028,8 +1054,6 @@ TEST(ControlLoadHandler, linebreaksLatex) {
 
     teximage = static_cast<const TexImage*>(layer->getElements()[2].get());
     EXPECT_EQ("{.\r\n}", teximage->getText());
-
-    fs::remove(outPath);
 }
 
 TEST(ControlLoadHandler, testLoadStoreLoadDefault) {
@@ -1163,8 +1187,9 @@ TEST(ControlLoadHandler, testRelativePath) {
 
     auto saveReloadTest = [&](const fs::path& dir) {
         std::cout << "Test saving in " << dir.string() << std::endl;
-        const fs::path outPath = dir / "xournalpp-test-units_ControlLoaderHandler_testRelativePath.xopp";
+        const fs::path outPath = makeUniqueTempPath(dir, ".xopp");
         ASSERT_TRUE(!fs::exists(outPath));
+        DeleteFileUponReturn safeguard{outPath};
 
         SaveHandler saver;
         saver.prepareSave(doc.get(), outPath);
@@ -1172,8 +1197,6 @@ TEST(ControlLoadHandler, testRelativePath) {
         EXPECT_TRUE(saver.getErrorMessage().empty());
 
         check(outPath, doc->getPathStorageMode());
-
-        fs::remove(outPath);
     };
 
     doc->setPathStorageMode(Util::PathStorageMode::AS_ABSOLUTE_PATH);
