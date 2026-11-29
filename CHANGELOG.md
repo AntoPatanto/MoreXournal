@@ -30,6 +30,11 @@
 * Claude Desktop setup snippets work when MoreXournal is run as a Linux AppImage
 * Large page images sent through the stdio bridge now work up to 64 MB and report a clear message when a reply exceeds that limit
 * Opening a second MoreXournal window while AI assistants are enabled now shows a dismissible banner explaining that assistants are connected to the first window, and edit confirmations name the document that was changed
+* Saving Preferences while audio recording is turned off no longer resets the saved sample rate, gain and skip time to their defaults
+* Pressing Escape while a popover is open in Preferences now closes the popover instead of closing the whole dialog
+* On macOS, Cmd+F now focuses the search field in Preferences
+* On macOS, the Preferences window no longer shows a second title bar below the native system title bar
+* A recent document whose file name is not valid UTF-8 no longer shows an empty entry in the Recent Documents menu
 
 ## 0.1.2 (2026-11-27)
 

@@ -220,7 +220,13 @@ SettingsDialog::SettingsDialog(GladeSearchpath* gladeSearchPath, Settings* setti
 
     capSettingsDialogDefaultSize(this->window.get(), this->control ? this->control->getGtkWindow() : nullptr);
 
-    // Footer Save / Cancel and titlebar Close
+    // Footer Save / Cancel and (on non-macOS) custom CSD titlebar
+#ifndef __APPLE__
+    gtk_window_set_titlebar(this->window.get(), builder.get("prefsTitlebar"));
+#else
+    // GTK Quartz keeps the native macOS title bar; drop the unused custom titlebar so CSD stays off.
+    gtk_widget_destroy(builder.get("prefsTitlebar"));
+#endif
     GtkWidget* btOk = builder.get("btOk");
     gtk_window_set_default(this->window.get(), btOk);
     g_signal_connect_swapped(btOk, "clicked", G_CALLBACK(+[](SettingsDialog* self) {
@@ -230,7 +236,9 @@ SettingsDialog::SettingsDialog(GladeSearchpath* gladeSearchPath, Settings* setti
                              }),
                              this);
     g_signal_connect_swapped(builder.get("btCancel"), "clicked", G_CALLBACK(gtk_window_close), window.get());
+#ifndef __APPLE__
     g_signal_connect_swapped(builder.get("btClose"), "clicked", G_CALLBACK(gtk_window_close), window.get());
+#endif
 
     // Navigation and search
     g_signal_connect(navList, "row-selected", G_CALLBACK(+[](GtkListBox*, GtkListBoxRow* row, gpointer self) {
@@ -244,29 +252,38 @@ SettingsDialog::SettingsDialog(GladeSearchpath* gladeSearchPath, Settings* setti
                      this);
     g_signal_connect_swapped(searchEntry, "search-changed",
                              G_CALLBACK(+[](SettingsDialog* self) { self->onSearchChanged(); }), this);
+    // GtkSearchEntry consumes Escape via its stop-search binding before key-press-event _after runs.
+    g_signal_connect_swapped(searchEntry, "stop-search",
+                             G_CALLBACK(+[](SettingsDialog* self) { self->handleEscape(); }), this);
 
-    // Keyboard shortcuts: Ctrl+F focuses search; Esc clears search or closes dialog
-    g_signal_connect(window.get(), "key-press-event",
-                     G_CALLBACK(+[](GtkWidget*, GdkEventKey* event, gpointer data) -> gboolean {
-                         auto* self = static_cast<SettingsDialog*>(data);
-                         if ((event->state & GDK_CONTROL_MASK) != 0 &&
-                             (event->keyval == GDK_KEY_f || event->keyval == GDK_KEY_F)) {
-                             gtk_widget_grab_focus(GTK_WIDGET(self->searchEntry));
-                             gtk_editable_select_region(GTK_EDITABLE(self->searchEntry), 0, -1);
-                             return TRUE;
-                         }
-                         if (event->keyval == GDK_KEY_Escape) {
-                             const char* txt = gtk_entry_get_text(GTK_ENTRY(self->searchEntry));
-                             if (txt && *txt) {
-                                 gtk_entry_set_text(GTK_ENTRY(self->searchEntry), "");
-                                 return TRUE;
-                             }
-                             gtk_window_close(self->window.get());
-                             return TRUE;
-                         }
-                         return FALSE;
-                     }),
-                     this);
+    // Primary+F (Ctrl+F on Linux/Windows, Cmd+F on macOS) focuses search even from inside text entries.
+    g_signal_connect(
+            window.get(), "key-press-event",
+            G_CALLBACK(+[](GtkWidget* widget, GdkEventKey* event, gpointer data) -> gboolean {
+                auto* self = static_cast<SettingsDialog*>(data);
+                GdkKeymap* keymap = gdk_keymap_get_for_display(gtk_widget_get_display(widget));
+                const GdkModifierType primaryAccel =
+                        keymap ? gdk_keymap_get_modifier_mask(keymap, GDK_MODIFIER_INTENT_PRIMARY_ACCELERATOR) :
+                                 GDK_CONTROL_MASK;
+                if ((event->state & primaryAccel) != 0 && (event->keyval == GDK_KEY_f || event->keyval == GDK_KEY_F)) {
+                    gtk_widget_grab_focus(GTK_WIDGET(self->searchEntry));
+                    gtk_editable_select_region(GTK_EDITABLE(self->searchEntry), 0, -1);
+                    return TRUE;
+                }
+                return FALSE;
+            }),
+            this);
+
+    // Connect after the default handler so open popovers and focused children consume Escape first.
+    g_signal_connect_after(window.get(), "key-press-event",
+                           G_CALLBACK(+[](GtkWidget*, GdkEventKey* event, gpointer data) -> gboolean {
+                               if (event->keyval == GDK_KEY_Escape) {
+                                   static_cast<SettingsDialog*>(data)->handleEscape();
+                                   return TRUE;
+                               }
+                               return FALSE;
+                           }),
+                           this);
 
     // Control dependency signals
     g_signal_connect(GTK_RANGE(getWidget("zoomCallibSlider")), "value-changed",
@@ -2008,6 +2025,15 @@ void SettingsDialog::onNavRowSelected(GtkListBoxRow* row) {
     gtk_stack_set_visible_child_name(contentStack, activePageId.c_str());
 }
 
+void SettingsDialog::handleEscape() {
+    const char* txt = gtk_entry_get_text(GTK_ENTRY(searchEntry));
+    if (txt && *txt) {
+        gtk_entry_set_text(GTK_ENTRY(searchEntry), "");
+        return;
+    }
+    gtk_window_close(window.get());
+}
+
 void SettingsDialog::onSearchChanged() {
     const char* rawQuery = gtk_entry_get_text(GTK_ENTRY(searchEntry));
     const std::string query = rawQuery ? rawQuery : "";
@@ -2746,26 +2772,26 @@ void SettingsDialog::load() {
                 gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioOutputDevice")), static_cast<gint>(i + 1));
             }
         }
-
-        switch (static_cast<int>(settings->getAudioSampleRate())) {
-            case 16000:
-                gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 0);
-                break;
-            case 96000:
-                gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 2);
-                break;
-            case 192000:
-                gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 3);
-                break;
-            case 44100:
-            default:
-                gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 1);
-                break;
-        }
-
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(getWidget("spAudioGain")), settings->getAudioGain());
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(getWidget("spDefaultSeekTime")), settings->getDefaultSeekTime());
     }
+
+    switch (static_cast<int>(settings->getAudioSampleRate())) {
+        case 16000:
+            gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 0);
+            break;
+        case 96000:
+            gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 2);
+            break;
+        case 192000:
+            gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 3);
+            break;
+        case 44100:
+        default:
+            gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioSampleRate")), 1);
+            break;
+    }
+
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(getWidget("spAudioGain")), settings->getAudioGain());
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(getWidget("spDefaultSeekTime")), settings->getDefaultSeekTime());
     updateAudioRows();
 #endif
 

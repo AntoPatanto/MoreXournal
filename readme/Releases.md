@@ -49,43 +49,6 @@ Our branching model knows five types of branches:
 - Feature branches (`feature-*`) are commonly used for Pull Requests with new features. Such branches are always merged into the main development branch.
 - Bugfix branches (`bugfix-*`) are used for Pull Requests with a bugfix for a maintained release or the current development version. Depending on their target they must be merged into the appropriate branch.
 
-## Helper Script
-
-To help with the task of versioning, we provide a helper script, that does most of the work for you. You can find the script at `scripts/release_helper.sh`.
-
-### Preparing a new minor/major release
-The starting point of a new minor/major release is always the main development branch. You may use `release_helper.sh prepare <version>` to prepare the release. `<version>` Shall be replaced with the appropriate version. Be aware that the patch version must be `0`.
-
-The script will:
-
-1. Create a release branch
-2. Check the new branch out
-3. Apply the supplied version to all relevant files suffixed by `~dev`.
-
-Whatever version suffix you choose, will be appended by `~dev` to signify that this is not yet the release version but development progresses towards this release.
-
-### Preparing a hotfix
-The starting point of a hotfix release is the tagged commit of the release this hotfix is based upon. You must check out this release and then call `release_helper.sh prepare <version><+suffix>` where the version equals the currently checked out version and the chosen suffix. The suffix must start with a `+` as only hotfixes based on top of this version are allowed.
-
-The script will:
-
-1. Create a hotfix branch
-2. Check the new branch out
-3. Apply the supplied version to all relevant files suffixed by `~dev`.
-
-### Publishing a release
-Publishing a release can only happen on a release branch or a hotfix branch. It can be triggered by `release_helper.sh publish` and will initiate the process of publishing the release.
-
-The script will:
-
-1. Remove the `~dev` suffix (and leave any other suffix supplied by the user)
-2. Update the changelogs to signify the release of this version
-3. Tag the release
-4. Proposal to merge the release back to the main development branch
-
-During the merge it is imperative that the instructions of the script are followed stringently to not confuse our versioning scheme.
-
-
 ## Release checklist
 
 To summarize all of the above information, the following checklist should be
@@ -106,9 +69,8 @@ followed when publishing a release:
   * [ ] Summarize the changes in `debian/changelog`, and create a commit. Note
         that this summary can and should be reused for the GitHub release
         description later.
-  * [ ] Then run `scripts/release_helper.sh publish` to create the release
-        commit and tag the commit. This will also automatically create a commit
-        bumping to the next development version.
+  * [ ] Update the version files, create the release commit, tag the release,
+        and bump to the next development version by hand.
   * [ ] Squash the `debian/changelog` commit and the release commit into a
         single commit. Do _not_ squash the version bump commit. This is needed
         so that Debian helpers and the unofficial PPAs can pick up releases

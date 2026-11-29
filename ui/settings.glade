@@ -271,89 +271,6 @@
       <class name="mx-prefs-window"/>
     </style>
 
-    <child type="titlebar">
-      <object class="GtkBox" id="prefsTitlebar">
-        <property name="visible">True</property>
-        <property name="can-focus">False</property>
-        <property name="orientation">horizontal</property>
-        <style>
-          <class name="mx-prefs-titlebar"/>
-        </style>
-        <child>
-          <object class="GtkBox" id="prefsTitlebarLeft">
-            <property name="visible">True</property>
-            <property name="can-focus">False</property>
-            <property name="orientation">horizontal</property>
-            <property name="hexpand">False</property>
-            <style>
-              <class name="mx-prefs-titlebar-left"/>
-            </style>
-            <child>
-              <object class="GtkLabel" id="prefsTitleLabel">
-                <property name="visible">True</property>
-                <property name="can-focus">False</property>
-                <property name="label" translatable="yes">Preferences</property>
-                <property name="xalign">0</property>
-                <property name="valign">center</property>
-                <style>
-                  <class name="mx-prefs-titlebar-title"/>
-                </style>
-              </object>
-            </child>
-          </object>
-          <packing>
-            <property name="expand">False</property>
-            <property name="fill">True</property>
-          </packing>
-        </child>
-        <child>
-          <object class="GtkBox" id="prefsTitlebarRight">
-            <property name="visible">True</property>
-            <property name="can-focus">False</property>
-            <property name="orientation">horizontal</property>
-            <property name="hexpand">True</property>
-            <style>
-              <class name="mx-prefs-titlebar-right"/>
-            </style>
-            <child>
-              <object class="GtkButton" id="btClose">
-                <property name="visible">True</property>
-                <property name="can-focus">True</property>
-                <property name="receives-default">False</property>
-                <property name="relief">none</property>
-                <property name="valign">center</property>
-                <property name="tooltip-text" translatable="yes">Close</property>
-                <child internal-child="accessible">
-                  <object class="AtkObject" id="btClose-atkobject">
-                    <property name="AtkObject::accessible-name" translatable="yes">Close</property>
-                  </object>
-                </child>
-                <child>
-                  <object class="GtkImage">
-                    <property name="visible">True</property>
-                    <property name="can-focus">False</property>
-                    <property name="icon-name">window-close-symbolic</property>
-                    <property name="pixel-size">16</property>
-                  </object>
-                </child>
-                <style>
-                  <class name="flat"/>
-                  <class name="mx-prefs-close"/>
-                </style>
-              </object>
-              <packing>
-                <property name="pack-type">end</property>
-              </packing>
-            </child>
-          </object>
-          <packing>
-            <property name="expand">True</property>
-            <property name="fill">True</property>
-          </packing>
-        </child>
-      </object>
-    </child>
-
     <child>
       <object class="GtkBox" id="prefsMainBox">
         <property name="visible">True</property>
@@ -475,6 +392,88 @@
           </object>
         </child>
       </object>
+    </child>
+  </object>
+
+  <!-- Attached as titlebar in SettingsDialog on platforms that support GTK CSD (not macOS). -->
+  <object class="GtkBox" id="prefsTitlebar">
+    <property name="visible">True</property>
+    <property name="can-focus">False</property>
+    <property name="orientation">horizontal</property>
+    <style>
+      <class name="mx-prefs-titlebar"/>
+    </style>
+    <child>
+      <object class="GtkBox" id="prefsTitlebarLeft">
+        <property name="visible">True</property>
+        <property name="can-focus">False</property>
+        <property name="orientation">horizontal</property>
+        <property name="hexpand">False</property>
+        <style>
+          <class name="mx-prefs-titlebar-left"/>
+        </style>
+        <child>
+          <object class="GtkLabel" id="prefsTitleLabel">
+            <property name="visible">True</property>
+            <property name="can-focus">False</property>
+            <property name="label" translatable="yes">Preferences</property>
+            <property name="xalign">0</property>
+            <property name="valign">center</property>
+            <style>
+              <class name="mx-prefs-titlebar-title"/>
+            </style>
+          </object>
+        </child>
+      </object>
+      <packing>
+        <property name="expand">False</property>
+        <property name="fill">True</property>
+      </packing>
+    </child>
+    <child>
+      <object class="GtkBox" id="prefsTitlebarRight">
+        <property name="visible">True</property>
+        <property name="can-focus">False</property>
+        <property name="orientation">horizontal</property>
+        <property name="hexpand">True</property>
+        <style>
+          <class name="mx-prefs-titlebar-right"/>
+        </style>
+        <child>
+          <object class="GtkButton" id="btClose">
+            <property name="visible">True</property>
+            <property name="can-focus">True</property>
+            <property name="receives-default">False</property>
+            <property name="relief">none</property>
+            <property name="valign">center</property>
+            <property name="tooltip-text" translatable="yes">Close</property>
+            <child internal-child="accessible">
+              <object class="AtkObject" id="btClose-atkobject">
+                <property name="AtkObject::accessible-name" translatable="yes">Close</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkImage">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="icon-name">window-close-symbolic</property>
+                <property name="pixel-size">16</property>
+              </object>
+            </child>
+            <style>
+              <class name="flat"/>
+              <class name="mx-prefs-close"/>
+            </style>
+          </object>
+          <packing>
+            <property name="pack-type">end</property>
+          </packing>
+        </child>
+      </object>
+      <packing>
+        <property name="expand">True</property>
+        <property name="fill">True</property>
+      </packing>
     </child>
   </object>
 

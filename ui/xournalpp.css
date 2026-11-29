@@ -1337,10 +1337,13 @@ window.mx-touch popover.background.mx-popover scale slider {
 window.mx-prefs-window {
 	background-color: @mx_surface;
 	color: @mx_text;
+}
+
+window.mx-prefs-window.csd {
 	border-radius: 12px;
 }
 
-window.mx-prefs-window decoration {
+window.mx-prefs-window.csd decoration {
 	border-radius: 12px;
 }
 
@@ -1434,6 +1437,9 @@ window.mx-prefs-window .titlebar.mx-prefs-titlebar:backdrop {
 	background-color: @mx_surface;
 	border-top: 1px solid @mx_line;
 	padding: 12px 16px;
+}
+
+window.mx-prefs-window.csd .mx-prefs-footer {
 	border-radius: 0 0 12px 0;
 }
 
@@ -1468,6 +1474,9 @@ window.mx-prefs-window .titlebar.mx-prefs-titlebar:backdrop {
 .mx-prefs-sidebar {
 	background-color: @mx_chrome;
 	border-right: 1px solid @mx_line;
+}
+
+window.mx-prefs-window.csd .mx-prefs-sidebar {
 	border-radius: 0 0 0 12px;
 }
 
@@ -1533,6 +1542,11 @@ window.mx-prefs-window.fullscreen .mx-prefs-footer {
 
 .mx-prefs-search-wrap {
 	padding: 0 10px 6px 10px;
+}
+
+/* Without the custom CSD titlebar (macOS native title bar), add top space above the search field */
+window.mx-prefs-window:not(.csd):not(.solid-csd) .mx-prefs-search-wrap {
+	padding-top: 10px;
 }
 
 entry.mx-prefs-search {

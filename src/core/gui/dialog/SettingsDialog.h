@@ -127,6 +127,7 @@ private:
 
     void onNavRowSelected(GtkListBoxRow* row);
     void onSearchChanged();
+    void handleEscape();
     void jumpToSearchResult(size_t targetIndex);
     void clearFlash();
 
