@@ -366,15 +366,14 @@ void MainWindow::showMcpAddressInUseNoticeOnce() {
     gtk_info_bar_set_show_close_button(GTK_INFO_BAR(bar), TRUE);
     gtk_style_context_add_class(gtk_widget_get_style_context(bar), "mx-notice");
 
-    GtkWidget* label = gtk_label_new(
-            _("AI assistants are connected to another MoreXournal window. They read and edit the document open there."));
+    GtkWidget* label = gtk_label_new(_(
+            "AI assistants are connected to another MoreXournal window. They read and edit the document open there."));
     gtk_label_set_xalign(GTK_LABEL(label), 0.0F);
     gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
     gtk_container_add(GTK_CONTAINER(gtk_info_bar_get_content_area(GTK_INFO_BAR(bar))), label);
 
-    g_signal_connect(bar, "response", G_CALLBACK(+[](GtkInfoBar* infoBar, gint, gpointer) {
-                         gtk_widget_destroy(GTK_WIDGET(infoBar));
-                     }),
+    g_signal_connect(bar, "response",
+                     G_CALLBACK(+[](GtkInfoBar* infoBar, gint, gpointer) { gtk_widget_destroy(GTK_WIDGET(infoBar)); }),
                      nullptr);
 
     gtk_box_pack_start(GTK_BOX(this->windowBox), bar, FALSE, FALSE, 0);

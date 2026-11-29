@@ -10,8 +10,8 @@
 #include <optional>    // for opti...
 #include <regex>       // for regex
 #include <shared_mutex>
-#include <string>      // for string
-#include <utility>     // for move
+#include <string>   // for string
+#include <utility>  // for move
 
 #include "control/AudioController.h"                    // for Audi...
 #include "control/ClipboardHandler.h"                   // for Clip...

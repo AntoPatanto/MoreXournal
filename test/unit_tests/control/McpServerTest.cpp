@@ -629,14 +629,13 @@ TEST(McpToolsValidationTest, documentDisplayName) {
 }
 
 TEST(McpTokenTest, redactMcpTokenInSettingsXml) {
-    const std::string xml =
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-            "<settings>\n"
-            "  <property name=\"mcpPort\" value=\"47615\"/>\n"
-            "  <property name=\"mcpToken\" value=\"mx_0123456789abcdef\"/>\n"
-            "  <property value='mx_secondsecret' name='mcpToken' />\n"
-            "  <property name=\"other\" value=\"mcpToken\"/>\n"
-            "</settings>\n";
+    const std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                            "<settings>\n"
+                            "  <property name=\"mcpPort\" value=\"47615\"/>\n"
+                            "  <property name=\"mcpToken\" value=\"mx_0123456789abcdef\"/>\n"
+                            "  <property value='mx_secondsecret' name='mcpToken' />\n"
+                            "  <property name=\"other\" value=\"mcpToken\"/>\n"
+                            "</settings>\n";
 
     const std::string redacted = redactMcpTokenInSettingsXml(xml);
     EXPECT_EQ(redacted.find("mx_0123456789abcdef"), std::string::npos);
