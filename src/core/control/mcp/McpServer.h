@@ -58,6 +58,7 @@ public:
     auto isRunning() const -> bool;
     auto getBoundPort() const -> uint16_t;
     auto getLastError() const -> std::string;
+    auto isBindAddressInUse() const -> bool;
 
     /// Returns clients seen within the last 2 minutes, sorted by most recently seen.
     auto getRecentClients() const -> std::vector<ConnectedClient>;

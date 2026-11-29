@@ -126,6 +126,7 @@ struct McpServer::SharedState {
     bool running = false;
     uint16_t boundPort = 0;
     std::string lastError;
+    bool bindAddressInUse = false;
 
     // Connected client tracking (pruned to last 2 minutes)
     std::unordered_map<std::string, ConnectedClient> clients;
@@ -242,6 +243,7 @@ auto McpServer::start(uint16_t port, const std::string& token, bool allowEdits) 
     g_object_unref(bindAddr);
 
     if (!ok) {
+        const bool addrInUse = err != nullptr && g_error_matches(err, G_IO_ERROR, G_IO_ERROR_ADDRESS_IN_USE);
         std::string msg = "Could not listen on port " + std::to_string(port) + ". Another program may be using it.";
         if (err) {
             g_warning("MCP server failed to bind 127.0.0.1:%u: %s", static_cast<unsigned>(port), err->message);
@@ -251,6 +253,7 @@ auto McpServer::start(uint16_t port, const std::string& token, bool allowEdits) 
         g_object_unref(threaded);
         std::lock_guard lock(state->mutex);
         state->lastError = std::move(msg);
+        state->bindAddressInUse = addrInUse;
         return false;
     }
 
@@ -275,6 +278,7 @@ auto McpServer::start(uint16_t port, const std::string& token, bool allowEdits) 
         state->running = true;
         state->boundPort = actualPort;
         state->lastError.clear();
+        state->bindAddressInUse = false;
     }
 
     g_socket_service_start(service);
@@ -291,6 +295,7 @@ void McpServer::stop() {
         std::lock_guard lock(state->mutex);
         state->running = false;
         state->boundPort = 0;
+        state->bindAddressInUse = false;
         state->clients.clear();
         state->uaToClientName.clear();
     }
@@ -314,6 +319,7 @@ void McpServer::applySettings(Settings& settings) {
         stop();
         std::lock_guard lock(state->mutex);
         state->lastError.clear();
+        state->bindAddressInUse = false;
         return;
     }
 
@@ -342,6 +348,11 @@ auto McpServer::getBoundPort() const -> uint16_t {
 auto McpServer::getLastError() const -> std::string {
     std::lock_guard lock(state->mutex);
     return state->lastError;
+}
+
+auto McpServer::isBindAddressInUse() const -> bool {
+    std::lock_guard lock(state->mutex);
+    return state->bindAddressInUse;
 }
 
 auto McpServer::getRecentClients() const -> std::vector<ConnectedClient> {

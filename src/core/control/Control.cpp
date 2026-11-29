@@ -2790,6 +2790,9 @@ auto Control::getMcpServer() const -> xoj::mcp::McpServer* { return this->mcpSer
 void Control::applyMcpSettings() {
     if (this->mcpServer && this->settings) {
         this->mcpServer->applySettings(*this->settings);
+        if (this->settings->isMcpEnabled() && this->mcpServer->isBindAddressInUse() && this->win) {
+            this->win->showMcpAddressInUseNoticeOnce();
+        }
     }
 }
 

@@ -22,6 +22,8 @@
 #include "util/Color.h"
 #include "util/Point.h"
 
+#include "filesystem.h"
+
 class Control;
 
 namespace xoj::mcp {
@@ -100,6 +102,9 @@ auto parseHexColor(std::string_view s) -> std::optional<Color>;
 
 /// Format Color as lowercase "#rrggbb".
 auto formatColorHex(Color c) -> std::string;
+
+/// Return the document's file name for MCP messages, or "Untitled" when unsaved.
+auto documentDisplayName(const fs::path& filepath) -> std::string;
 
 /// Pure input validators (unit-testable without GTK or Control).
 auto validatePageImageArgs(const nlohmann::json& args, size_t pageCount, size_t currentPageIndex)
