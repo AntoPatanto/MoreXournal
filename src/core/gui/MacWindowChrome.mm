@@ -320,6 +320,48 @@ void updateTopBarHeight(GtkWidget* window, int topBarHeight) {
 #endif
 }
 
+void maximizeOnStartup(GtkWidget* window) {
+    if (window == nullptr || !gtk_widget_get_mapped(window)) {
+        return;
+    }
+#ifdef GDK_WINDOWING_QUARTZ
+    GdkWindow* gdkWindow = gtk_widget_get_window(window);
+    if (gdkWindow == nullptr || !gdk_window_is_visible(gdkWindow)) {
+        return;
+    }
+    NSWindow* nsWindow = gdk_quartz_window_get_nswindow(gdkWindow);
+    if (nsWindow == nil) {
+        return;
+    }
+    if ((nsWindow.styleMask & NSWindowStyleMaskFullScreen) != 0 || gtk_window_is_maximized(GTK_WINDOW(window))) {
+        return;
+    }
+
+    // GTK 3.24 Quartz drops gtk_window_maximize() before the window is mapped. In addition, when the mapped frame
+    // already fills screen.visibleFrame, [NSWindow zoom:] is a no-op and skips the post-map resize that rebuilds
+    // GdkQuartzView's backing store (which otherwise leaves live strokes unrepainted until release). Ensure the
+    // pre-zoom frame is strictly smaller than visibleFrame so zoom: performs a real resize transition.
+    if (NSScreen* screen = nsWindow.screen != nil ? nsWindow.screen : NSScreen.mainScreen) {
+        const NSRect visible = screen.visibleFrame;
+        const NSRect old = nsWindow.frame;
+        if (NSWidth(old) >= NSWidth(visible) - 1.0 && NSHeight(old) >= NSHeight(visible) - 1.0) {
+            constexpr CGFloat kInset = 40.0;
+            const NSSize minSize = nsWindow.minSize;
+            const CGFloat targetW = MAX(minSize.width, NSWidth(visible) - 2.0 * kInset);
+            const CGFloat targetH = MAX(minSize.height, NSHeight(visible) - 2.0 * kInset);
+            if (targetW < NSWidth(visible) - 1.0 || targetH < NSHeight(visible) - 1.0) {
+                const NSRect smaller = NSMakeRect(
+                        NSMinX(visible) + std::floor((NSWidth(visible) - targetW) / 2.0),
+                        NSMinY(visible) + std::floor((NSHeight(visible) - targetH) / 2.0), targetW, targetH);
+                [nsWindow setFrame:smaller display:NO];
+            }
+        }
+    }
+
+    gtk_window_maximize(GTK_WINDOW(window));
+#endif
+}
+
 void zoomWindow(GtkWidget* window) {
     if (window == nullptr) {
         return;

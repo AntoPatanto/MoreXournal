@@ -23,6 +23,9 @@ void configureUnifiedTitlebar(GtkWidget* window, int topBarHeight);
 /// Updates the top bar height (48 px compact, 56 px touch mode) and re-centres the traffic lights.
 void updateTopBarHeight(GtkWidget* window, int topBarHeight);
 
+/// Maximises the mapped GtkWindow on startup. GTK 3.24 Quartz ignores gtk_window_maximize() called before mapping.
+void maximizeOnStartup(GtkWidget* window);
+
 /// Zooms the window natively like double-clicking a macOS title bar.
 void zoomWindow(GtkWidget* window);
 

@@ -228,6 +228,8 @@ private:
     GtkWidget* inlineBar = nullptr;  ///< Header bar at the top of the content, owned by the window
 #ifdef __APPLE__
     GtkWidget* inlineBarEventBox = nullptr;  ///< Input-only event box behind inlineBar for window drag and zoom
+    guint macStartupMaximizeIdleId = 0;
+    bool macStartupMaximized = false;
 #endif
     GtkWidget* menubarRevealer = nullptr;  ///< Owned by the window
     GtkWidget* menubarWidget = nullptr;    ///< Owned by menubarRevealer
