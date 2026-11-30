@@ -48,6 +48,8 @@
 #include "gui/PageView.h"                               // for XojP...
 #include "gui/PdfFloatingToolbox.h"                     // for PdfF...
 #include "gui/SearchBar.h"                              // for Sear...
+#include "gui/TopBarLogic.h"                            // for MIN_WINDOW_WIDTH
+#include "gui/WindowSizeLogic.h"                        // for MIN_WINDOW_HEIGHT, clampWindowSizeToWorkarea
 #include "gui/XournalView.h"                            // for Xour...
 #include "gui/XournalppCursor.h"                        // for Xour...
 #include "gui/dialog/AboutDialog.h"                     // for Abou...
@@ -281,7 +283,19 @@ void Control::saveSettings() {
     gtk_window_get_size(getGtkWindow(), &width, &height);
 
     if (!this->win->isMaximized()) {
-        this->settings->setMainWndSize(width, height);
+        xoj::gui::WindowSize workarea{};
+        if (GdkWindow* gdkWin = gtk_widget_get_window(GTK_WIDGET(getGtkWindow()))) {
+            GdkDisplay* display = gdk_window_get_display(gdkWin);
+            GdkMonitor* monitor = display ? gdk_display_get_monitor_at_window(display, gdkWin) : nullptr;
+            if (monitor != nullptr) {
+                GdkRectangle rect{};
+                gdk_monitor_get_workarea(monitor, &rect);
+                workarea = {rect.width, rect.height};
+            }
+        }
+        const auto clamped = xoj::gui::clampWindowSizeToWorkarea(
+                {width, height}, workarea, {xoj::topbar::MIN_WINDOW_WIDTH, xoj::gui::MIN_WINDOW_HEIGHT});
+        this->settings->setMainWndSize(clamped.width, clamped.height);
     }
     this->settings->setMainWndMaximized(this->win->isMaximized());
 
