@@ -180,6 +180,24 @@ MainWindow::MainWindow(GladeSearchpath* gladeSearchPath, Control* control, GtkAp
                                }),
                                this);
     }
+    // GTK 3.24 Quartz ignores gtk_window_maximize() before the window is mapped, so maximize once after mapping
+    g_signal_connect_after(this->window, "map", G_CALLBACK(+[](GtkWidget*, gpointer self) {
+                               auto* win = static_cast<MainWindow*>(self);
+                               if (win->macStartupMaximized || win->macStartupMaximizeIdleId != 0) {
+                                   return;
+                               }
+                               win->macStartupMaximized = true;
+                               win->macStartupMaximizeIdleId = g_idle_add_full(
+                                       G_PRIORITY_DEFAULT_IDLE,
+                                       +[](gpointer data) -> gboolean {
+                                           auto* mw = static_cast<MainWindow*>(data);
+                                           mw->macStartupMaximizeIdleId = 0;
+                                           xoj::gui::mac::maximizeOnStartup(mw->window);
+                                           return G_SOURCE_REMOVE;
+                                       },
+                                       win, nullptr);
+                           }),
+                           this);
 #endif
     g_signal_connect(this->window, "size-allocate", G_CALLBACK(+[](GtkWidget*, GtkAllocation* alloc, gpointer self) {
                          if (alloc->width <= 1) {
@@ -217,7 +235,7 @@ MainWindow::MainWindow(GladeSearchpath* gladeSearchPath, Control* control, GtkAp
     geom.min_height = xoj::gui::MIN_WINDOW_HEIGHT;
     gtk_window_set_geometry_hints(GTK_WINDOW(this->window), nullptr, &geom, GDK_HINT_MIN_SIZE);
 
-    xoj::gui::WindowSize workarea{};
+    xoj::gui::WindowRect workarea{};
     if (GdkDisplay* display = gdk_display_get_default()) {
         GdkMonitor* monitor = gdk_display_get_primary_monitor(display);
         if (monitor == nullptr && gdk_display_get_n_monitors(display) > 0) {
@@ -226,16 +244,25 @@ MainWindow::MainWindow(GladeSearchpath* gladeSearchPath, Control* control, GtkAp
         if (monitor != nullptr) {
             GdkRectangle rect{};
             gdk_monitor_get_workarea(monitor, &rect);
-            workarea = {rect.width, rect.height};
+            workarea = {rect.x, rect.y, rect.width, rect.height};
         }
     }
     const auto defaultSize = xoj::gui::clampWindowSizeToWorkarea(
-            {control->getSettings()->getMainWndWidth(), control->getSettings()->getMainWndHeight()}, workarea,
-            {geom.min_width, geom.min_height});
+            {control->getSettings()->getMainWndWidth(), control->getSettings()->getMainWndHeight()},
+            {workarea.width, workarea.height}, {geom.min_width, geom.min_height});
     gtk_window_set_default_size(GTK_WINDOW(this->window), defaultSize.width, defaultSize.height);
 
+#ifdef __APPLE__
+    // Without an explicit position, GTK Quartz places new windows at GDK (0, 0), which on multi-monitor setups lands
+    // on the top-left monitor rather than the primary monitor. Maximize runs after map (see map handler above).
+    if (workarea.width > 0 && workarea.height > 0) {
+        const auto origin = xoj::gui::initialWindowOriginInWorkarea(defaultSize, workarea);
+        gtk_window_move(GTK_WINDOW(this->window), origin.x, origin.y);
+    }
+#else
     // Always start maximized; the default size above still applies when un-maximizing
     gtk_window_maximize(GTK_WINDOW(this->window));
+#endif
 
 #ifndef __APPLE__
     Util::execInUiThread([=]() {
@@ -289,6 +316,12 @@ MainWindow::~MainWindow() {
         g_source_remove(this->resizeIdleId);
         this->resizeIdleId = 0;
     }
+#ifdef __APPLE__
+    if (this->macStartupMaximizeIdleId != 0) {
+        g_source_remove(this->macStartupMaximizeIdleId);
+        this->macStartupMaximizeIdleId = 0;
+    }
+#endif
 
     // First, so that the selection deleted with the view does not update it, and floating listeners detach cleanly
     this->vscrollbarReveal.reset();

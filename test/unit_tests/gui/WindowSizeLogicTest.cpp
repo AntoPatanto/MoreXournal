@@ -12,7 +12,10 @@
 #include "gui/WindowSizeLogic.h"
 
 using xoj::gui::clampWindowSizeToWorkarea;
+using xoj::gui::initialWindowOriginInWorkarea;
 using xoj::gui::MIN_WINDOW_HEIGHT;
+using xoj::gui::WindowPoint;
+using xoj::gui::WindowRect;
 using xoj::gui::WindowSize;
 using xoj::topbar::MIN_WINDOW_WIDTH;
 
@@ -53,4 +56,21 @@ TEST(WindowSizeLogicTest, testWorkareaSmallerThanMinimumUsesWorkarea) {
     EXPECT_EQ(clampWindowSizeToWorkarea({800, 600}, {500, 350}, MAIN_MIN), (WindowSize{500, 350}));
     EXPECT_EQ(clampWindowSizeToWorkarea({300, 200}, {500, 350}, MAIN_MIN), (WindowSize{500, 350}));
     EXPECT_EQ(clampWindowSizeToWorkarea({800, 900}, {500, 800}, MAIN_MIN), (WindowSize{500, 800}));
+}
+
+TEST(WindowSizeLogicTest, testInitialOriginCentersInsidePrimaryWorkarea) {
+    constexpr WindowRect lgPrimary{1800, 25, 1920, 983};
+    EXPECT_EQ(initialWindowOriginInWorkarea({1200, 800}, lgPrimary), (WindowPoint{2160, 116}));
+    EXPECT_EQ(initialWindowOriginInWorkarea({1800, 983}, lgPrimary), (WindowPoint{1860, 26}));
+}
+
+TEST(WindowSizeLogicTest, testInitialOriginStaysStrictlyInsideSharedMonitorEdge) {
+    constexpr WindowRect lgPrimary{1800, 25, 1920, 983};
+    EXPECT_EQ(initialWindowOriginInWorkarea({1920, 983}, lgPrimary), (WindowPoint{1801, 26}));
+    EXPECT_EQ(initialWindowOriginInWorkarea({2000, 1100}, lgPrimary), (WindowPoint{1801, 26}));
+}
+
+TEST(WindowSizeLogicTest, testInitialOriginWithDegenerateWorkarea) {
+    EXPECT_EQ(initialWindowOriginInWorkarea({800, 600}, {0, 0, 0, 0}), (WindowPoint{0, 0}));
+    EXPECT_EQ(initialWindowOriginInWorkarea({800, 600}, {100, 50, 1, 1}), (WindowPoint{100, 50}));
 }
