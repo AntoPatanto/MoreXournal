@@ -264,6 +264,24 @@ void configureUnifiedTitlebar(GtkWidget* window, int topBarHeight) {
     }
 
     nsWindow.styleMask |= NSWindowStyleMaskFullSizeContentView;
+
+    // GTK sized the window for its content before the title bar was folded into it, so the frame can be one title
+    // bar taller than the visible screen and reach under the Dock. Keep it inside the visible frame.
+    if (NSScreen* screen = nsWindow.screen != nil ? nsWindow.screen : NSScreen.mainScreen) {
+        const NSRect visible = screen.visibleFrame;
+        const NSRect old = nsWindow.frame;
+        if (old.size.width > visible.size.width || old.size.height > visible.size.height) {
+            NSRect frame = old;
+            frame.size.width = MIN(old.size.width, visible.size.width);
+            frame.size.height = MIN(old.size.height, visible.size.height);
+            // Keep the top-left corner where it was, as far as the visible frame allows
+            frame.origin.x = MAX(NSMinX(visible), MIN(old.origin.x, NSMaxX(visible) - frame.size.width));
+            frame.origin.y =
+                    MAX(NSMinY(visible), MIN(NSMaxY(old) - frame.size.height, NSMaxY(visible) - frame.size.height));
+            [nsWindow setFrame:frame display:NO];
+        }
+    }
+
     nsWindow.titlebarAppearsTransparent = YES;
     nsWindow.titleVisibility = NSWindowTitleHidden;
     if (@available(macOS 11.0, *)) {

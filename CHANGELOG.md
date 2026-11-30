@@ -26,6 +26,7 @@ AI assistants on your computer can now read and annotate the open document, and 
 * A recent document whose file name is not valid UTF-8 showed an empty entry in the Recent Documents menu (#42)
 * Saving Preferences while audio recording was turned off reset the sample rate, gain and seek time to their defaults (#42)
 * The Windows installer and uninstaller no longer crash in `windows.storage.dll` on x64 and ARM64 (#36)
+* The main window could open taller than the screen when the saved size no longer fit, which on macOS kept strokes from showing while drawing with the trackpad (#45)
 
 ## 0.1.2 (2026-11-27)
 
