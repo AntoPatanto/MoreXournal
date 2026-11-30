@@ -27,6 +27,7 @@
 #include "gui/ShapeToolbox.h"                              // for ShapeToolbox
 #include "gui/TopBar.h"                                    // for TopBar
 #include "gui/TouchModeLogic.h"                            // for resolveTouchLayout
+#include "gui/WindowSizeLogic.h"                           // for MIN_WINDOW_HEIGHT, clampWindowSizeToWorkarea
 #include "gui/inputdevices/InputContext.h"                 // for InputContext
 #include "gui/inputdevices/InputEvents.h"                  // for INPUT_DEVICE_TOUC...
 #include "gui/menus/menubar/Menubar.h"                     // for Menubar
@@ -213,11 +214,25 @@ MainWindow::MainWindow(GladeSearchpath* gladeSearchPath, Control* control, GtkAp
     // Allow shrinking down to 600 px so the window can half-tile on 1280/1366 px displays
     GdkGeometry geom{};
     geom.min_width = xoj::topbar::MIN_WINDOW_WIDTH;
-    geom.min_height = 400;
+    geom.min_height = xoj::gui::MIN_WINDOW_HEIGHT;
     gtk_window_set_geometry_hints(GTK_WINDOW(this->window), nullptr, &geom, GDK_HINT_MIN_SIZE);
 
-    gtk_window_set_default_size(GTK_WINDOW(this->window), control->getSettings()->getMainWndWidth(),
-                                control->getSettings()->getMainWndHeight());
+    xoj::gui::WindowSize workarea{};
+    if (GdkDisplay* display = gdk_display_get_default()) {
+        GdkMonitor* monitor = gdk_display_get_primary_monitor(display);
+        if (monitor == nullptr && gdk_display_get_n_monitors(display) > 0) {
+            monitor = gdk_display_get_monitor(display, 0);
+        }
+        if (monitor != nullptr) {
+            GdkRectangle rect{};
+            gdk_monitor_get_workarea(monitor, &rect);
+            workarea = {rect.width, rect.height};
+        }
+    }
+    const auto defaultSize = xoj::gui::clampWindowSizeToWorkarea(
+            {control->getSettings()->getMainWndWidth(), control->getSettings()->getMainWndHeight()}, workarea,
+            {geom.min_width, geom.min_height});
+    gtk_window_set_default_size(GTK_WINDOW(this->window), defaultSize.width, defaultSize.height);
 
     // Always start maximized; the default size above still applies when un-maximizing
     gtk_window_maximize(GTK_WINDOW(this->window));

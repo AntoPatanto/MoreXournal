@@ -35,6 +35,7 @@
 * On macOS, Cmd+F now focuses the search field in Preferences
 * On macOS, the Preferences window no longer shows a second title bar below the native system title bar
 * A recent document whose file name is not valid UTF-8 no longer shows an empty entry in the Recent Documents menu
+* The main window no longer opens taller or wider than the screen when the saved size doesn't fit, which on macOS kept strokes from appearing while drawing
 
 ## 0.1.2 (2026-11-27)
 
