@@ -56,7 +56,8 @@ Download the latest release from the [GitHub Releases page](https://github.com/A
 | Windows portable (no install) | `morexournal-0.2.0-windows-portable-<arch>.zip`   |
 | macOS 11+ on Apple Silicon    | `morexournal-0.2.0-macOS-arm64.dmg`               |
 | Linux (x86_64, general)       | `morexournal-0.2.0-x86_64.AppImage`               |
-| Fedora Linux (x86_64)         | `morexournal-0.2.0-1.fc45.x86_64.rpm`             |
+| Fedora Linux 44 (x86_64)      | `morexournal-0.2.0-1.fc44.x86_64.rpm`             |
+| Fedora Linux 45 (x86_64)      | `morexournal-0.2.0-1.fc45.x86_64.rpm`             |
 | Source archive                | `morexournal-0.2.0.tar.gz`                        |
 
 Prebuilt `.deb` packages, Linux ARM64 builds and builds for Intel Macs are not published, so users on those platforms should [build from source](#build-from-source) (Debian and Ubuntu x86_64 users can run the AppImage directly). Release artifacts are not code signed, and no separate checksum file is included.
@@ -74,13 +75,13 @@ Prebuilt `.deb` packages, Linux ARM64 builds and builds for Intel Macs are not p
 
   Running an AppImage directly requires FUSE 2. If FUSE 2 is not installed on your system, run `./morexournal-0.2.0-x86_64.AppImage --appimage-extract-and-run` instead. Each release includes a `.AppImage.zsync` file so tools like [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) can fetch binary deltas for future releases.
 
-- **Fedora RPM.** Install the package with `dnf`, which pulls the required GTK3 and library dependencies and installs alongside `xournalpp` without file conflicts:
+- **Fedora RPM.** Download the package for your Fedora release (`rpm -E %fedora` prints it) and install it with `dnf`, which pulls the required GTK3 and library dependencies and installs alongside `xournalpp` without file conflicts:
 
   ```bash
-  sudo dnf install ./morexournal-0.2.0-1.fc45.x86_64.rpm
+  sudo dnf install ./morexournal-0.2.0-1.fc$(rpm -E %fedora).x86_64.rpm
   ```
 
-  The RPM is built against `fedora:latest` in CI, so if your Fedora version ships different shared library versions, use the AppImage or [build from source](#build-from-source).
+  Each package only installs on the Fedora release it was built for, because the libraries it links against (Lua and libxml2, for example) change between releases. On other Fedora versions, use the AppImage or [build from source](#build-from-source).
 
 ### First launch
 

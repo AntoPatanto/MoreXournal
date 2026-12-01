@@ -142,10 +142,16 @@ jobs:
 
   release-rpm:
     if: ${{ inputs.build_rpm }}
-    name: Create Fedora RPM
+    name: Create Fedora ${{ matrix.fedora }} RPM
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # An RPM only installs on the Fedora release whose libraries it was built against (Lua, libxml2, ...).
+        # shortcut: supported releases are listed by hand, update this list when a Fedora release comes out or ends
+        fedora: ['44', '45']
     container:
-      image: fedora:latest
+      image: fedora:${{ matrix.fedora }}
     outputs:
       link_rpm: ${{ steps.publish-rpm.outputs.artifact-url }}
     steps:
@@ -191,7 +197,7 @@ jobs:
         id: publish-rpm
         uses: actions/upload-artifact@v6
         with:
-          name: "MoreXournal Fedora RPM ${{ runner.arch }}"
+          name: "MoreXournal Fedora ${{ matrix.fedora }} RPM ${{ runner.arch }}"
           compression-level: 0
           path: "${{ github.workspace }}/rpm-out"
           if-no-files-found: error
