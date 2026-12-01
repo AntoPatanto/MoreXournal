@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (2026-11-29)
+## 0.2.0 (2026-12-01)
 
 AI assistants on your computer can now read and annotate the open document, and Preferences has a new layout with search.
 
