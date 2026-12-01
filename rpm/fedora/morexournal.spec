@@ -93,7 +93,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/io.github.anto
 %{_metainfodir}/io.github.antopatanto.morexournal.appdata.xml
 
 %changelog
-* Sun Nov 29 2026 MoreXournal maintainers <https://github.com/AntoPatanto/MoreXournal/issues> - 0.2.0-1
+* Tue Dec 01 2026 MoreXournal maintainers <https://github.com/AntoPatanto/MoreXournal/issues> - 0.2.0-1
 - Update to 0.2.0
 
 * Fri Nov 27 2026 MoreXournal maintainers <https://github.com/AntoPatanto/MoreXournal/issues> - 0.1.2-1

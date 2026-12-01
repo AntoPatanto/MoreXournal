@@ -37,9 +37,13 @@ It is free software under GPL-2.0 and runs locally on your machine with no accou
 
 **Adjust tools from floating controls.** A rounded floating pill under the top bar shows options for the active tool, including recently used colors (shared across pen, highlighter, shapes and text), thickness, line style, fill, selection actions and fullscreen toggle. Zoom controls and the layer selector float in the bottom corners and follow the page area when the sidebar or search bar opens, while the eraser indicator renders at true size on the canvas and the pen uses a halo dot cursor.
 
+**Find any setting from one search field.** Preferences are grouped into eleven pages in a sidebar, with on/off switches, plain setting names and a "Restart needed" tag on settings that apply after a restart. Press <kbd>Ctrl</kbd>+<kbd>F</kbd> (<kbd>Cmd</kbd>+<kbd>F</kbd> on macOS) to search all of them, including by their old Xournal++ tab names.
+
+**Let an AI assistant read and annotate your notes.** An optional local server lets AI tools on the same computer, such as Claude Code, Codex or Claude Desktop, read the open document and, if you allow it, add text, strokes, shapes and pages. See [Connect an AI assistant](#connect-an-ai-assistant).
+
 **Switch between indigo light and dark themes.** Built-in themes (`ui/morexournal-light.css` and `ui/morexournal-dark.css`) follow your system or application theme setting while keeping the page paper light in dark mode.
 
-**Keep upstream Xournal++ features.** Pressure-sensitive styluses, PDF annotation with text selection and link following, paper backgrounds, LaTeX formulas, audio recording, Lua plugins, and export to PDF, PNG and SVG remain available.
+**Keep upstream Xournal++ features.** Pressure-sensitive styluses, PDF annotation with text selection and link following, paper backgrounds, LaTeX formulas, audio recording, Lua plugins, and export to PDF, PNG and SVG remain available. The interface is fully translated into Italian, German, French and Simplified Chinese.
 
 ## Install
 
@@ -98,7 +102,7 @@ MoreXournal includes a local Model Context Protocol (MCP) server so AI tools on 
 
 The server is off by default. When enabled, it listens only on `127.0.0.1` (default port `47615`), requires a random bearer token, and exposes only the document currently open in MoreXournal. Edits are controlled by a separate **Allow edits** switch (also off by default): assistants can never delete, move or modify existing content, and every write call is recorded as a single undo step.
 
-To turn it on, open **Preferences → AI assistants**, toggle **Allow AI assistants to connect**, and copy the setup snippet for your tool (replace `<token>` with the token shown in Preferences, and `<path-to-morexournal-mcp>` with the installed bridge path shown there):
+To turn it on, open **Preferences → AI assistants**, toggle **Allow AI assistants to connect**, and copy the setup snippet for your tool. The **Copy** button puts your token in the snippet; below it appears as `<token>`, and `<path-to-morexournal-mcp>` stands for the bridge path that Preferences shows:
 
 - **Claude Code:**
 
@@ -125,6 +129,10 @@ To turn it on, open **Preferences → AI assistants**, toggle **Allow AI assista
     }
   }
   ```
+
+  With the Linux AppImage, the snippet runs the AppImage itself with `--mcp-bridge`, so the setup keeps working after MoreXournal restarts.
+
+The token is stored in `settings.xml`, which on Linux and macOS only your user can read, and it is removed from the debug logs you export from Preferences. If you open a second MoreXournal window, assistants stay connected to the first one, and the second window shows a notice about it.
 
 ## Build from source
 
