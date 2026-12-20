@@ -76,8 +76,10 @@ echo "create package"
 export GTKDIR="$1/inst"
 [ ! -d "$GTKDIR" ] && echo "$GTKDIR doesn't exist!" && exit 1
 
-echo "generate macOS icon"
+echo "generate macOS icons"
 ./icon/create-icns.sh ./icon/morexournal.icns
+./icon/create-icns.sh ./icon/morexournal-xopp.icns ../ui/pixmaps/application-x-xopp.svg
+./icon/create-icns.sh ./icon/morexournal-xopt.icns ../ui/pixmaps/application-x-xopt.svg
 
 "$GTK_MAC_BUNDLER" morexournal.bundle
 

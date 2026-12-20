@@ -133,10 +133,10 @@ SectionEnd
 	Pop $R0
 !macroend
 
-!macro AddProgId PROGID CMD DESC
+!macro AddProgId PROGID CMD DESC ICON
 	; Define ProgId. See https://docs.microsoft.com/en-us/windows/win32/shell/fa-progids
 	WriteRegStr SHCTX "Software\Classes\${PROGID}" "" "${DESC}"
-	WriteRegStr SHCTX "Software\Classes\${PROGID}\DefaultIcon" "" '"${CMD}",0'
+	WriteRegStr SHCTX "Software\Classes\${PROGID}\DefaultIcon" "" '"${CMD}",${ICON}'
 	WriteRegStr SHCTX "Software\Classes\${PROGID}\shell" "" "open"
 	WriteRegStr SHCTX "Software\Classes\${PROGID}\shell\open\command" "" '"${CMD}" "%1"'
 	WriteRegStr SHCTX "Software\Classes\${PROGID}\shell\edit" "" "Edit with MoreXournal"
@@ -246,10 +246,11 @@ Section "MoreXournal" SecMoreXournal
 	!insertmacro RegisterExt ".pdf" "MoreXournal.AnnotatePdf"
 	push $R0
 	StrCpy $R0 "$INSTDIR\bin\morexournal-wrapper.exe"
-	!insertmacro AddProgId "MoreXournal.File" "$R0" "MoreXournal file"
-	!insertmacro AddProgId "MoreXournal.Template" "$R0" "MoreXournal template file"
-	!insertmacro AddProgId "MoreXournal.Xournal" "$R0" "Xournal file"
-	!insertmacro AddProgId "MoreXournal.AnnotatePdf" "$R0" "PDF file"
+	; Icon indices match the ICON resource IDs in src/exe/win32/xpp.rc.in
+	!insertmacro AddProgId "MoreXournal.File" "$R0" "MoreXournal file" 1
+	!insertmacro AddProgId "MoreXournal.Template" "$R0" "MoreXournal template file" 2
+	!insertmacro AddProgId "MoreXournal.Xournal" "$R0" "Xournal file" 0
+	!insertmacro AddProgId "MoreXournal.AnnotatePdf" "$R0" "PDF file" 0
 	pop $R0
 
 	; Create uninstaller

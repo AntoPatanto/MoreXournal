@@ -1,6 +1,9 @@
 #include "winver.h"
 
+// Shell icon indices follow the IDs: 0 app, 1 .xopp, 2 .xopt (see morexournal.nsi)
 0 ICON "xournalpp.ico"
+1 ICON "morexournal-xopp.ico"
+2 ICON "morexournal-xopt.ico"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION ${PROJECT_VERSION_MAJOR}, ${PROJECT_VERSION_MINOR}, ${PROJECT_VERSION_PATCH}, 0

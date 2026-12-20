@@ -122,26 +122,44 @@ if (APPLE)
 endif()
 
 if (WIN32)
-  # generate .ico from .png
+  # generate .ico files from the .svg sources: the app icon and the .xopp and
+  # .xopt document icons, which xpp.rc embeds as icon indices 0, 1 and 2
   find_package(ImageMagick REQUIRED COMPONENTS magick)
   set (ICON_SIZES 16 32 48 256)
-  foreach (SIZE IN LISTS ICON_SIZES)
-    set (RESIZED_ICON ${PROJECT_BINARY_DIR}/xournalpp-icon-${SIZE}.png)
+  set (WIN32_ICONS)
+  foreach (ICON IN ITEMS "io.github.antopatanto.morexournal:xournalpp"
+                         "application-x-xopp:morexournal-xopp"
+                         "application-x-xopt:morexournal-xopt")
+    string (REPLACE ":" ";" ICON ${ICON})
+    list (GET ICON 0 ICON_SVG)
+    list (GET ICON 1 ICON_NAME)
+    set (ICON_DEPS)
+    foreach (SIZE IN LISTS ICON_SIZES)
+      set (RESIZED_ICON ${PROJECT_BINARY_DIR}/${ICON_NAME}-icon-${SIZE}.png)
+      add_custom_command (
+        OUTPUT ${RESIZED_ICON}
+        COMMAND rsvg-convert ${PROJECT_SOURCE_DIR}/ui/pixmaps/${ICON_SVG}.svg --width=${SIZE} --height=${SIZE} -o ${RESIZED_ICON}
+        DEPENDS ${PROJECT_SOURCE_DIR}/ui/pixmaps/${ICON_SVG}.svg
+      )
+      list (APPEND ICON_DEPS ${RESIZED_ICON})
+    endforeach()
+    set (ICO_FILE ${CMAKE_CURRENT_BINARY_DIR}/win32/${ICON_NAME}.ico)
     add_custom_command (
-                OUTPUT ${RESIZED_ICON}
-                COMMAND rsvg-convert ${PROJECT_SOURCE_DIR}/ui/pixmaps/io.github.antopatanto.morexournal.svg --width=${SIZE} --height=${SIZE} -o ${RESIZED_ICON}
-	)
-  set (ICON_DEPS ${ICON_DEPS} ${RESIZED_ICON})
-  unset (RESIZED_ICON)
+      OUTPUT ${ICO_FILE}
+      COMMAND magick convert ${ICON_DEPS} ${ICO_FILE}
+      DEPENDS ${ICON_DEPS}
+    )
+    list (APPEND WIN32_ICONS ${ICO_FILE})
   endforeach()
-  add_custom_command (
-    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/win32/xournalpp.ico
-                COMMAND magick convert ${ICON_DEPS} ${CMAKE_CURRENT_BINARY_DIR}/win32/xournalpp.ico
-                DEPENDS ${ICON_DEPS}
-  )
+  unset(ICON)
+  unset(ICON_SVG)
+  unset(ICON_NAME)
   unset(ICON_SIZES)
   unset(ICON_DEPS)
-  add_custom_target(xournalpp_icon DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/win32/xournalpp.ico)
+  unset(RESIZED_ICON)
+  unset(ICO_FILE)
+  add_custom_target(xournalpp_icon DEPENDS ${WIN32_ICONS})
+  unset(WIN32_ICONS)
   add_dependencies(morexournal xournalpp_icon)
   add_dependencies(morexournal-wrapper xournalpp_icon)
   
