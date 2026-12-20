@@ -82,9 +82,9 @@ Files: ui/pixmaps/io.github.antopatanto.morexournal.svg
        ui/pixmaps/gnome-mime-application-x-xopp.svg
        ui/pixmaps/gnome-mime-application-x-xopt.svg
        ui/pixmaps/xopt.svg
-Copyright: 2020, Luya Tshimbalanga <luya@fedoraproject.org>
+Copyright: 2026, AntoPatanto
 License: CC-BY-SA-4.0
-Comment: See https://github.com/xournalpp/xournalpp/issues/3103#issuecomment-844556592
+Comment: MoreXournal logo and the .xopp/.xopt document icons derived from it
 
 Files: cmake/include/Copyright.txt
 Copyright: 2015, Marek Pikuła <marpirk@gmail.com>

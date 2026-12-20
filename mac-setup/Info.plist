@@ -64,7 +64,7 @@
           <string>xopp</string>
         </array>
         <key>CFBundleTypeIconFile</key>
-        <string>morexournal.icns</string>
+        <string>morexournal-xopp.icns</string>
         <key>CFBundleTypeName</key>
         <string>MoreXournal Document</string>
         <key>CFBundleTypeMIMETypes</key>
@@ -82,7 +82,7 @@
           <string>xopt</string>
         </array>
         <key>CFBundleTypeIconFile</key>
-        <string>morexournal.icns</string>
+        <string>morexournal-xopt.icns</string>
         <key>CFBundleTypeName</key>
         <string>MoreXournal Template</string>
         <key>CFBundleTypeMIMETypes</key>

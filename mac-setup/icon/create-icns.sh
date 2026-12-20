@@ -3,8 +3,9 @@ set -euo pipefail
 # https://stackoverflow.com/questions/12306223/how-to-manually-create-icns-files-using-iconutil
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-svg_icon="$script_dir/../../ui/pixmaps/io.github.antopatanto.morexournal.svg"
+# Usage: create-icns.sh [output.icns] [source.svg]
 out_icns="${1:-$script_dir/morexournal.icns}"
+svg_icon="${2:-$script_dir/../../ui/pixmaps/io.github.antopatanto.morexournal.svg}"
 
 work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
@@ -21,7 +22,7 @@ if [ -n "$rsvg_bin" ] && [ -f "$svg_icon" ]; then
   echo "Rendering macOS icon from $svg_icon using $rsvg_bin"
   "$rsvg_bin" -w 1024 -h 1024 "$svg_icon" -o "$src_png"
 else
-  echo "error: rsvg-convert or $svg_icon not found, cannot render the MoreXournal icon" >&2
+  echo "error: rsvg-convert or $svg_icon not found, cannot render the icon" >&2
   exit 1
 fi
 

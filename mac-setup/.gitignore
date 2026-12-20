@@ -2,6 +2,8 @@ macdylibbundler
 MoreXournal.app
 Xournal++.app
 icon/morexournal.icns
+icon/morexournal-xopp.icns
+icon/morexournal-xopt.icns
 gtk-osx-build-setup.sh
 tmp-jhbuild-revision
 poppler-*
