@@ -147,8 +147,8 @@ if (WIN32)
     add_custom_command (
       OUTPUT ${ICO_FILE}
       # The icons are all gray, so ImageMagick warns that the 256 px PNG frame
-      # can't keep a grayscale color type. The frame is written as RGBA anyway;
-      # -quiet keeps newer ImageMagick releases from failing on that warning.
+      # can't keep a grayscale color type. The frame is written as RGBA anyway,
+      # and -quiet hides warnings only, so real errors still fail the build.
       COMMAND magick -quiet ${ICON_DEPS} ${ICO_FILE}
       DEPENDS ${ICON_DEPS}
     )
