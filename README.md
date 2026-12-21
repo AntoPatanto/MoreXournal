@@ -21,6 +21,10 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
+<p align="center">
+  <img src="readme/screenshots/main-window.png" alt="MoreXournal main window in light theme showing Photosynthesis.xopp on a lined page, with the single top bar, the floating pen tool pill for colors and thickness, handwritten study notes with a highlighted Calvin cycle line, a Chloroplast rectangle connected by an arrow to a Glucose ellipse, and a hand-drawn rate versus light intensity graph" width="100%">
+</p>
+
 ## Why MoreXournal
 
 Based on [Xournal++](https://github.com/xournalpp/xournalpp) 1.3.8, MoreXournal keeps `.xopp` file compatibility and upstream features (pressure-sensitive styluses, PDF annotation with text selection and link following, paper backgrounds, LaTeX formulas, audio recording, Lua plugins, and export to PDF, PNG and SVG) while reworking the GTK3 interface into a single top bar and adding shape and AI tools.
@@ -35,11 +39,19 @@ Prebuilt packages are available for Windows (x86_64 and ARM64), macOS on Apple S
 
 **Edit shapes after you draw them.** Shapes drawn with the line, rectangle and ellipse tools store their type and control points, while hold-to-shape and the shape recognizer produce plain strokes. Selecting an editable shape shows geometry handles (endpoints for lines, corners and rotation for rectangles, side stretch and rotation for ellipses) with device-aware hit areas, plus a floating shape menu to change stroke color, thickness, fill color and opacity, line style (solid, dashed, dash-dot or dotted), duplicate, delete, or convert the shape back to a plain stroke.
 
+<p align="center">
+  <img src="readme/screenshots/shape-editing-dark.png" alt="MoreXournal in dark theme on a light lined page with the Object select tool active and the Chloroplast rectangle selected, showing corner and rotation handles and the floating shape menu below it with stroke color, thickness, fill toggle, opacity, line styles, duplicate, delete and Convert to stroke" width="880">
+</p>
+
 **Work in a single top bar.** One header bar replaces the classic menu bar and toolbar rows: the main menu and the document title with save status are on the left, the eight main tools in the center, and undo/redo, the page sidebar toggle, page navigation and new page on the right. On Linux and Windows, tap <kbd>Alt</kbd> to show the menu bar temporarily or press <kbd>F10</kbd> to toggle it. On macOS the top bar is merged into the window's title bar, and <kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+<kbd>F</kbd> switches to fullscreen. On every platform, <kbd>F6</kbd> moves keyboard focus across the bar, tool pill and canvas. The bar switches to an overflow menu on narrow windows (down to 600 px) and adjusts spacing when Touch mode is enabled or a touchscreen is used.
 
 **Adjust tools from floating controls.** A rounded floating pill under the top bar shows options for the active tool, including recently used colors (shared across pen, highlighter, shapes and text), thickness, line style, fill, selection actions and fullscreen toggle. Zoom controls and the layer selector float in the bottom corners and follow the page area when the sidebar or search bar opens, while the eraser indicator renders at true size on the canvas and the pen uses a halo dot cursor.
 
 **Find any setting from one search field.** Preferences are grouped into eleven pages in a sidebar, with on/off switches, plain setting names and a "Restart needed" tag on settings that apply after a restart. Press <kbd>Ctrl</kbd>+<kbd>F</kbd> (<kbd>Cmd</kbd>+<kbd>F</kbd> on macOS) to search all of them, including by their old Xournal++ tab names.
+
+<p align="center">
+  <img src="readme/screenshots/preferences-search.png" alt="MoreXournal Preferences window in light theme searching for shape, with match counts in the sidebar and results grouped under Pages and zoom and Tools, including Turn strokes into shapes when you hold still and Hold time" width="760">
+</p>
 
 **Let an AI assistant read and annotate your notes.** An optional local server lets AI tools on the same computer, such as Claude Code, Codex or Claude Desktop, read the open document and, if you allow it, add text boxes, strokes, editable shapes and pages. See [Connect an AI assistant](#connect-an-ai-assistant).
 
