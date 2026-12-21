@@ -26,7 +26,7 @@ body:
     attributes:
       label: Installation Method
       description: How was MoreXournal installed?
-      placeholder: e.g. Official Release, Built from source, Flatpak, etc.
+      placeholder: e.g. Official Release (AppImage, RPM, Windows installer, macOS DMG), Built from source, etc.
     validations:
       required: true
   - type: input
@@ -34,7 +34,7 @@ body:
     attributes:
       label: MoreXournal Version
       description: What version of MoreXournal do you use? (This can be obtained by running `morexournal --version`, or in the "About" window).
-      placeholder: e.g. 0.1.0, specific commit, specific branch etc.
+      placeholder: e.g. 0.2.0, specific commit, specific branch etc.
     validations:
       required: true
   - type: input
