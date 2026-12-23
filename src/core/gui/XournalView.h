@@ -173,6 +173,9 @@ private:
 
     void cleanupBufferCache();
 
+    /// Drop the queued rendering of pages which are neither visible nor to be preloaded
+    void dropStaleRenderJobs();
+
     /// Show or hide the menu of a selected shape
     void updateShapeToolbox();
 

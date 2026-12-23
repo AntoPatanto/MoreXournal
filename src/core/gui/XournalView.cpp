@@ -422,13 +422,44 @@ void XournalView::pageSelected(size_t page) {
         this->cleanupBufferCache();
     }
 
-    // Load surrounding pages if they are not
+    dropStaleRenderJobs();
+
+    if (page == npos) {
+        return;
+    }
+
+    // Load surrounding pages if they are not: the selected page first, then the ones after it, then the ones before it
     const auto& [pagesLower, pagesUpper] = preloadPageBounds(page, this->viewPages.size());
     xoj_assert(pagesLower <= pagesUpper);
-    for (size_t i = pagesLower; i < pagesUpper; i++) {
+    auto load = [this](size_t i) {
         if (!this->viewPages[i]->hasBuffer()) {
             this->viewPages[i]->rerenderPage();
         }
+    };
+    for (size_t i = page; i < pagesUpper; i++) {
+        load(i);
+    }
+    for (size_t i = std::min(page, pagesUpper); i > pagesLower; i--) {
+        load(i - 1);
+    }
+}
+
+void XournalView::dropStaleRenderJobs() {
+    const auto& [pagesLower, pagesUpper] = this->preloadPageBounds(this->currentPage, this->viewPages.size());
+
+    std::unordered_set<const XojPageView*> retained;
+    for (size_t i = pagesLower; i < pagesUpper; i++) {
+        retained.insert(this->viewPages[i].get());
+    }
+    for (size_t i: this->getLayout()->getVisiblePages()) {
+        if (i < this->viewPages.size()) {
+            retained.insert(this->viewPages[i].get());
+        }
+    }
+
+    for (XojPageView* view: this->control->getScheduler()->dropRenderJobsExcept(retained)) {
+        // The buffer may be outdated: without it, the page is rendered again the next time it is needed
+        view->deleteViewBuffer();
     }
 }
 

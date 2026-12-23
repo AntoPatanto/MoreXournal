@@ -75,18 +75,22 @@ private:
     /**
      * @brief Look up for a cache entry for the page with number pdfPgeNo in the PDF.
      */
-    const PdfCacheEntry* lookup(size_t pdfPageNo) const;
+    std::shared_ptr<const PdfCacheEntry> lookup(size_t pdfPageNo) const;
     /**
-     * @brief Push a cache entry
+     * @brief Push a cache entry, unless the cache is disabled (maxSize == 0)
      */
-    const PdfCacheEntry* cache(XojPdfPageSPtr popplerPage, xoj::view::Mask&& buffer);
+    void cache(std::shared_ptr<const PdfCacheEntry> entry);
 
 private:
     XojPdfDocument pdfDocument;
 
+    /// Held for as long as a page takes to render. Never lock it from the UI thread.
     std::mutex renderMutex;
 
-    std::deque<std::unique_ptr<PdfCacheEntry>> data;
+    /// Protects the members below. Only held for short operations. Lock order: renderMutex, then dataMutex.
+    mutable std::mutex dataMutex;
+
+    std::deque<std::shared_ptr<const PdfCacheEntry>> data;
     decltype(data)::size_type maxSize = 0;
 
     double zoomRefreshThreshold;

@@ -123,7 +123,18 @@ void XojPageView::addOverlayView(std::unique_ptr<xoj::view::OverlayView> overlay
     this->overlayViews.emplace_back(std::move(overlay));
 }
 
-void XojPageView::setIsVisible(bool visible) { this->visible = visible; }
+void XojPageView::setIsVisible(bool visible) {
+    if (std::exchange(this->visible, visible) == visible || !visible) {
+        return;
+    }
+    // A rendering queued while the page was off screen now has to come first
+    this->repaintRectMutex.lock();
+    const bool pending = this->rerenderComplete || !this->rerenderRects.empty();
+    this->repaintRectMutex.unlock();
+    if (pending) {
+        this->xournal->getControl()->getScheduler()->addRerenderPage(this, /*onScreen*/ true);
+    }
+}
 
 void XojPageView::deleteViewBuffer() {
     std::lock_guard lock(this->drawingMutex);
@@ -865,7 +876,7 @@ auto XojPageView::onKeyReleaseEvent(const KeyEvent& event) -> bool {
 void XojPageView::rerenderPage(bool sizeChanged) {
     this->rerenderComplete = true;
     this->sizeChanged = sizeChanged;
-    this->xournal->getControl()->getScheduler()->addRerenderPage(this);
+    this->xournal->getControl()->getScheduler()->addRerenderPage(this, this->visible || this->selected);
 }
 
 void XojPageView::repaintPage() const { xournal->getRepaintHandler()->repaintPage(this); }
@@ -952,7 +963,7 @@ void XojPageView::rerenderRect(double x, double y, double width, double height) 
     this->rerenderRects.push_back(rect);
     this->repaintRectMutex.unlock();
 
-    this->xournal->getControl()->getScheduler()->addRerenderPage(this);
+    this->xournal->getControl()->getScheduler()->addRerenderPage(this, this->visible || this->selected);
 }
 
 void XojPageView::setSelected(bool selected) {

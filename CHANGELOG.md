@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+* Jumping or scrolling quickly through a PDF shows the page you stop on much sooner: pages you have already passed are no longer rendered, and the pages on screen come before the ones loaded in advance
+
+### Fixed
+
+* The window froze while changing page until the PDF page being rendered was finished
+
 ## 0.2.0 (2026-12-01)
 
 AI assistants on your computer can now read and annotate the open document, and Preferences has a new layout with search.
