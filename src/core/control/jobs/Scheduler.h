@@ -110,7 +110,7 @@ private:
     static auto jobRenderThreadTimer(Scheduler* scheduler) -> bool;
 
 protected:
-    bool threadRunning = true;
+    std::atomic<bool> threadRunning = true;
 
     GThread* thread = nullptr;
 

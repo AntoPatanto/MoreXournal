@@ -47,9 +47,13 @@ PdfCache::PdfCache(const XojPdfDocument& doc, Settings* settings): pdfDocument(d
 
 PdfCache::~PdfCache() = default;
 
-void PdfCache::setRefreshThreshold(double threshold) { this->zoomRefreshThreshold = threshold; }
+void PdfCache::setRefreshThreshold(double threshold) {
+    std::lock_guard lock(this->dataMutex);
+    this->zoomRefreshThreshold = threshold;
+}
 
 void PdfCache::setMaxSize(size_t newSize) {
+    std::lock_guard lock(this->dataMutex);
     this->maxSize = newSize;
     if (this->data.size() > this->maxSize) {
         this->data.resize(this->maxSize);
@@ -64,7 +68,8 @@ void PdfCache::updateSettings(Settings* settings) {
 }
 
 void PdfCache::evictAllExcept(const std::unordered_set<size_t>& retainedPdfPages) {
-    std::lock_guard<std::mutex> lock(this->renderMutex);
+    // Called from the UI thread: must not wait for a page being rendered
+    std::lock_guard lock(this->dataMutex);
 
     for (auto& entry: this->data) {
         xoj_assert(entry);
@@ -79,23 +84,28 @@ void PdfCache::evictAllExcept(const std::unordered_set<size_t>& retainedPdfPages
     this->data.erase(std::remove(this->data.begin(), this->data.end(), nullptr), this->data.end());
 }
 
-auto PdfCache::lookup(size_t pdfPageNo) const -> const PdfCacheEntry* {
+auto PdfCache::lookup(size_t pdfPageNo) const -> std::shared_ptr<const PdfCacheEntry> {
+    std::lock_guard lock(this->dataMutex);
     for (auto& e: this->data) {
         if (static_cast<size_t>(e->popplerPage->getPageId()) == pdfPageNo) {
-            return e.get();
+            return e;
         }
     }
 
     return nullptr;
 }
 
-auto PdfCache::cache(XojPdfPageSPtr popplerPage, xoj::view::Mask&& buffer) -> const PdfCacheEntry* {
-    xoj_assert(this->maxSize > 0);
-    xoj_assert(popplerPage);
-    const auto pageId = popplerPage->getPageId();
+void PdfCache::cache(std::shared_ptr<const PdfCacheEntry> entry) {
+    xoj_assert(entry && entry->popplerPage);
+    const auto pageId = entry->popplerPage->getPageId();
+
+    std::lock_guard lock(this->dataMutex);
+    if (this->maxSize == 0) {
+        return;
+    }
 
     auto existingIt = std::find_if(this->data.begin(), this->data.end(),
-                                   [pageId](const auto& entry) { return entry->popplerPage->getPageId() == pageId; });
+                                   [pageId](const auto& e) { return e->popplerPage->getPageId() == pageId; });
     if (existingIt != this->data.end()) {
         this->data.erase(existingIt);
     }
@@ -104,22 +114,20 @@ auto PdfCache::cache(XojPdfPageSPtr popplerPage, xoj::view::Mask&& buffer) -> co
         this->data.resize(this->maxSize - 1);
     }
 
-    this->data.emplace_front(
-            std::make_unique<PdfCacheEntry>(std::move(popplerPage), std::forward<xoj::view::Mask>(buffer)));
-
-    return this->data.front().get();
+    this->data.emplace_front(std::move(entry));
 }
 
 void PdfCache::render(cairo_t* cr, size_t pdfPageNo, double zoom, double pageWidth, double pageHeight) {
-    std::lock_guard<std::mutex> lock(this->renderMutex);
+    std::lock_guard lock(this->renderMutex);
 
-    const PdfCacheEntry* cacheResult = lookup(pdfPageNo);
+    auto cacheResult = lookup(pdfPageNo);
 
     bool needsRefresh = cacheResult == nullptr;
 
     if (!needsRefresh) {
         // If we do have a cached result, is its rendering quality
         // acceptable for our current zoom?
+        std::lock_guard dataLock(this->dataMutex);
         needsRefresh =
                 (zoom > 1.0 && getPercentZoomChange(cacheResult->buffer.getZoom(), zoom) > this->zoomRefreshThreshold);
     }
@@ -138,12 +146,8 @@ void PdfCache::render(cairo_t* cr, size_t pdfPageNo, double zoom, double pageWid
         xoj::view::Mask buffer(cairo_get_target(cr), Range(0, 0, popplerPage->getWidth(), popplerPage->getHeight()),
                                renderZoom, CAIRO_CONTENT_COLOR_ALPHA);
         popplerPage->render(buffer.get());
-        if (this->maxSize == 0) {
-            buffer.paintTo(cr);
-            return;
-        }
-
-        cacheResult = cache(popplerPage, std::move(buffer));
+        cacheResult = std::make_shared<const PdfCacheEntry>(std::move(popplerPage), std::move(buffer));
+        cache(cacheResult);
     }
 
     cacheResult->buffer.paintTo(cr);

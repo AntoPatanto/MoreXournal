@@ -24,7 +24,10 @@ void XournalScheduler::removeSidebar(SidebarPreviewBaseEntry* preview) {
     removeSource(preview, JOB_TYPE_PREVIEW, JOB_PRIORITY_HIGH, waitForTaskCompletion);
 }
 
-void XournalScheduler::removePage(XojPageView* view) { removeSource(view, JOB_TYPE_RENDER, JOB_PRIORITY_URGENT); }
+void XournalScheduler::removePage(XojPageView* view) {
+    removeSource(view, JOB_TYPE_RENDER, JOB_PRIORITY_LOW, /*awaitFinishTask*/ false);
+    removeSource(view, JOB_TYPE_RENDER, JOB_PRIORITY_URGENT);
+}
 
 void XournalScheduler::removeAllJobs() {
     std::lock_guard lock{this->jobQueueMutex};
@@ -108,12 +111,42 @@ void XournalScheduler::addRepaintSidebar(SidebarPreviewBaseEntry* preview) {
     job->unref();
 }
 
-void XournalScheduler::addRerenderPage(XojPageView* view) {
+void XournalScheduler::addRerenderPage(XojPageView* view, bool onScreen) {
     if (existsSource(view, JOB_TYPE_RENDER, JOB_PRIORITY_URGENT)) {
+        return;
+    }
+    if (onScreen) {
+        removeSource(view, JOB_TYPE_RENDER, JOB_PRIORITY_LOW, /*awaitFinishTask*/ false);
+    } else if (existsSource(view, JOB_TYPE_RENDER, JOB_PRIORITY_LOW)) {
         return;
     }
 
     auto* job = new RenderJob(view);
-    addJob(job, JOB_PRIORITY_URGENT);
+    addJob(job, onScreen ? JOB_PRIORITY_URGENT : JOB_PRIORITY_LOW);
     job->unref();
+}
+
+auto XournalScheduler::dropRenderJobsExcept(const std::unordered_set<const XojPageView*>& retained)
+        -> std::vector<XojPageView*> {
+    std::vector<XojPageView*> dropped;
+    std::lock_guard lock{this->jobQueueMutex};
+
+    for (auto priority: {JOB_PRIORITY_URGENT, JOB_PRIORITY_LOW}) {
+        std::deque<Job*>& queue = *this->jobQueue[priority];
+        for (auto it = queue.begin(); it != queue.end();) {
+            Job* job = *it;
+            if (job->getType() == JOB_TYPE_RENDER) {
+                auto* view = static_cast<XojPageView*>(job->getSource());
+                if (retained.find(view) == retained.end()) {
+                    dropped.push_back(view);
+                    it = queue.erase(it);
+                    job->deleteJob();
+                    job->unref();
+                    continue;
+                }
+            }
+            ++it;
+        }
+    }
+    return dropped;
 }

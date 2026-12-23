@@ -40,6 +40,7 @@
 #include "undo/UndoRedoHandler.h"                       // for UndoRedoHandler
 #include "util/Assert.h"                                // for xoj_assert
 #include "util/Point.h"                                 // for Point
+#include "util/Range.h"                                 // for Range
 #include "util/Rectangle.h"                             // for Rectangle
 #include "util/Util.h"                                  // for npos
 #include "util/glib_casts.h"                            // for wrap_v
@@ -422,13 +423,42 @@ void XournalView::pageSelected(size_t page) {
         this->cleanupBufferCache();
     }
 
-    // Load surrounding pages if they are not
+    dropStaleRenderJobs();
+
+    if (page == npos) {
+        return;
+    }
+
+    // Load surrounding pages if they are not: the selected page first, then the ones after it, then the ones before it
     const auto& [pagesLower, pagesUpper] = preloadPageBounds(page, this->viewPages.size());
     xoj_assert(pagesLower <= pagesUpper);
-    for (size_t i = pagesLower; i < pagesUpper; i++) {
-        if (!this->viewPages[i]->hasBuffer()) {
+    auto load = [this](size_t i) {
+        if (!this->viewPages[i]->hasBuffer() || this->viewPages[i]->hasPendingRender()) {
             this->viewPages[i]->rerenderPage();
         }
+    };
+    for (size_t i = page; i < pagesUpper; i++) {
+        load(i);
+    }
+    for (size_t i = std::min(page, pagesUpper); i > pagesLower; i--) {
+        load(i - 1);
+    }
+}
+
+void XournalView::dropStaleRenderJobs() {
+    const auto& [pagesLower, pagesUpper] = this->preloadPageBounds(this->currentPage, this->viewPages.size());
+
+    std::unordered_set<const XojPageView*> retained;
+    for (size_t i = pagesLower; i < pagesUpper; i++) {
+        retained.insert(this->viewPages[i].get());
+    }
+    // Not getVisiblePages(), which is only updated on scrolling: zooming or resizing also brings pages on screen
+    this->getLayout()->forEachEntriesIntersectingRange(
+            Range(this->getLayout()->getVisibleRect()),
+            [&](size_t i, const Range&, xoj::util::Point<int>) { retained.insert(this->viewPages[i].get()); });
+
+    for (XojPageView* view: this->control->getScheduler()->dropRenderJobsExcept(retained)) {
+        view->discardPendingRender();
     }
 }
 

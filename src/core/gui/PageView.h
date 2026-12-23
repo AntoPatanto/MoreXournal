@@ -121,6 +121,9 @@ public:
 
     void deleteViewBuffer() override;
 
+    /// To be called when a queued rendering is dropped: the page is rendered again from scratch when it is next needed
+    void discardPendingRender();
+
     /**
      * Returns whether this PageView contains the
      * given point on the display
@@ -129,6 +132,9 @@ public:
 
     GdkRGBA getSelectionColor() override;
     bool hasBuffer() const;
+
+    /// True if the page changed since its last rendering started
+    bool hasPendingRender() const;
 
     TextEditor* getTextEditor();
 
@@ -263,7 +269,7 @@ private:
     bool selected = false;
 
     xoj::view::Mask buffer;
-    std::mutex drawingMutex;
+    mutable std::mutex drawingMutex;
 
     bool inEraser = false;
     bool startEditingOnButtonRelease = false;
@@ -280,7 +286,7 @@ private:
      */
     std::unique_ptr<SearchControl> search;
 
-    std::mutex repaintRectMutex;
+    mutable std::mutex repaintRectMutex;  ///< Protects rerenderRects, rerenderComplete and sizeChanged
     std::vector<xoj::util::Rectangle<double>> rerenderRects;
     bool rerenderComplete = false;
     bool sizeChanged = false;
