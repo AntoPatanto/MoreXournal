@@ -1,14 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 (2026-12-23)
+
+Jumping or scrolling fast through a PDF shows the page you stop on sooner without freezing the window, and MoreXournal has new app and document icons.
 
 ### Changed
 
-* Jumping or scrolling quickly through a PDF shows the page you stop on much sooner: pages you have already passed are no longer rendered, and the pages on screen come before the ones loaded in advance
+* Jumping or scrolling fast through a PDF now shows the page you stop on sooner, because pages on screen are drawn first and pages already passed are skipped. Single-page drawing time is unchanged, though in one test run on one computer with a 1500-page PDF of heavy pages, jumping to a distant page went from 4.3-6.0 s to 1.5-2.2 s (#52)
+* The app icon and the `.xopp` and `.xopt` document icons now use the new MoreXournal logo. Windows and macOS also show the separate `.xopp` document and `.xopt` template icons instead of reusing the app icon, while `.xoj` files keep the app icon (#49)
 
 ### Fixed
 
-* The window froze while changing page until the PDF page being rendered was finished
+* Changing pages while a PDF page was still being drawn could freeze the window until that page finished drawing (#52)
+* Deleting or moving a page while it was being drawn could crash MoreXournal, and closing the program could hang in rare cases (#52)
 
 ## 0.2.0 (2026-12-01)
 
