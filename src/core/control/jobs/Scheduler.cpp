@@ -53,7 +53,11 @@ void Scheduler::stop() {
     if (!this->threadRunning) {
         return;
     }
-    this->threadRunning = false;
+    {
+        // Under the lock, so that the thread cannot miss the notification between checking the flag and waiting
+        std::lock_guard lock{this->jobQueueMutex};
+        this->threadRunning = false;
+    }
     this->jobQueueCond.notify_all();
 
     if (this->thread) {
@@ -165,6 +169,7 @@ auto Scheduler::jobThreadCallback(Scheduler* scheduler) -> gpointer {
         }
 
         Job* job;
+        std::unique_lock runningLock{scheduler->jobRunningMutex, std::defer_lock};
 
         {
             std::unique_lock jobLock{scheduler->jobQueueMutex};
@@ -190,17 +195,22 @@ auto Scheduler::jobThreadCallback(Scheduler* scheduler) -> gpointer {
                     }
                 }
 
-                scheduler->jobQueueCond.wait(jobLock);
+                if (scheduler->threadRunning) {
+                    scheduler->jobQueueCond.wait(jobLock);
+                }
                 continue;
             }
+
+            // Lock before releasing the queue: otherwise finishTask() could return while this job is about to start
+            runningLock.lock();
         }
 
         // Run the job.
         {
-            std::lock_guard lock{scheduler->jobRunningMutex};
             SDEBUG("do job: %" PRId64, (uint64_t)job);
             job->execute();
             job->unref();
+            runningLock.unlock();
         }
 
         SDEBUG("next");

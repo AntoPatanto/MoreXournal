@@ -123,22 +123,26 @@ void XojPageView::addOverlayView(std::unique_ptr<xoj::view::OverlayView> overlay
     this->overlayViews.emplace_back(std::move(overlay));
 }
 
-void XojPageView::setIsVisible(bool visible) {
-    if (std::exchange(this->visible, visible) == visible || !visible) {
-        return;
-    }
-    // A rendering queued while the page was off screen now has to come first
-    this->repaintRectMutex.lock();
-    const bool pending = this->rerenderComplete || !this->rerenderRects.empty();
-    this->repaintRectMutex.unlock();
-    if (pending) {
-        this->xournal->getControl()->getScheduler()->addRerenderPage(this, /*onScreen*/ true);
-    }
-}
+void XojPageView::setIsVisible(bool visible) { this->visible = visible; }
 
 void XojPageView::deleteViewBuffer() {
     std::lock_guard lock(this->drawingMutex);
     this->buffer.reset();
+}
+
+void XojPageView::discardPendingRender() {
+    {
+        // The rectangles only make sense on top of the buffer deleted below
+        std::lock_guard lock(this->repaintRectMutex);
+        this->rerenderComplete = true;
+        this->rerenderRects.clear();
+    }
+    deleteViewBuffer();
+}
+
+bool XojPageView::hasPendingRender() const {
+    std::lock_guard lock(this->repaintRectMutex);
+    return this->rerenderComplete || !this->rerenderRects.empty();
 }
 
 auto XojPageView::containsPoint(int x, int y, bool local) const -> bool {
@@ -874,8 +878,11 @@ auto XojPageView::onKeyReleaseEvent(const KeyEvent& event) -> bool {
 }
 
 void XojPageView::rerenderPage(bool sizeChanged) {
-    this->rerenderComplete = true;
-    this->sizeChanged = sizeChanged;
+    {
+        std::lock_guard lock(this->repaintRectMutex);
+        this->rerenderComplete = true;
+        this->sizeChanged |= sizeChanged;
+    }
     this->xournal->getControl()->getScheduler()->addRerenderPage(this, this->visible || this->selected);
 }
 
@@ -941,13 +948,14 @@ auto XojPageView::toWidgetCoordinates(const xoj::util::Rectangle<double>& r) con
 }
 
 void XojPageView::rerenderRect(double x, double y, double width, double height) {
-    if (this->rerenderComplete) {
-        return;
-    }
-
     auto rect = Rectangle<double>{x, y, width, height};
 
     this->repaintRectMutex.lock();
+
+    if (this->rerenderComplete) {
+        this->repaintRectMutex.unlock();
+        return;
+    }
 
     for (auto&& r: this->rerenderRects) {
         // its faster to redraw only one rect than repaint twice the same area
@@ -1024,8 +1032,6 @@ void XojPageView::drawLoadingPage(cairo_t* cr) {
     cairo_move_to(cr, (page->getWidth() - ex.width) / 2 - ex.x_bearing,
                   (page->getHeight() - ex.height) / 2 - ex.y_bearing);
     cairo_text_path(cr, txtLoading.c_str());
-
-    rerenderPage();
 }
 
 bool XojPageView::displayLinkPopover(std::shared_ptr<XojPdfPage> page, double pageX, double pageY) {
@@ -1124,13 +1130,22 @@ auto XojPageView::paintPage(cairo_t* cr, GdkRectangle* rect) -> bool {
     {
         std::lock_guard lock(this->drawingMutex);  // Lock the mutex first
         xoj::util::CairoSaveGuard saveGuard(cr);   // see comment at the end of the scope
-        if (!this->hasBuffer()) {
+        const bool loading = !this->buffer.isInitialized();
+        const bool wrongZoom = !loading && this->buffer.getZoom() != zoom;
+        if (loading || wrongZoom) {
+            rerenderPage();
+        }
+        if (hasPendingRender()) {
+            // The page is on screen: its rendering may have been queued as a preload, or dropped
+            this->xournal->getControl()->getScheduler()->addRerenderPage(this, /*onScreen*/ true);
+        }
+
+        if (loading) {
             drawLoadingPage(cr);
             return true;
         }
 
-        if (this->buffer.getZoom() != zoom) {
-            rerenderPage();
+        if (wrongZoom) {
             cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_FAST);
         }
         this->buffer.paintTo(cr);
@@ -1156,7 +1171,10 @@ auto XojPageView::paintPage(cairo_t* cr, GdkRectangle* rect) -> bool {
 
 auto XojPageView::isSelected() const -> bool { return selected; }
 
-auto XojPageView::hasBuffer() const -> bool { return this->buffer.isInitialized(); }
+auto XojPageView::hasBuffer() const -> bool {
+    std::lock_guard lock(this->drawingMutex);
+    return this->buffer.isInitialized();
+}
 
 auto XojPageView::getSelectionColor() -> GdkRGBA { return Util::rgb_to_GdkRGBA(settings->getSelectionColor()); }
 

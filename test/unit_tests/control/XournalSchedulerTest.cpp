@@ -10,6 +10,7 @@
  */
 
 #include <array>
+#include <atomic>
 #include <deque>
 #include <unordered_set>
 #include <vector>
@@ -142,4 +143,42 @@ TEST_F(XournalSchedulerTest, removePageRemovesFromBothQueues) {
     scheduler.removePage(v2);
     EXPECT_EQ(scheduler.urgentViews(), (std::vector<XojPageView*>{v1}));
     EXPECT_EQ(scheduler.lowViews(), (std::vector<XojPageView*>{v3}));
+}
+
+TEST(XournalSchedulerThreadTest, noJobOfAPageRunsAfterRemovePageReturned) {
+    struct Source {
+        std::atomic<bool> removed = false;
+        std::atomic<bool> usedAfterRemoval = false;
+    };
+    class PageJob: public Job {
+    public:
+        explicit PageJob(Source& source): source(source) {}
+        void run() override {
+            if (source.removed) {
+                source.usedAfterRemoval = true;
+            }
+        }
+        auto getSource() -> void* override { return &source; }
+        auto getType() -> JobType override { return JOB_TYPE_RENDER; }
+
+    private:
+        Source& source;
+    };
+
+    constexpr size_t ROUNDS = 100000;
+    std::vector<Source> sources(ROUNDS);
+    XournalScheduler scheduler;
+    scheduler.start();
+    for (auto& source: sources) {
+        auto* job = new PageJob(source);
+        scheduler.addJob(job, JOB_PRIORITY_URGENT);
+        job->unref();
+        scheduler.removePage(reinterpret_cast<XojPageView*>(&source));
+        source.removed = true;
+    }
+    scheduler.stop();
+
+    for (auto& source: sources) {
+        ASSERT_FALSE(source.usedAfterRemoval);
+    }
 }

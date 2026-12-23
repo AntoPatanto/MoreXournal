@@ -10,9 +10,11 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -129,4 +131,27 @@ TEST_F(PdfCacheTest, maxSizeZeroStillRenders) {
     const auto actual = renderPageToBytes(uncached, 0, 1.0, pageWidth, pageHeight);
 
     EXPECT_EQ(actual, expected);
+}
+
+TEST_F(PdfCacheTest, rendersCorrectlyWhileEntriesAreEvictedFromAnotherThread) {
+    PdfCache cache(doc, nullptr);
+    cache.setMaxSize(4);
+    cache.setRefreshThreshold(50.0);
+    const auto expected = renderPageToBytes(cache, 0, 1.0, pageWidth, pageHeight);
+
+    std::atomic<bool> done = false;
+    std::thread evicter([&]() {
+        while (!done) {
+            cache.evictAllExcept({});
+            cache.setMaxSize(0);
+            cache.setMaxSize(4);
+        }
+    });
+    int mismatches = 0;
+    for (int i = 0; i < 50; i++) {
+        mismatches += renderPageToBytes(cache, 0, 1.0, pageWidth, pageHeight) != expected;
+    }
+    done = true;
+    evicter.join();
+    EXPECT_EQ(mismatches, 0);
 }

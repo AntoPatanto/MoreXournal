@@ -40,6 +40,7 @@
 #include "undo/UndoRedoHandler.h"                       // for UndoRedoHandler
 #include "util/Assert.h"                                // for xoj_assert
 #include "util/Point.h"                                 // for Point
+#include "util/Range.h"                                 // for Range
 #include "util/Rectangle.h"                             // for Rectangle
 #include "util/Util.h"                                  // for npos
 #include "util/glib_casts.h"                            // for wrap_v
@@ -432,7 +433,7 @@ void XournalView::pageSelected(size_t page) {
     const auto& [pagesLower, pagesUpper] = preloadPageBounds(page, this->viewPages.size());
     xoj_assert(pagesLower <= pagesUpper);
     auto load = [this](size_t i) {
-        if (!this->viewPages[i]->hasBuffer()) {
+        if (!this->viewPages[i]->hasBuffer() || this->viewPages[i]->hasPendingRender()) {
             this->viewPages[i]->rerenderPage();
         }
     };
@@ -451,15 +452,13 @@ void XournalView::dropStaleRenderJobs() {
     for (size_t i = pagesLower; i < pagesUpper; i++) {
         retained.insert(this->viewPages[i].get());
     }
-    for (size_t i: this->getLayout()->getVisiblePages()) {
-        if (i < this->viewPages.size()) {
-            retained.insert(this->viewPages[i].get());
-        }
-    }
+    // Not getVisiblePages(), which is only updated on scrolling: zooming or resizing also brings pages on screen
+    this->getLayout()->forEachEntriesIntersectingRange(
+            Range(this->getLayout()->getVisibleRect()),
+            [&](size_t i, const Range&, xoj::util::Point<int>) { retained.insert(this->viewPages[i].get()); });
 
     for (XojPageView* view: this->control->getScheduler()->dropRenderJobsExcept(retained)) {
-        // The buffer may be outdated: without it, the page is rendered again the next time it is needed
-        view->deleteViewBuffer();
+        view->discardPendingRender();
     }
 }
 
