@@ -28,8 +28,8 @@
 
 namespace {
 
-auto renderPageToBytes(PdfCache& cache, size_t pageNo, double zoom, double pageWidth,
-                       double pageHeight) -> std::vector<uint8_t> {
+auto renderPageToBytes(PdfCache& cache, size_t pageNo, double zoom, double pageWidth, double pageHeight)
+        -> std::vector<uint8_t> {
     const int width = static_cast<int>(std::ceil(pageWidth * zoom));
     const int height = static_cast<int>(std::ceil(pageHeight * zoom));
 
