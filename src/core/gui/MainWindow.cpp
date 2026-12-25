@@ -167,7 +167,8 @@ MainWindow::MainWindow(GladeSearchpath* gladeSearchPath, Control* control, GtkAp
             this->window, "window-state-event",
             G_CALLBACK(+[](GtkWidget*, GdkEventWindowState* e, gpointer self) -> gboolean {
                 if (e->changed_mask & GDK_WINDOW_STATE_FULLSCREEN) {
-                    static_cast<MainWindow*>(self)->placeTopBar(e->new_window_state & GDK_WINDOW_STATE_FULLSCREEN);
+                    static_cast<MainWindow*>(self)->onFullscreenChanged(e->new_window_state &
+                                                                        GDK_WINDOW_STATE_FULLSCREEN);
                 }
                 return false;
             }),
@@ -1233,7 +1234,17 @@ auto MainWindow::isDarkTheme() const -> bool { return this->darkMode; }
 auto MainWindow::getXournal() const -> XournalView* { return xournal.get(); }
 
 auto MainWindow::windowMaximizedCallback(GObject* window, GParamSpec*, MainWindow* win) -> void {
+void MainWindow::onFullscreenChanged(bool fullscreen) {
+    placeTopBar(fullscreen);
+    followingFullscreen = true;
+    control->followFullscreenState(fullscreen);
+    followingFullscreen = false;
+}
+
     win->setMaximized(gtk_window_is_maximized(GTK_WINDOW(window)));
+    if (followingFullscreen) {
+        return;
+    }
 }
 
 void MainWindow::toolbarSelected(const std::string& id) {

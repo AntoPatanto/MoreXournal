@@ -196,6 +196,10 @@ private:
 
 private:
     Control* control;
+    /// Makes the layout changes that had to wait for the end of a press
+    void onPressSettled();
+    /// The window entered or left fullscreen, on our request or not
+    void onFullscreenChanged(bool fullscreen);
 
     std::unique_ptr<XournalView> xournal;
     GtkWidget* winXournal = nullptr;
@@ -252,6 +256,7 @@ private:
 
     /// The last monitor the window has been moved to -- used for setting dpi
     GdkMonitor* lastMonitor = nullptr;
+    bool followingFullscreen = false;  ///< Adopting a fullscreen change the window already made
 
     xoj::util::WidgetSPtr boxContainerWidget;
     xoj::util::WidgetSPtr panedContainerWidget;

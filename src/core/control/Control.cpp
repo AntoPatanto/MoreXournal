@@ -109,6 +109,7 @@
 #include "util/XojMsgBox.h"                             // for XojM...
 #include "util/glib_casts.h"                            // for wrap_v
 #include "util/i18n.h"                                  // for _, FS
+#include "util/raii/GVariantSPtr.h"                     // for GVariantSPtr
 #include "util/safe_casts.h"                            // for as_unsigned
 #include "util/serializing/InputStreamException.h"      // for Inpu...
 #include "util/serializing/ObjectInputStream.h"         // for Obje...
@@ -627,6 +628,20 @@ void Control::setToolDrawingType(DrawingType type) {
 void Control::setFullscreen(bool enabled) {
     win->setFullscreen(enabled);
     actionDB->setActionState(Action::FULLSCREEN, enabled);
+}
+
+void Control::followFullscreenState(bool fullscreen) {
+    xoj::util::GVariantSPtr state(g_action_get_state(G_ACTION(actionDB->getAction(Action::FULLSCREEN).get())),
+                                  xoj::util::adopt);
+    if (static_cast<bool>(g_variant_get_boolean(state.get())) == fullscreen) {
+        return;
+    }
+    if (!fullscreen && settings->isPresentationMode()) {
+        actionDB->setActionState(Action::PRESENTATION_MODE, false);
+        setViewPresentationMode(false);
+    } else {
+        setViewFullscreenMode(fullscreen);
+    }
 }
 
 void Control::setShowSidebar(bool enabled) {
