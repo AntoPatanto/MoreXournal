@@ -405,22 +405,25 @@ install(DIRECTORY palettes
         )
 
 # Install desktop shortcuts for Linux
+option(INSTALL_MIME_ICONS "Install shared xopp/xopt/xojpp MIME type icons" ON)
 if (${INSTALL_DESKTOP_FILES})
     message("Installing desktop files")
 
     # Install icons
     install(FILES ui/pixmaps/io.github.antopatanto.morexournal.svg
             DESTINATION share/icons/hicolor/scalable/apps)
-    install(FILES ui/pixmaps/application-x-xopp.svg
-            DESTINATION share/icons/hicolor/scalable/mimetypes/)
-    install(FILES ui/pixmaps/application-x-xopt.svg
-            DESTINATION share/icons/hicolor/scalable/mimetypes/)
-    install(FILES ui/pixmaps/application-x-xojpp.svg
-            DESTINATION share/icons/hicolor/scalable/mimetypes/)
-    install(FILES ui/pixmaps/gnome-mime-application-x-xopp.svg
-            DESTINATION share/icons/hicolor/scalable/mimetypes/)
-    install(FILES ui/pixmaps/gnome-mime-application-x-xopt.svg
-            DESTINATION share/icons/hicolor/scalable/mimetypes/)
+    if (INSTALL_MIME_ICONS AND NOT CPACK_GENERATOR MATCHES "DEB")
+        install(FILES ui/pixmaps/application-x-xopp.svg
+                DESTINATION share/icons/hicolor/scalable/mimetypes/)
+        install(FILES ui/pixmaps/application-x-xopt.svg
+                DESTINATION share/icons/hicolor/scalable/mimetypes/)
+        install(FILES ui/pixmaps/application-x-xojpp.svg
+                DESTINATION share/icons/hicolor/scalable/mimetypes/)
+        install(FILES ui/pixmaps/gnome-mime-application-x-xopp.svg
+                DESTINATION share/icons/hicolor/scalable/mimetypes/)
+        install(FILES ui/pixmaps/gnome-mime-application-x-xopt.svg
+                DESTINATION share/icons/hicolor/scalable/mimetypes/)
+    endif ()
     install(FILES ${CMAKE_BINARY_DIR}/generated/io.github.antopatanto.morexournal.xml
             DESTINATION share/mime/packages)
     install(FILES desktop/io.github.antopatanto.morexournal.thumbnailer
@@ -474,8 +477,8 @@ set(CPACK_STRIP_FILES ON) # Debian packages must be stripped from debug messages
 
 # .deb package options
 set(CPACK_DEBIAN_PACKAGE_RELEASE 2)
-set(CPACK_DEBIAN_PACKAGE_VERSION "${CPACK_PROJECT_VERSION}")
 set(CPACK_DEBIAN_PACKAGE_SECTION "graphics")
+set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA "${CMAKE_CURRENT_BINARY_DIR}/cmake/postinst")
 set(_LIBXML2_DEP "libxml2 (>= 2.0.0)")
 if (CPACK_GENERATOR MATCHES "DEB")
     pkg_check_modules(LIBXML2 libxml-2.0)
@@ -484,7 +487,7 @@ if (CPACK_GENERATOR MATCHES "DEB")
     endif ()
 endif ()
 set(CPACK_DEBIAN_PACKAGE_DEPENDS
-        "libglib2.0-0 (>= 2.32), libgtk-3-0 (>= 3.18), libpoppler-glib8 (>= 0.41.0), ${_LIBXML2_DEP}, libportaudiocpp0 (>= 12), libsndfile1 (>= 1.0.25), liblua5.3-0 | liblua5.4-0, libzip4 (>= 1.0.1) | libzip5, zlib1g, libc6, qpdf (>= 10.6.0), libgtksourceview-4-0")
+        "libglib2.0-0 (>= 2.32), libgtk-3-0 (>= 3.18), libpoppler-glib8 (>= 0.41.0), ${_LIBXML2_DEP}, libportaudiocpp0 (>= 12), libsndfile1 (>= 1.0.25), liblua5.3-0 | liblua5.4-0, libzip4 (>= 1.0.1) | libzip5, zlib1g, libc6, librsvg2-2 (>= 2.46), qpdf (>= 10.6.0), libgtksourceview-4-0")
 set(CPACK_DEBIAN_PACKAGE_SUGGESTS "texlive-base, texlive-latex-extra")  # Latex tool
 # Use debian's arch scheme; we only care about x86/amd64 for now but feel free to add more
 if (${PACKAGE_ARCH} STREQUAL "x86_64")
