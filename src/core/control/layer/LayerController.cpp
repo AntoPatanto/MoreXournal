@@ -215,7 +215,10 @@ void LayerController::deleteCurrentLayer() {
     }
     Layer* l = p->getSelectedLayer();
 
+    const bool onlyLayer = p->getLayerCount() == 1;
     p->removeLayer(l);
+    // A page always has a layer: removing the only one creates an empty one
+    Layer* replacement = onlyLayer ? p->getSelectedLayer() : nullptr;
     lock.unlock();
 
     MainWindow* win = control->getWindow();
@@ -223,7 +226,8 @@ void LayerController::deleteCurrentLayer() {
         win->getXournal()->layerChanged(pId);
     }
 
-    control->getUndoRedoHandler()->addUndoAction(std::make_unique<RemoveLayerUndoAction>(this, p, l, lId - 1));
+    control->getUndoRedoHandler()->addUndoAction(
+            std::make_unique<RemoveLayerUndoAction>(this, p, l, lId - 1, replacement));
 
     fireRebuildLayerMenu();
 }
