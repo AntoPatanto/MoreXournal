@@ -195,6 +195,22 @@ void expectPoint(const Stroke* s, size_t n, double x, double y) {
     TEST_F(SelectionTest_##NAME, works) {}              \
     void SelectionTest_##NAME::body(App& app)
 
+SELECTION_TEST(undoRestoresTheFill, 1) {
+    const Stroke* filled = app.addRect(0, 100, 100, 50, 40, 128);
+    const Stroke* empty = app.addRect(0, 200, 100);
+    app.control->selectTool(TOOL_SELECT_OBJECT);
+    app.select(0, filled);
+    app.control->setFill(false);
+    EXPECT_EQ(filled->getFill(), -1);
+    app.undo();
+    EXPECT_EQ(filled->getFill(), 128);
+    app.select(0, empty);
+    app.control->setFill(true);
+    ASSERT_NE(empty->getFill(), -1);
+    app.undo();
+    EXPECT_EQ(empty->getFill(), -1);
+}
+
 SELECTION_TEST(aRotatedSelectionDoesNotRepaintWhenIdle, 1) {
     app.select(0, app.addRect(0, 200, 200, 100, 40));
     app.rotateTo(G_PI / 4);

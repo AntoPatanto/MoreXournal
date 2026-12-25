@@ -182,7 +182,7 @@ auto EditSelectionContents::setFill(int alphaPen, int alphaHighligther) -> UndoA
                 continue;
             }
 
-            bool originalFill = s->getFill();
+            const int originalFill = s->getFill();
             s->setFill(newFill);
 
             undo->addStroke(s, originalFill, newFill);
