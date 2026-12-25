@@ -2524,8 +2524,8 @@ void Control::clipboardPasteXournal(ObjectInputStream& in) {
         // document lock not needed anymore, because we don't change the document, we only change the selection
 
         int count = in.readInt();
-        auto pasteAddUndoAction = std::make_unique<AddUndoAction>(page, false);
-        // this will undo a group of elements that are inserted
+        // Nothing must land on the page if one of the elements cannot be read
+        std::vector<ElementPtr> elements;
 
         for (int i = 0; i < count; i++) {
             std::string name = in.getNextObjectName();
@@ -2547,9 +2547,14 @@ void Control::clipboardPasteXournal(ObjectInputStream& in) {
 
             element->readSerialized(in);
 
-            pasteAddUndoAction->addElement(layer, element.get(), layer->indexOf(element.get()));
-            // Todo: unique_ptr
-            selection->addElement(std::move(element), std::numeric_limits<Element::Index>::max());
+            elements.emplace_back(std::move(element));
+        }
+
+        // this will undo a group of elements that are inserted
+        auto pasteAddUndoAction = std::make_unique<AddUndoAction>(page, false);
+        for (auto& e: elements) {
+            pasteAddUndoAction->addElement(layer, e.get(), layer->indexOf(e.get()));
+            selection->addElement(std::move(e), std::numeric_limits<Element::Index>::max());
         }
         undoRedo->addUndoAction(std::move(pasteAddUndoAction));
 

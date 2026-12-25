@@ -435,6 +435,35 @@ SELECTION_TEST(shapeHandlesDoNotJumpToThePointer, 1) {
     EXPECT_NEAR(minY, 200, 1e-6);
 }
 
+SELECTION_TEST(unreadableClipboardDataIsRefused, 1) {
+    // The data stops before the first element
+    ObjectOutputStream cut(new BinObjectEncoding());
+    cut.writeString("test");
+    GString* cutData = cut.stealData();
+    app.paste(std::string(cutData->str, cutData->len));
+    g_string_free(cutData, true);
+    EXPECT_FALSE(app.sel());
+
+    // The second element has an unknown type
+    app.addRect(0, 100, 100);
+    app.addText(0, 300, 100, "text");
+    app.control->selectAllOnPage();
+    ObjectOutputStream out(new BinObjectEncoding());
+    out.writeString("test");
+    app.sel()->serialize(out);
+    app.deselect();
+    GString* gdata = out.stealData();
+    std::string data(gdata->str, gdata->len);
+    g_string_free(gdata, true);
+    const auto pos = data.find("Text");
+    ASSERT_NE(pos, std::string::npos);
+    data.replace(pos, 4, "Xext");
+    app.paste(data);
+    EXPECT_FALSE(app.sel());
+    EXPECT_EQ(app.elements(0).size(), 2U);
+    EXPECT_FALSE(app.undoStack()->canUndo());
+}
+
 SELECTION_TEST(theFrameFollowsANewFontSize, 1) {
     const Text* t = app.addText(0, 100, 100, "Some text");
     app.select(0, t);

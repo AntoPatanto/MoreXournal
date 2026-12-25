@@ -259,6 +259,11 @@ EditSelection::~EditSelection() {
  * them to new layer if any or to the old if no new layer
  */
 void EditSelection::finalizeSelection() {
+    if (!this->contents) {
+        // Reading the clipboard failed before there was anything to finalize
+        return;
+    }
+
     XojPageView* v = getPageViewUnderCursor();
     if (v == nullptr) {  // Not on any page - move back to original page and position
         double ox = this->snappedBounds.x - this->x;
