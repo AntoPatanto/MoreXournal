@@ -1,0 +1,243 @@
+/*
+ * MoreXournal
+ *
+ * Selections in the real application: which page and layer the elements land on, what undo restores, what is copied
+ *
+ * @license GNU GPLv2 or later
+ */
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <gtk/gtk.h>
+
+#include "control/Control.h"
+#include "control/ScrollHandler.h"
+#include "control/ToolHandler.h"
+#include "control/UndoRedoController.h"
+#include "control/actions/ActionDatabase.h"
+#include "control/jobs/XournalScheduler.h"
+#include "control/layer/LayerController.h"
+#include "control/settings/Settings.h"
+#include "control/tools/CursorSelectionType.h"
+#include "control/tools/EditSelection.h"
+#include "dialog/GtkTest.h"
+#include "gui/GladeSearchpath.h"
+#include "gui/MainWindow.h"
+#include "gui/PageView.h"
+#include "gui/XournalView.h"
+#include "gui/inputdevices/InputEvents.h"
+#include "gui/inputdevices/StylusInputHandler.h"
+#include "gui/widgets/XournalWidget.h"
+#include "model/Document.h"
+#include "model/Font.h"
+#include "model/Layer.h"
+#include "model/ShapeInfo.h"
+#include "model/Stroke.h"
+#include "model/Text.h"
+#include "model/XojPage.h"
+#include "undo/UndoRedoHandler.h"
+#include "util/PathUtil.h"
+#include "util/raii/GObjectSPtr.h"
+#include "util/serializing/BinObjectEncoding.h"
+#include "util/serializing/ObjectInputStream.h"
+#include "util/serializing/ObjectOutputStream.h"
+
+#include "config-test.h"
+
+namespace {
+
+void pump(int64_t ms) {
+    const int64_t deadline = g_get_monotonic_time() + ms * 1000;
+    do {
+        while (g_main_context_iteration(nullptr, FALSE)) {}
+        g_usleep(500);
+    } while (g_get_monotonic_time() < deadline);
+}
+
+using P = xoj::util::Point<double>;
+
+struct App {
+    GladeSearchpath gladeSearchPath;
+    std::unique_ptr<Control> control;
+    std::unique_ptr<MainWindow> window;
+
+    App(GtkApplication* app, size_t pages) {
+        gladeSearchPath.addSearchDirectory(GET_UI_FOLDER);
+        gladeSearchPath.addSearchDirectory(Util::getExePath().parent_path() / "resources-templates");
+        control = std::make_unique<Control>(G_APPLICATION(app), &gladeSearchPath);
+        window = std::make_unique<MainWindow>(&gladeSearchPath, control.get(), app);
+        control->initWindow(window.get(), true);
+        window->populate(&gladeSearchPath);
+        window->show(nullptr);
+        control->openFileWithoutSavingTheCurrentDocument({}, false, -1, [](bool) {});
+        control->getScheduler()->start();
+        while (doc()->getPageCount() < pages) {
+            control->insertNewPage(doc()->getPageCount());
+        }
+        undoStack()->clearContents();
+        pump(100);
+        xournal()->layoutPages();
+        control->getScrollHandler()->scrollToPage(0);
+        pump(50);
+    }
+
+    ~App() {
+        xournal()->clearSelection();
+        control->getScheduler()->stop();
+        window.reset();
+        control.reset();
+    }
+
+    Document* doc() { return control->getDocument(); }
+    XournalView* xournal() { return window->getXournal(); }
+    UndoRedoHandler* undoStack() { return control->getUndoRedoHandler(); }
+    EditSelection* sel() { return xournal()->getSelection(); }
+    PageRef page(size_t n) { return doc()->getPage(n); }
+    Layer* layer(size_t pageNo, size_t layerNo = 0) { return page(pageNo)->getLayers().at(layerNo); }
+    std::vector<const Element*> elements(size_t pageNo, size_t layerNo = 0) {
+        return layer(pageNo, layerNo)->getElementsView().clone();
+    }
+
+    template <class T>
+    T* add(size_t pageNo, std::unique_ptr<T> e) {
+        T* res = e.get();
+        std::lock_guard lock(*doc());
+        page(pageNo)->getSelectedLayer()->addElement(std::move(e));
+        return res;
+    }
+    Stroke* addStroke(size_t pageNo, std::vector<Point> points, double width = 2, int fill = -1) {
+        auto s = std::make_unique<Stroke>();
+        s->setWidth(width);
+        s->setFill(fill);
+        s->setPointVector(std::move(points));
+        return add(pageNo, std::move(s));
+    }
+    Stroke* addRect(size_t pageNo, double x, double y, double w = 50, double h = 40, int fill = -1) {
+        return addStroke(pageNo, {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}, {x, y}}, 2, fill);
+    }
+    Text* addText(size_t pageNo, double x, double y, const char* contents) {
+        auto t = std::make_unique<Text>();
+        t->setText(contents);
+        t->move(x, y);
+        return add(pageNo, std::move(t));
+    }
+
+    void select(size_t pageNo, const Element* e) {
+        auto s = SelectionFactory::createFromElementOnActiveLayer(control.get(), page(pageNo),
+                                                                  xournal()->getViewFor(pageNo), e);
+        xournal()->setSelection(s.release());
+    }
+
+    /// Drags the selection or one of its handles. The positions are relative to the page of the selection.
+    void drag(CursorSelectionType type, P from, P to) {
+        const double zoom = xournal()->getZoom();
+        const bool noSnapping = control->getSettings()->isSnapGrid();
+        sel()->mouseDown(type, from.x * zoom, from.y * zoom);
+        sel()->mouseMove(to.x * zoom, to.y * zoom, noSnapping);
+        sel()->mouseUp();
+    }
+    void dragBottomRight(double dx, double dy) {
+        const auto r = sel()->getRect();
+        const P corner(r.x + r.width, r.y + r.height);
+        drag(CURSOR_SELECTION_BOTTOM_RIGHT, corner, corner + P(dx, dy));
+    }
+
+    /// Rotate the selection by the given angle, starting from an unrotated selection
+    void rotateTo(double angle) {
+        const auto r = sel()->getSnappedBounds();
+        const P c(r.x + r.width / 2, r.y + r.height / 2);
+        drag(CURSOR_SELECTION_ROTATE, c + P(100, 0), c + P(100 * std::cos(angle), 100 * std::sin(angle)));
+    }
+
+    void undo() { UndoRedoController::undo(control.get()); }
+    void redo() { UndoRedoController::redo(control.get()); }
+    void deselect() { xournal()->clearSelection(); }
+    void action(Action a) { control->getActionDatabase()->fireActivateAction(a); }
+
+    /// What Ctrl+C and Ctrl+V do, without the clipboard
+    void copyAndPaste() {
+        ObjectOutputStream out(new BinObjectEncoding());
+        out.writeString("test");
+        sel()->serialize(out);
+        GString* data = out.stealData();
+        paste(std::string(data->str, data->len));
+        g_string_free(data, true);
+    }
+    void paste(const std::string& data) {
+        ObjectInputStream in;
+        ASSERT_TRUE(in.read(data.data(), data.size()));
+        control->clipboardPasteXournal(in);
+    }
+};
+
+using Elements = std::vector<const Element*>;
+
+void expectPoint(const Stroke* s, size_t n, double x, double y) {
+    EXPECT_NEAR(s->getPoint(n).x, x, 1e-6);
+    EXPECT_NEAR(s->getPoint(n).y, y, 1e-6);
+}
+
+}  // namespace
+
+/// A test that runs in the real application with a new document of PAGES pages
+#define SELECTION_TEST(NAME, PAGES)                     \
+    class SelectionTest_##NAME: public GtkTest {        \
+        void runTest(GtkApplication* gtkApp) override { \
+            App app(gtkApp, PAGES);                     \
+            body(app);                                  \
+        }                                               \
+        void body(App& app);                            \
+    };                                                  \
+    TEST_F(SelectionTest_##NAME, works) {}              \
+    void SelectionTest_##NAME::body(App& app)
+
+namespace {
+/// A pen that sends its events directly to the input handler of the application
+class Pen {
+public:
+    explicit Pen(App& app): app(app), handler(GTK_XOURNAL(app.xournal()->getWidget())->input) {}
+
+    void stroke(InputDeviceClass deviceClass, size_t pageNo, P from, P to, GdkModifierType modifiers = {}) {
+        send(BUTTON_PRESS_EVENT, deviceClass, pageNo, from, modifiers);
+        for (int i = 1; i <= 4; i++) {
+            send(MOTION_EVENT, deviceClass, pageNo, from + (to - from) * (i / 4.),
+                 static_cast<GdkModifierType>(modifiers | GDK_BUTTON1_MASK));
+        }
+        send(BUTTON_RELEASE_EVENT, deviceClass, pageNo, to, modifiers);
+    }
+
+private:
+    void send(InputEventType type, InputDeviceClass deviceClass, size_t pageNo, P p, GdkModifierType state) {
+        InputEvent e;
+        e.device = gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_display_get_default()));
+        e.type = type;
+        e.deviceClass = deviceClass;
+        e.deviceName = "pen";
+        const auto pagePos = app.xournal()->getViewFor(pageNo)->getPixelPosition();
+        e.relative = P(pagePos.x, pagePos.y) + p * app.xournal()->getZoom();
+        e.absolute = e.relative;
+        e.button = 1;
+        e.state = state;
+        e.pressure = 0.5;
+        e.timestamp = (clock += 100);
+        e.deviceId = DeviceId(e.device);
+        handler.handle(e);
+    }
+
+    App& app;
+    StylusInputHandler handler;
+    guint32 clock = 1000;
+};
+}  // namespace
+
+SELECTION_TEST(aDotCanBeSelected, 1) {
+    const Stroke* dot = app.addStroke(0, {{200, 200}, {200, 200}});
+    app.control->selectTool(TOOL_SELECT_OBJECT);
+    Pen(app).stroke(INPUT_DEVICE_PEN, 0, {200, 200}, {200, 200});
+    ASSERT_TRUE(app.sel());
+    EXPECT_EQ(app.sel()->getElementsView().clone(), std::vector<const Element*>{dot});
+}
