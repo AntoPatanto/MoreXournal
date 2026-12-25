@@ -104,7 +104,7 @@ Section "" SecUninstallPrevious
 		DetailPrint "Removing previous version located at $R0"
 		; _?= runs the uninstaller in place and waits for it. Without it the
 		; uninstaller copies itself to %TEMP% and returns at once, racing the install.
-		ExecWait '"$R0\Uninstall.exe" /S _?=$R0'
+		ExecWait '"$R0\Uninstall.exe" /S /$MultiUser.InstallMode _?=$R0'
 		; In-place uninstall leaves Uninstall.exe behind
 		Delete "$R0\Uninstall.exe"
 		RMDir "$R0"
@@ -262,7 +262,7 @@ Section "MoreXournal" SecMoreXournal
 	WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "Publisher" "Xournal++ developers and MoreXournal contributors"
 	WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "URLInfoAbout" "https://github.com/AntoPatanto/MoreXournal"
 	WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "InstallLocation" '"$INSTDIR"'
-	WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+	WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "UninstallString" '"$INSTDIR\Uninstall.exe" /$MultiUser.InstallMode'
 	WriteRegDWORD SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "NoModify" 1
 	WriteRegDWORD SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "NoRepair" 1
 
@@ -270,7 +270,7 @@ Section "MoreXournal" SecMoreXournal
 		;Create shortcuts
 		CreateDirectory "$SMPROGRAMS\$StartMenuFolder"
 		CreateShortcut "$SMPROGRAMS\$StartMenuFolder\MoreXournal.lnk" '"$INSTDIR\bin\morexournal-wrapper.exe"'
-		CreateShortcut "$SMPROGRAMS\$StartMenuFolder\Uninstall.lnk" '"$INSTDIR\Uninstall.exe"'
+		CreateShortcut "$SMPROGRAMS\$StartMenuFolder\Uninstall.lnk" '"$INSTDIR\Uninstall.exe"' "/$MultiUser.InstallMode"
 	!insertmacro MUI_STARTMENU_WRITE_END
 
 	!insertmacro RefreshShellIcons
@@ -299,14 +299,6 @@ LangString DESC_SecFileXoj ${LANG_ENGLISH} "Open .xoj files with MoreXournal"
 Section "Uninstall"
 
 	SetRegView 64
-
-	; FIXME: ask if the user wants to uninstall the user or system wide install
-	ReadRegStr $0 HKCU "Software\MoreXournal" ""
-	${IF} $0 == ""
-		SetShellVarContext all
-	${ELSE}
-		SetShellVarContext current
-	${ENDIF}
 
 	; Clean up start menu before deleting the registry key that stores the folder name
 	!insertmacro MUI_STARTMENU_GETFOLDER Application $StartMenuFolder
