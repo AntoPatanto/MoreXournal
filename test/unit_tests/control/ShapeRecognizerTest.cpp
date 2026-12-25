@@ -223,3 +223,100 @@ TEST(ShapeRecognizerTest, diagnosticsReportTooSmallStroke) {
     EXPECT_NE(diag.reasons[0].find("15"), std::string::npos);
     EXPECT_NE(diag.reasons[0].find("40"), std::string::npos);
 }
+
+TEST(ShapeRecognizerTest, lowBoxesDoNotBecomeGiantTriangles) {
+    // Low boxes whose long sides absorb a short side must never collapse into a triangle with a far-off vertex
+    const std::vector<std::pair<double, double>> boxSizes = {{200.0, 50.0}, {200.0, 40.0}, {200.0, 30.0},
+                                                             {150.0, 50.0}, {60.0, 20.0},  {400.0, 60.0}};
+
+    for (const auto& [w, h]: boxSizes) {
+        auto stroke = makePolyline(
+                {Point(100, 100), Point(100 + w, 100), Point(100 + w, 100 + h), Point(100, 100 + h), Point(100, 100)},
+                0.8);
+        ShapeRecognizer reco;
+        auto result = reco.recognizePatterns(stroke.get(), MIN_SIZE);
+        if (result) {
+            for (const auto& p: result->getPointVector()) {
+                EXPECT_TRUE(std::isfinite(p.x) && std::isfinite(p.y)) << "box " << w << "x" << h;
+                EXPECT_GE(p.x, 100.0 - 40.0) << "box " << w << "x" << h;
+                EXPECT_LE(p.x, 100.0 + w + 40.0) << "box " << w << "x" << h;
+                EXPECT_GE(p.y, 100.0 - 40.0) << "box " << w << "x" << h;
+                EXPECT_LE(p.y, 100.0 + h + 40.0) << "box " << w << "x" << h;
+            }
+        }
+    }
+}
+
+TEST(ShapeRecognizerTest, ordinaryTrianglesRectanglesAndLinesStillRecognized) {
+    // Equilateral, right, acute, obtuse and reversed-winding triangles
+    const std::vector<std::vector<Point>> triangles = {
+            {Point(0, 0), Point(200, 0), Point(100, 173), Point(0, 0)},
+            {Point(0, 0), Point(180, 0), Point(0, 140), Point(0, 0)},
+            {Point(0, 0), Point(100, 220), Point(200, 0), Point(0, 0)},
+            {Point(0, 0), Point(220, 0), Point(110, 75), Point(0, 0)},
+            {Point(0, 0), Point(100, 150), Point(200, 0), Point(0, 0)},
+    };
+    for (size_t i = 0; i < triangles.size(); i++) {
+        auto stroke = makePolyline(triangles[i], 0.5);
+        ShapeRecognizer reco;
+        ShapeRecognizerDiagnostics diag;
+        auto result = reco.recognizePatterns(stroke.get(), MIN_SIZE, &diag);
+        ASSERT_NE(result, nullptr) << "triangle #" << i;
+        EXPECT_EQ(diag.shape, RecognizedShapeKind::Triangle) << "triangle #" << i;
+        EXPECT_EQ(result->getPointCount(), 4U) << "triangle #" << i;
+        EXPECT_TRUE(isClosed(*result)) << "triangle #" << i;
+    }
+
+    // Square, 2:1, portrait and rotated rectangles
+    const std::vector<std::vector<Point>> rectangles = {
+            {Point(0, 0), Point(100, 0), Point(100, 100), Point(0, 100), Point(0, 0)},
+            {Point(0, 0), Point(150, 0), Point(150, 75), Point(0, 75), Point(0, 0)},
+            {Point(0, 0), Point(80, 0), Point(80, 160), Point(0, 160), Point(0, 0)},
+            {Point(100, 0), Point(200, 100), Point(100, 200), Point(0, 100), Point(100, 0)},
+    };
+    for (size_t i = 0; i < rectangles.size(); i++) {
+        auto stroke = makePolyline(rectangles[i], 0.5);
+        ShapeRecognizer reco;
+        ShapeRecognizerDiagnostics diag;
+        auto result = reco.recognizePatterns(stroke.get(), MIN_SIZE, &diag);
+        ASSERT_NE(result, nullptr) << "rectangle #" << i;
+        EXPECT_EQ(diag.shape, RecognizedShapeKind::Rectangle) << "rectangle #" << i;
+        EXPECT_EQ(result->getPointCount(), 5U) << "rectangle #" << i;
+        EXPECT_TRUE(isClosed(*result)) << "rectangle #" << i;
+    }
+
+    // Horizontal, vertical and diagonal lines
+    const std::vector<std::vector<Point>> lines = {
+            {Point(0, 50), Point(200, 50)},
+            {Point(50, 0), Point(50, 200)},
+            {Point(10, 20), Point(190, 140)},
+    };
+    for (size_t i = 0; i < lines.size(); i++) {
+        auto stroke = makePolyline(lines[i], 0.5);
+        ShapeRecognizer reco;
+        ShapeRecognizerDiagnostics diag;
+        auto result = reco.recognizePatterns(stroke.get(), MIN_SIZE, &diag);
+        ASSERT_NE(result, nullptr) << "line #" << i;
+        EXPECT_EQ(diag.shape, RecognizedShapeKind::Line) << "line #" << i;
+        EXPECT_EQ(result->getPointCount(), 2U) << "line #" << i;
+    }
+}
+
+TEST(ShapeRecognizerTest, sparseTriangleRecognizedAfterLeftBreakOptimization) {
+    // Sparse 11-point triangle whose corner optimization moves a break left:
+    // the wrong segment index in optimizePolygonal corrupted side inertia and dropped the triangle.
+    auto stroke = std::make_unique<Stroke>();
+    for (const Point& p: {Point(-5.0, -4.2), Point(101.9, -5.9), Point(196.2, -2.6), Point(170.7, 40.4),
+                          Point(151.3, 77.8), Point(120.5, 124.3), Point(101.9, 162.9), Point(74.5, 124.5),
+                          Point(55.4, 82.2), Point(25.7, 38.8), Point(0.0, 0.0)}) {
+        stroke->addPoint(p);
+    }
+
+    ShapeRecognizer reco;
+    ShapeRecognizerDiagnostics diag;
+    auto result = reco.recognizePatterns(stroke.get(), MIN_SIZE, &diag);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(diag.shape, RecognizedShapeKind::Triangle);
+    EXPECT_EQ(result->getPointCount(), 4U);
+    EXPECT_TRUE(isClosed(*result));
+}
