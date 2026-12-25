@@ -506,6 +506,8 @@ private:  // HANDLER
      * shape's coordinates) and a copy of the stroke with the new geometry (nullptr until the first motion)
      */
     size_t shapeHandle = 0;
+    /// From the centre of the dragged handle to the press
+    xoj::util::Point<double> shapeGrabOffset{};
     xoj::util::Point<double> shapeDownPos{};
     xoj::util::Point<double> shapeMousePos{};
     std::unique_ptr<Stroke> shapePreview;

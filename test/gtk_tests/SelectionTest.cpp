@@ -300,6 +300,27 @@ SELECTION_TEST(undoOfResizingAHorizontalLineRestoresItsWidth, 1) {
     EXPECT_NEAR(s->getWidth(), 4, 1e-6);
 }
 
+SELECTION_TEST(shapeHandlesDoNotJumpToThePointer, 1) {
+    auto shape = std::make_unique<Stroke>();
+    shape->setWidth(2);
+    shape->setShape(ShapeInfo{ShapeType::RECTANGLE, {{200, 200}, {200, 300}, {320, 200}}});
+    const Stroke* s = app.add(0, std::move(shape));
+    app.select(0, s);
+    const double px = 1 / app.xournal()->getZoom();
+    const P press(200 - 5 * px, 200 - 5 * px);
+    app.drag(CURSOR_SELECTION_SHAPE_HANDLE, press, press + P(px, 0));
+    app.deselect();
+    ASSERT_TRUE(s->getShape());
+    double minX = 1e9;
+    double minY = 1e9;
+    for (const auto& p: s->getPointVector()) {
+        minX = std::min(minX, p.x);
+        minY = std::min(minY, p.y);
+    }
+    EXPECT_NEAR(minX, 200 + px, 1e-6);
+    EXPECT_NEAR(minY, 200, 1e-6);
+}
+
 namespace {
 /// A pen that sends its events directly to the input handler of the application
 class Pen {

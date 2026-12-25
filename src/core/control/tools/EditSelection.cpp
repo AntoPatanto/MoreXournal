@@ -591,6 +591,9 @@ void EditSelection::mouseDown(CursorSelectionType type, double x, double y, xoj:
         }
         this->shapeHandle = *handle;
         this->shapeDownPos = xoj::util::Point<double>(viewX / zoom, viewY / zoom) - getShapeOffset();
+        this->shapeGrabOffset =
+                this->shapeDownPos -
+                ShapeHandles::handlesFor(*s->getShape(), xoj::handles::SHAPE_ROTATE_DISTANCE_PX / zoom)[*handle].pos;
         this->shapeMousePos = this->shapeDownPos;
         this->shapePreview.reset();
         this->view->getXournal()->repaintSelection();
@@ -1390,7 +1393,9 @@ void EditSelection::shapeMouseMove(double mouseX, double mouseY, bool alt, doubl
         const PageRef page = this->view->getPage();
         const double maxX = page->getWidth();
         const double maxY = page->getHeight();
-        const Point clampedMouse(std::clamp(mouse.x, 0.0, maxX), std::clamp(mouse.y, 0.0, maxY));
+        // The handle keeps its distance to the pointer, so it does not jump when it was pressed off its centre
+        const Point clampedMouse(std::clamp(mouse.x - this->shapeGrabOffset.x, 0.0, maxX),
+                                 std::clamp(mouse.y - this->shapeGrabOffset.y, 0.0, maxY));
         Point snapped;
         if (base.type == ShapeType::LINE) {
             // Like the line tool: snap the angle around the other end, then to the grid
