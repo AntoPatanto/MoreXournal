@@ -368,6 +368,25 @@ private:
 };
 }  // namespace
 
+SELECTION_TEST(theEraserTipErasesAShapeThatWasJustDrawn, 1) {
+    app.control->selectTool(TOOL_PEN);
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_RECTANGLE);
+    Pen pen(app);
+    pen.stroke(INPUT_DEVICE_PEN, 0, {100, 100}, {200, 180});
+    ASSERT_TRUE(app.sel());
+    ASSERT_TRUE(app.sel()->isTransient());
+    const auto before = app.sel()->getElementsView().clone().front()->getBoundingBox();
+
+    pen.stroke(INPUT_DEVICE_ERASER, 0, {150, 100}, {150, 130});
+    app.deselect();
+    ASSERT_EQ(app.elements(0).size(), 1U);
+    const auto* s = static_cast<const Stroke*>(app.elements(0).front());
+    EXPECT_FALSE(s->getShape()) << "the rectangle was not erased";
+    EXPECT_NEAR(s->getBoundingBox().x, before.x, 1);
+    EXPECT_NEAR(s->getBoundingBox().y, before.y, 1);
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_DEFAULT);
+}
+
 SELECTION_TEST(aDotCanBeSelected, 1) {
     const Stroke* dot = app.addStroke(0, {{200, 200}, {200, 200}});
     app.control->selectTool(TOOL_SELECT_OBJECT);
