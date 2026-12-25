@@ -674,7 +674,6 @@ auto LoadHandler::loadDocument(fs::path const& filepath) -> std::unique_ptr<Docu
     closeFile();
 
     xoj_assert(this->doc);
-    this->doc->setCreateBackupOnSave(true);
 
     if (this->fileVersion == 1 || (this->errorMessages && !this->errorMessages->empty())) {
         // Either, this file was created by Xournal, not Xournal++, or loading

@@ -42,6 +42,7 @@
 #include "control/settings/ViewModes.h"                 // for ViewM..
 #include "control/tools/TextEditor.h"                   // for Text...
 #include "control/xojfile/LoadHandler.h"                // for Load...
+#include "control/xojfile/SaveHandler.h"                // for Save...
 #include "control/zoom/ZoomControl.h"                   // for Zoom...
 #include "gui/FloatingToolbox.h"                        // for Floa...
 #include "gui/MainWindow.h"                             // for Main...
@@ -245,7 +246,7 @@ void Control::setLastAutosaveFile(fs::path newAutosaveFile) {
 void Control::deleteLastAutosaveFile() {
     try {
         if (fs::exists(this->lastAutosaveFilename)) {
-            fs::remove(this->lastAutosaveFilename);
+            SaveHandler::removeWithAttachments(this->lastAutosaveFilename);
         }
     } catch (const fs::filesystem_error& e) {
         auto fmtstr = FS(_F("Could not remove old autosave file \"{1}\": {2}") % this->lastAutosaveFilename.u8string() %
@@ -2212,9 +2213,7 @@ void Control::saveImpl(bool saveAs, std::function<void(bool)> callback) {
     };
 
     if (saveAs || filepath.empty()) {
-        // No need to backup the old saved file, as there is none
         this->doc->lock_shared();
-        this->doc->setCreateBackupOnSave(false);
         auto suggestedPath = this->doc->createSaveFoldername(this->settings->getLastSavePath());
         suggestedPath /= this->doc->createSaveFilename(Document::XOPP, this->settings->getDefaultSaveName());
         this->doc->unlock_shared();

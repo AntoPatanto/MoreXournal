@@ -11,15 +11,18 @@
 
 #pragma once
 
+#include <list>    // for list
 #include <memory>  // for unique_ptr
 #include <optional>
 #include <string>  // for string
 #include <vector>  // for vector
 
-#include "control/xml/XmlNode.h"    // for XmlNode
-#include "model/BackgroundImage.h"  // for BackgroundImage
-#include "model/PageRef.h"          // for PageRef
-#include "util/Color.h"             // for Color
+#include "control/xml/XmlNode.h"             // for XmlNode
+#include "model/BackgroundImage.h"           // for BackgroundImage
+#include "model/PageRef.h"                   // for PageRef
+#include "pdf/base/XojPdfDocument.h"         // for XojPdfDocument
+#include "util/AtomicFile.h"                 // for AtomicFile, FileStamp
+#include "util/Color.h"                      // for Color
 
 #include "filesystem.h"  // for path
 
@@ -39,13 +42,20 @@ public:
     virtual ~SaveHandler() = default;
 
 public:
-    /// Prepare an XML tree corresponding to the document - Needs read-only access to the Document
+    /**
+     * Prepare an XML tree corresponding to the document - Needs read-only access to the Document
+     */
     void prepareSave(const Document* doc, const fs::path& target);
-    /// Writes the XML to the given path. Does not access the Document instance
+    /// Replaces the preview that prepareSave() took from the document
+    void setPreview(cairo_surface_t* preview);
+    /**
+     * Writes the XML to the given path, and the attached background files next to it. Does not access the Document
+     * instance. If anything goes wrong, the old files stay as they are and getErrorMessage() is not empty.
+     */
     void saveTo(const fs::path& filepath, ProgressListener* listener = nullptr);
     /**
      * Writes the XML to the given stream. Does not access the Document instance with the following exception:
-     * attached background images are written to disk. This is safe as long as we do not modify the background images
+     * attached background files are written to disk. This is safe as long as we do not modify the background images
      * anywhere
      */
     void saveTo(OutputStream* out, const fs::path& filepath, ProgressListener* listener = nullptr);
@@ -53,6 +63,11 @@ public:
     void updateDocumentInfo(Document* doc);
 
     const std::string& getErrorMessage();
+
+    /// Where the attached background PDF of a document is stored. Must match LoadHandler::getAbsoluteFilepath()
+    static fs::path getAttachedPdfPath(const fs::path& document);
+    /// Deletes a document that was only a temporary copy, together with its attached background files
+    static void removeWithAttachments(const fs::path& document);
 
 protected:
     static std::string getColorStr(Color c, unsigned char alpha = 0xff);
@@ -71,6 +86,18 @@ protected:
     virtual void writeSolidBackground(XmlNode* background, ConstPageRef p);
     virtual void writeAudio(XmlNode* node, const AudioContent& audio);
     virtual void writeBackgroundName(XmlNode* background, ConstPageRef p);
+
+private:
+    void addErrorMessage(const std::string& msg);
+    /// Writes the attached background files, but leaves it to the caller to commit them
+    void writeAttachments(const fs::path& document, std::list<xoj::util::AtomicFile>& files);
+    void writeAttachedPdf(const fs::path& path);
+
+    XmlImageNode* previewNode = nullptr;         ///< owned by the root
+
+    /// The attached background PDF, unless its file is already in place
+    std::optional<XojPdfDocument> attachedPdf;
+    fs::path writtenPdfPath;
 
 protected:
     std::unique_ptr<XmlNode> root{};

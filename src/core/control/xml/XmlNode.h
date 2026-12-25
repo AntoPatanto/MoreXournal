@@ -43,6 +43,8 @@ public:
     virtual void writeOut(OutputStream* out) { writeOut(out, nullptr); }
 
     void addChild(XmlNode* node);
+    /// Adds the node in front of the child that has this index
+    void insertChild(size_t index, XmlNode* node);
 
 protected:
     void putAttrib(XMLAttribute* a);

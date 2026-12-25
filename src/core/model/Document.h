@@ -86,8 +86,10 @@ public:
 
     GtkTreeModel* getContentsModel() const;
 
-    void setCreateBackupOnSave(bool backup);
-    bool shouldCreateBackupOnSave() const;
+    /// Remember that a copy of the background PDF was written to this path
+    void addPdfCopy(fs::path path);
+    /// Whether this file is known to hold the background PDF
+    bool hasPdfCopyAt(const fs::path& path) const;
 
     void clearDocument(bool destroy = false);
 
@@ -160,10 +162,7 @@ private:
      */
     xoj::util::GObjectSPtr<GtkTreeModel> contentsModel;
 
-    /**
-     *  create a backup before save
-     */
-    bool createBackupOnSave = false;
+    std::vector<fs::path> pdfCopies;
 
     /**
      * The preview for the file
