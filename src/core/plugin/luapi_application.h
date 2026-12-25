@@ -1527,7 +1527,8 @@ static int applib_addStrokes(lua_State* L) {
         // Check and make sure there's enough points (need at least 2)
         if (xStream.size() < 2) {
             g_warning("Stroke shorter than two points. Discarding. (Has %zu/2)", xStream.size());
-            return 1;
+            lua_pop(L, 1);  // cleanup stroke table
+            continue;
         }
         // Add points to the stroke. Include pressure, if it exists.
         if (pressureStream.size() > 0) {
@@ -1549,30 +1550,18 @@ static int applib_addStrokes(lua_State* L) {
         lua_pop(L, 1);  // cleanup stroke table
     }
 
+    // Stack is now the same as it was on entry to this function
+    lua_pop(L, 1);  // cleanup strokes table
+
     // stack now has following:
     //  1 = table arg
-    // -1 = strokes
 
     // Check how the user wants to handle undoing
     lua_getfield(L, 1, "allowUndoRedoAction");
     allowUndoRedoAction = luaL_optstring(L, -1, "grouped");
-    if (strcmp("grouped", allowUndoRedoAction) == 0) {
-        PageRef const& page = ctrl->getCurrentPage();
-        Layer* layer = page->getSelectedLayer();
-        UndoRedoHandler* undo = ctrl->getUndoRedoHandler();
-        undo->addUndoAction(std::make_unique<InsertsUndoAction>(page, layer, strokes));
-    } else if (strcmp("individual", allowUndoRedoAction) == 0) {
-        PageRef const& page = ctrl->getCurrentPage();
-        Layer* layer = page->getSelectedLayer();
-        UndoRedoHandler* undo = ctrl->getUndoRedoHandler();
-        for (const Element* element: strokes) {
-            undo->addUndoAction(std::make_unique<InsertUndoAction>(page, layer, element));
-        }
-    } else if (strcmp("none", allowUndoRedoAction) == 0)
-        g_warning("Not allowing undo/redo action.");
-    else {
-        return luaL_error(L, "Unrecognized undo/redo option: %s", allowUndoRedoAction);
-    }
+    lua_pop(L, 1);
+    handleUndoRedoActionHelper(L, ctrl, allowUndoRedoAction, strokes);
+
     refsHelper(L, strokes);
     return 1;
 }
