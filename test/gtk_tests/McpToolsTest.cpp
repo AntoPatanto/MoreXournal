@@ -338,6 +338,34 @@ MCP_TEST(aSecondWindowTakesOverThePort) {
     EXPECT_FALSE(app.control->getMcpServer()->isRunning());
 }
 
+namespace {
+void findSwitcher(GtkWidget* w, gpointer out) {
+    if (GTK_IS_STACK_SWITCHER(w)) {
+        *static_cast<GtkWidget**>(out) = w;
+    } else if (GTK_IS_CONTAINER(w)) {
+        gtk_container_foreach(GTK_CONTAINER(w), findSwitcher, out);
+    }
+}
+}  // namespace
+
+MCP_TEST(theSettingsPanelShowsTheActiveSetupTab) {
+    McpSettingsPanel panel(app.control.get());
+    GtkWidget* switcher = nullptr;
+    findSwitcher(panel.getPanel(), &switcher);
+    ASSERT_TRUE(switcher);
+    EXPECT_TRUE(gtk_style_context_has_class(gtk_widget_get_style_context(switcher), "mx-prefs-seg"));
+    GList* buttons = gtk_container_get_children(GTK_CONTAINER(switcher));
+    EXPECT_EQ(g_list_length(buttons), 3U);
+    size_t checked = 0;
+    for (GList* it = buttons; it; it = it->next) {
+        GtkStyleContext* style = gtk_widget_get_style_context(GTK_WIDGET(it->data));
+        EXPECT_TRUE(gtk_style_context_has_class(style, "mx-prefs-seg-btn"));
+        checked += (gtk_style_context_get_state(style) & GTK_STATE_FLAG_CHECKED) ? 1 : 0;
+    }
+    g_list_free(buttons);
+    EXPECT_EQ(checked, 1U);
+}
+
 TEST(McpSettingsPanelTest, recognisesItsOwnAppImage) {
     const fs::path root = fs::canonical(fs::temp_directory_path()) / ("morexournal-appdir-" + generateRandomHex());
     fs::create_directories(root / "own" / "usr" / "bin");

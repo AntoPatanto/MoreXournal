@@ -251,6 +251,14 @@ GtkWidget* McpSettingsPanel::buildSetupCommandsGroup() {
 
     GtkWidget* switcher = gtk_stack_switcher_new();
     gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(switcher), setupStack);
+    // The style that shows which button is active
+    gtk_style_context_add_class(gtk_widget_get_style_context(switcher), "mx-prefs-seg");
+    gtk_container_foreach(
+            GTK_CONTAINER(switcher),
+            +[](GtkWidget* button, gpointer) {
+                gtk_style_context_add_class(gtk_widget_get_style_context(button), "mx-prefs-seg-btn");
+            },
+            nullptr);
     gtk_widget_set_halign(switcher, GTK_ALIGN_START);
     gtk_widget_set_margin_start(switcher, 10);
     gtk_widget_set_margin_end(switcher, 10);
