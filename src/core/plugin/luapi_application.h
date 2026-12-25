@@ -10,6 +10,7 @@
  */
 #pragma once
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <exception>  // for exception
@@ -70,9 +71,11 @@
 #include "util/PopupWindowWrapper.h"  // for PopupWindowWrapper
 #include "util/StringUtils.h"
 #include "util/XojMsgBox.h"
-#include "util/i18n.h"              // for _
-#include "util/raii/GObjectSPtr.h"  // for GObjectSPtr (font validation)
-#include "util/safe_casts.h"        // for round_cast, as_signed, as_unsigned
+#include "util/i18n.h"                 // for _
+#include "util/raii/CStringWrapper.h"  // for OwnedCString
+#include "util/raii/GObjectSPtr.h"     // for GObjectSPtr (font validation)
+#include "util/raii/GVariantSPtr.h"    // for GVariantSPtr
+#include "util/safe_casts.h"           // for round_cast, as_signed, as_unsigned
 
 #include "ActionBackwardCompatibilityLayer.h"
 
@@ -610,18 +613,18 @@ static int applib_registerUi(lua_State* L) {
     return 1;
 }
 
-/**
- * Helper function to convert Lua stack items to GVariant*
+/*
+ * Helper function to convert Lua stack items to GVariant*, validating enum and range constraints
+ * for the target action before constructing the GVariant so luaL_error cannot leak it.
  * Returns a floating reference to a new GVariant instance.
  */
-GVariant* lua_to_gvariant(lua_State* L, int idx, const GVariantType* typeHint) {
+static GVariant* lua_to_gvariant(lua_State* L, Action action, int idx, const GVariantType* typeHint) {
     if (!typeHint) {
         return nullptr;
     }
-    std::string typeString =
-            std::string(g_variant_type_peek_string(typeHint), g_variant_type_get_string_length(typeHint));
-    if (typeString.length() > 1) {
-        g_warning("Unsupported type: %s", typeString.c_str());
+    std::string_view typeString(g_variant_type_peek_string(typeHint), g_variant_type_get_string_length(typeHint));
+    if (typeString.length() != 1) {
+        g_warning("Unsupported type: %.*s", static_cast<int>(typeString.length()), typeString.data());
         return nullptr;
     }
     const char* luaTypeName = lua_typename(L, lua_type(L, idx));
@@ -629,42 +632,107 @@ GVariant* lua_to_gvariant(lua_State* L, int idx, const GVariantType* typeHint) {
     switch (typeString[0]) {
         case 'b':  // Expecting boolean
             return g_variant_new_boolean(lua_toboolean(L, idx));
-        case 'i':  // Expecting int32
+        case 'i': {  // Expecting int32
             if (!lua_isinteger(L, idx)) {
                 luaL_error(L, "Expected: int32, provided: %s", luaTypeName);
             }
-            return g_variant_new_int32(lua_tointeger(L, idx));
-        case 't':  // Expecting uint64
+            const lua_Integer value = lua_tointeger(L, idx);
+            if (value < std::numeric_limits<int32_t>::min() || value > std::numeric_limits<int32_t>::max()) {
+                luaL_error(L, "Value %I out of range for int32 in action \"%s\"", value, Action_toString(action));
+            }
+            if (action == Action::SET_COLUMNS_OR_ROWS && (value == 0 || value == std::numeric_limits<int32_t>::min())) {
+                luaL_error(L, "Invalid columns/rows value %I for action \"%s\"", value, Action_toString(action));
+            } else if (action == Action::PAIRED_PAGES_OFFSET && value < 0) {
+                luaL_error(L, "Invalid paired pages offset %I for action \"%s\"", value, Action_toString(action));
+            }
+            return g_variant_new_int32(static_cast<gint32>(value));
+        }
+        case 't': {  // Expecting uint64 (enums and layer indices)
             if (!lua_isinteger(L, idx)) {
                 luaL_error(L, "Expected: uint64, provided: %s", luaTypeName);
             }
-            return g_variant_new_uint64(as_unsigned(lua_tointeger(L, idx)));
-        case 'u':  // Expecting uint32 (Color)
+            const lua_Integer value = lua_tointeger(L, idx);
+            if (value < 0) {
+                luaL_error(L, "Value %I must be non-negative for action \"%s\"", value, Action_toString(action));
+            }
+            switch (action) {
+                case Action::TOOL_PEN_SIZE:
+                case Action::TOOL_ERASER_SIZE:
+                case Action::TOOL_HIGHLIGHTER_SIZE:
+                case Action::TOOL_SIZE:
+                    if (value < TOOL_SIZE_VERY_FINE || value >= TOOL_SIZE_NONE) {
+                        luaL_error(L, "Invalid tool size %I for action \"%s\"", value, Action_toString(action));
+                    }
+                    break;
+                case Action::SELECT_TOOL:
+                    if (value < TOOL_NONE || value >= TOOL_END_ENTRY) {
+                        luaL_error(L, "Invalid tool type %I for action \"%s\"", value, Action_toString(action));
+                    }
+                    break;
+                case Action::TOOL_ERASER_TYPE:
+                    if (value < ERASER_TYPE_NONE || value > ERASER_TYPE_DELETE_STROKE) {
+                        luaL_error(L, "Invalid eraser type %I for action \"%s\"", value, Action_toString(action));
+                    }
+                    break;
+                case Action::TEXT_ALIGNMENT:
+                    if (value < TextAlignment::LEFT || value > TextAlignment::RIGHT) {
+                        luaL_error(L, "Invalid text alignment %I for action \"%s\"", value, Action_toString(action));
+                    }
+                    break;
+                case Action::ARRANGE_SELECTION_ORDER:
+                    if (value < static_cast<lua_Integer>(EditSelection::OrderChange::BringToFront) ||
+                        value > static_cast<lua_Integer>(EditSelection::OrderChange::SendToBack)) {
+                        luaL_error(L, "Invalid order change %I for action \"%s\"", value, Action_toString(action));
+                    }
+                    break;
+                default:
+                    break;
+            }
+            return g_variant_new_uint64(static_cast<guint64>(value));
+        }
+        case 'u': {  // Expecting uint32 (Color)
             if (!lua_isinteger(L, idx)) {
                 luaL_error(L, "Expected: uint32, provided: %s", luaTypeName);
             }
-            return g_variant_new_uint32(as_unsigned(lua_tointeger(L, idx)));
-        case 'd':  // Expecting double
+            const lua_Integer value = lua_tointeger(L, idx);
+            if (value < 0 || static_cast<uint64_t>(value) > std::numeric_limits<uint32_t>::max()) {
+                luaL_error(L, "Value %I out of range for uint32 in action \"%s\"", value, Action_toString(action));
+            }
+            return g_variant_new_uint32(static_cast<guint32>(value));
+        }
+        case 'd': {  // Expecting double
             if (!lua_isnumber(L, idx)) {
                 luaL_error(L, "Expected double, provided: %s", luaTypeName);
             }
-            return g_variant_new_double(lua_tonumber(L, idx));
+            const double value = lua_tonumber(L, idx);
+            if (!std::isfinite(value)) {
+                luaL_error(L, "Expected finite number for action \"%s\"", Action_toString(action));
+            }
+            if (action == Action::ZOOM && (value < DEFAULT_ZOOM_MIN || value > DEFAULT_ZOOM_MAX)) {
+                luaL_error(L, "Zoom value %f out of range [%f, %f]", value, static_cast<double>(DEFAULT_ZOOM_MIN),
+                           static_cast<double>(DEFAULT_ZOOM_MAX));
+            }
+            return g_variant_new_double(value);
+        }
         case 's':  // Expecting string
             if (!lua_isstring(L, idx)) {
                 luaL_error(L, "Expected string, provided: %s", luaTypeName);
             }
             return g_variant_new_string(lua_tostring(L, idx));
         default:
-            g_warning("Unhandled type: %s", typeString.c_str());
+            g_warning("Unhandled type: %.*s", static_cast<int>(typeString.length()), typeString.data());
             return nullptr;
     }
 }
 
-void lua_push_gvariant(lua_State* L, GVariant* state, const GVariantType* typeHint) {
-    std::string typeString =
-            std::string(g_variant_type_peek_string(typeHint), g_variant_type_get_string_length(typeHint));
-    if (typeString.length() > 1) {
-        g_warning("Unsupported type: %s", typeString.c_str());
+static void lua_push_gvariant(lua_State* L, GVariant* state, const GVariantType* typeHint) {
+    if (!state || !typeHint) {
+        lua_pushnil(L);
+        return;
+    }
+    std::string_view typeString(g_variant_type_peek_string(typeHint), g_variant_type_get_string_length(typeHint));
+    if (typeString.length() != 1) {
+        g_warning("Unsupported type: %.*s", static_cast<int>(typeString.length()), typeString.data());
         lua_pushnil(L);
         return;
     }
@@ -689,15 +757,16 @@ void lua_push_gvariant(lua_State* L, GVariant* state, const GVariantType* typeHi
             lua_pushstring(L, getGVariantValue<const char*>(state));
             break;
         default:
-            g_warning("Unhandled type: %s", typeString.c_str());
+            g_warning("Unhandled type: %.*s", static_cast<int>(typeString.length()), typeString.data());
             lua_pushnil(L);
     }
 }
 
 /***
  * Change the action's state, triggering callbacks. Actions with state from an enum
- * (like ToolType, ToolSize, EraserSize, OrderChange) should be accessed via the app.C
- * table of constants for consistency between different versions of Xournal++
+ * (like ToolType, ToolSize, EraserType, Alignment) should be accessed via the app.C
+ * table of constants for consistency between different versions of Xournal++.
+ * Raises an error if the action has no state or the provided value is out of range.
  * @param action Action
  * @param state any
  *
@@ -725,18 +794,25 @@ static int applib_changeActionState(lua_State* L) {
     GAction* gAction = G_ACTION(actionDB->getAction(action).get());
 
     auto* type = g_action_get_state_type(gAction);
-    GVariant* state = lua_to_gvariant(L, 2, type);
+    if (!type) {
+        return luaL_error(L, "Action \"%s\" has no state", actionStr);
+    }
+    GVariant* state = lua_to_gvariant(L, action, 2, type);
+    if (!state) {
+        return luaL_error(L, "Unsupported state type for action \"%s\"", actionStr);
+    }
 
     actionDB->fireChangeActionState(action, state);
     return 0;
 }
 
 /***
- * Get the action's state. For actions with state from an enum
- * (like ToolType, ToolSize, EraserSize, OrderChange) the return value should
+ * Get the action's state, or nil if the action has no state. For actions with state from an enum
+ * (like ToolType, ToolSize, EraserType, Alignment) the return value should
  * be compared to the app.C table of constants for consistency between different
  * versions of Xournal++
  * @param action Action
+ * @return any|nil
  *
  * Example 1: if app.getActionState("select-tool") == app.C.Tool_text then
  *               print("Currently the text tool is selected")
@@ -761,20 +837,25 @@ static int applib_getActionState(lua_State* L) {
     Control* control = plugin->getControl();
     auto* actionDB = control->getActionDatabase();
     GAction* gAction = G_ACTION(actionDB->getAction(action).get());
-    auto* state = g_action_get_state(gAction);
     auto* type = g_action_get_state_type(gAction);
-    lua_push_gvariant(L, state, type);
+    if (!type) {
+        lua_pushnil(L);
+        return 1;
+    }
+    xoj::util::GVariantSPtr state(g_action_get_state(gAction), xoj::util::adopt);
+    lua_push_gvariant(L, state.get(), type);
     return 1;
 }
 
 /***
- * Activate the action, triggering callbacks. Actions with state from an enum
- * (like ToolType, ToolSize, EraserSize, OrderChange) should be accessed via the app.C
- * table of constants for consistency between different versions of Xournal++
+ * Activate the action, triggering callbacks. Actions with state or parameter from an enum
+ * (like ToolType, ToolSize, EraserType, OrderChange, Alignment) should be accessed via the app.C
+ * table of constants for consistency between different versions of Xournal++.
+ * Raises an error if a required parameter is missing or out of range.
  * @param action Action
  * @param state nil | any
  *
- * Example 1: app.activateAction("arrange-selection-order", app.C.OrderChange.bringForward)
+ * Example 1: app.activateAction("arrange-selection-order", app.C.OrderChange_bringForward)
  * Example 2: app.activateAction("setsquare")
  * Example 3: app.activateAction("tool-fill")
  */
@@ -794,8 +875,11 @@ static int applib_activateAction(lua_State* L) {
     GAction* gAction = G_ACTION(actionDB->getAction(action).get());
 
     auto* type = g_action_get_parameter_type(gAction);
-    GVariant* state = lua_to_gvariant(L, 2, type);
-    if (state) {
+    if (type) {
+        GVariant* state = lua_to_gvariant(L, action, 2, type);
+        if (!state) {
+            return luaL_error(L, "Unsupported parameter type for action \"%s\"", actionStr);
+        }
         actionDB->fireActivateAction(action, state);
     } else {
         actionDB->fireActivateAction(action);
@@ -1822,7 +1906,8 @@ static int applib_getTexts(lua_State* L) {
  * Parameters per link:
  *   - text string: displayed text (required)
  *   - url string: url this link refers to (required)
- *   - alignment integer: text alignment, use app.C.Alignment_* (default: app.C.Alignment_left = 0)
+ *   - alignment integer: text alignment, one of app.C.Alignment_* (default: app.C.Alignment_left = 0; raises an error
+ * if out of range)
  *   - font table {name string, size number} (default: currently configured font/size from the settings)
  *   - color integer: RGB hex code for the text-color (default: color of text tool)
  *   - x number: x-position of the box (upper left corner) (required)
@@ -1881,8 +1966,6 @@ static int applib_addLinks(lua_State* L) {
 
     size_t numLinks = lua_rawlen(L, -1);
     for (size_t a = 1; a <= numLinks; a++) {
-        auto link = std::make_unique<Link>();
-
         // Fetch table of X values from the Lua stack
         lua_pushinteger(L, as_signed(a));
         lua_gettable(L, -2);  // get current link
@@ -1926,20 +2009,23 @@ static int applib_addLinks(lua_State* L) {
         if (!lua_isstring(L, -9)) {
             return luaL_error(L, "Missing text!/'text' must be a string");
         }
-        link->setText(lua_tostring(L, -9));
 
         if (!lua_isstring(L, -8)) {
             return luaL_error(L, "Missing url!/'url' must be a string");
         }
-        link->setUrl(lua_tostring(L, -8));
 
-        link->setAlignment(static_cast<TextAlignment::Value>(luaL_optinteger(L, -7, TextAlignment::LEFT)));
+        lua_Integer alignment = TextAlignment::LEFT;
+        if (!lua_isnil(L, -7)) {
+            if (!lua_isinteger(L, -7)) {
+                return luaL_error(L, "'alignment' must be an integer or unset");
+            }
+            alignment = lua_tointeger(L, -7);
+            if (alignment < TextAlignment::LEFT || alignment > TextAlignment::RIGHT) {
+                return luaL_error(L, "Invalid alignment value: %I", alignment);
+            }
+        }
 
-        XojFont font{};
-        font.setName(luaL_optstring(L, -5, default_font.getName().c_str()));
-        font.setSize(luaL_optnumber(L, -4, default_font.getSize()));
-        link->setFont(font);
-
+        Color linkColor = default_color;
         if (lua_isinteger(L, -3)) {  // Check if the color was provided
             uint32_t color = static_cast<uint32_t>(as_unsigned(lua_tointeger(L, -3)));
             if (color > 0xffffff) {
@@ -1947,10 +2033,8 @@ static int applib_addLinks(lua_State* L) {
                 std::snprintf(msg, sizeof(msg), "Color 0x%x is no valid RGB color.", color);
                 return luaL_error(L, "%s", msg);  // luaL_error does not support %x for hex numbers
             }
-            link->setColor(Color(color | 0xff000000U));
-        } else if (lua_isnil(L, -3)) {
-            link->setColor(default_color);
-        } else {
+            linkColor = Color(color | 0xff000000U);
+        } else if (!lua_isnil(L, -3)) {
             return luaL_error(L, "'color' must be an integer/hex-code or unset");
         }
 
@@ -1960,7 +2044,22 @@ static int applib_addLinks(lua_State* L) {
         if (!lua_isnumber(L, -1)) {  // Check if y was provided
             return luaL_error(L, "Missing Y-Coordinate!/must be a number");
         }
-        link->setTransformation(xoj::util::Matrix::TRANSLATION(lua_tonumber(L, -2), lua_tonumber(L, -1)));
+
+        const char* fontName = luaL_optstring(L, -5, default_font.getName().c_str());
+        const double fontSize = luaL_optnumber(L, -4, default_font.getSize());
+        const double x = lua_tonumber(L, -2);
+        const double y = lua_tonumber(L, -1);
+
+        auto link = std::make_unique<Link>();
+        link->setText(lua_tostring(L, -9));
+        link->setUrl(lua_tostring(L, -8));
+        link->setAlignment(static_cast<TextAlignment::Value>(alignment));
+        XojFont font{};
+        font.setName(fontName);
+        font.setSize(fontSize);
+        link->setFont(font);
+        link->setColor(linkColor);
+        link->setTransformation(xoj::util::Matrix::TRANSLATION(x, y));
 
         lua_pop(L, 10);  // remove values read out from the link table + link-table itself
 
@@ -3865,7 +3964,12 @@ static int applib_getImages(lua_State* L) {
                 lua_setfield(L, -2, "data");
 
                 // format: string
-                lua_pushstring(L, gdk_pixbuf_format_get_name(im->getImageFormat()));
+                if (GdkPixbufFormat* format = im->getImageFormat()) {
+                    auto formatName = xoj::util::OwnedCString::assumeOwnership(gdk_pixbuf_format_get_name(format));
+                    lua_pushstring(L, formatName.get());
+                } else {
+                    lua_pushnil(L);
+                }
                 lua_setfield(L, -2, "format");
 
                 auto imageSize = im->getNaturalSize();
