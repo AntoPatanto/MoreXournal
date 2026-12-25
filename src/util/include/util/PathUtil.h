@@ -166,7 +166,7 @@ fs::path getCustomPaletteDirectoryPath();
 /**
  * List all files in a directory sorted alphabetically
  *
- * If the directory does not exist it returns an empty list.
+ * If the directory does not exist or cannot be read it returns an empty list.
  * @param directory to search
  * @return files in directory
  */

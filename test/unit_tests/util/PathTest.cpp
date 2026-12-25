@@ -262,3 +262,14 @@ TEST(UtilPath, tmpDirIsPrivate) {
     fs::remove_all(moved);
 #endif
 }
+
+TEST(UtilPath, listFilesSortedDoesNotThrow) {
+    const auto dir = Util::getTmpDirSubfolder("list");
+    std::ofstream(dir / "b") << "b";
+    std::ofstream(dir / "a") << "a";
+    EXPECT_EQ(Util::listFilesSorted(dir), (std::vector<fs::path>{dir / "a", dir / "b"}));
+
+    EXPECT_TRUE(Util::listFilesSorted(dir / "missing").empty());
+    EXPECT_TRUE(Util::listFilesSorted(dir / "a").empty()) << "a regular file";
+    fs::remove_all(dir);
+}

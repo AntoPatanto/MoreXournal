@@ -621,13 +621,18 @@ auto Util::getCustomPaletteDirectoryPath() -> fs::path { return getConfigSubfold
 
 auto Util::listFilesSorted(fs::path directory) -> std::vector<fs::path> {
     std::vector<fs::path> filePaths{};
-    if (!exists(directory)) {
+    std::error_code ec;
+    if (!fs::exists(directory, ec)) {
         g_warning("Directory %s does not exist.", char_cast(directory.u8string().c_str()));
         return filePaths;
     }
 
-    for (const fs::directory_entry& p: fs::directory_iterator(directory)) {
-        filePaths.push_back(p.path());
+    // Increment by hand: a range-based for loop throws
+    for (fs::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
+        filePaths.push_back(it->path());
+    }
+    if (ec) {
+        g_warning("Could not list the files in %s: %s", char_cast(directory.u8string().c_str()), ec.message().c_str());
     }
     std::sort(filePaths.begin(), filePaths.end());
     return filePaths;
