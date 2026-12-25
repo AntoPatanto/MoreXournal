@@ -2,7 +2,8 @@
 
 #include <algorithm>  // for max, min
 #include <iterator>   // for begin
-#include <memory>     // for unique_ptr, make_unique
+#include <memory>     // for make_shared, make_unique, shared_ptr, unique_ptr
+#include <mutex>      // for lock_guard
 #include <optional>   // for optional
 #include <unordered_set>
 
@@ -71,7 +72,7 @@ XournalView::XournalView(GtkWidget* parent, Control* control, ScrollHandling* sc
     Document* doc = control->getDocument();
     doc->lock_shared();
     if (doc->getPdfPageCount() != 0) {
-        this->cache = std::make_unique<PdfCache>(doc->getPdfDocument(), control->getSettings());
+        this->cache = std::make_shared<PdfCache>(doc->getPdfDocument(), control->getSettings());
     }
     doc->unlock_shared();
 
@@ -565,14 +566,17 @@ auto XournalView::getVisibleRect(const XojPageView* redrawable) const -> Rectang
 }
 
 void XournalView::recreatePdfCache() {
-    this->cache.reset();
+    std::shared_ptr<PdfCache> newCache;
 
     Document* doc = control->getDocument();
     doc->lock_shared();
     if (doc->getPdfPageCount() != 0) {
-        this->cache = std::make_unique<PdfCache>(doc->getPdfDocument(), control->getSettings());
+        newCache = std::make_shared<PdfCache>(doc->getPdfDocument(), control->getSettings());
     }
     doc->unlock_shared();
+
+    std::lock_guard lock(this->cacheMutex);
+    this->cache.swap(newCache);
 }
 
 /**
@@ -660,7 +664,10 @@ auto XournalView::getTextEditor() const -> TextEditor* {
     return nullptr;
 }
 
-auto XournalView::getCache() const -> PdfCache* { return this->cache.get(); }
+auto XournalView::getCache() const -> std::shared_ptr<PdfCache> {
+    std::lock_guard lock(this->cacheMutex);
+    return this->cache;
+}
 
 void XournalView::pageInserted(size_t page) {
     Document* doc = control->getDocument();

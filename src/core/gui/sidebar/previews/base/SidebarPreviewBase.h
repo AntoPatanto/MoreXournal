@@ -12,7 +12,8 @@
 #pragma once
 
 #include <cstddef>  // for size_t
-#include <memory>   // for unique_ptr
+#include <memory>   // for shared_ptr, unique_ptr
+#include <mutex>    // for mutex
 #include <vector>   // for vector
 
 #include <gtk/gtk.h>  // for GtkWidget, GtkAllocation
@@ -64,7 +65,7 @@ public:
     /**
      * Gets the PDF cache for preview rendering
      */
-    PdfCache* getCache();
+    std::shared_ptr<PdfCache> getCache();
 
 public:
     // DocumentListener interface (only the part handled by SidebarPreviewBase)
@@ -99,7 +100,8 @@ private:
     /**
      * For preview rendering
      */
-    std::unique_ptr<PdfCache> cache;
+    std::shared_ptr<PdfCache> cache;  ///< Only replaced by the UI thread
+    std::mutex cacheMutex;            ///< Protects the pointer: the jobs read it from their thread
 
 protected:
     /// The scrollable area with the miniatures
