@@ -112,9 +112,9 @@ public:
     void lock();
     void unlock();
     bool try_lock();
-    void lock_shared();
-    void unlock_shared();
-    bool try_lock_shared();
+    void lock_shared() const;
+    void unlock_shared() const;
+    bool try_lock_shared() const;
 
     inline Util::PathStorageMode getPathStorageMode() const { return pathStorageMode; }
     inline void setPathStorageMode(Util::PathStorageMode m) { pathStorageMode = m; }
@@ -185,7 +185,7 @@ private:
     /**
      * The lock of the document
      */
-    std::shared_mutex documentLock;
+    mutable std::shared_mutex documentLock;
 };
 
 template <class InputIter>

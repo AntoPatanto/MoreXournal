@@ -12,15 +12,19 @@ BaseExportJob::BaseExportJob(Control* control, const std::string& name): Blockin
 
 BaseExportJob::~BaseExportJob() = default;
 
-auto BaseExportJob::checkOverwriteBackgroundPDF(fs::path const& file) const -> bool {
-    auto backgroundPDF = control->getDocument()->getPdfFilepath();
+static auto checkOverwriteBackgroundPDF(Control* control, fs::path const& file) -> bool {
+    Document* doc = control->getDocument();
+    doc->lock_shared();
+    auto backgroundPDF = doc->getPdfFilepath();
+    doc->unlock_shared();
     try {
         if (backgroundPDF.empty() || !fs::exists(backgroundPDF)) {
             // If there is no background, we can return
             return true;
         }
 
-        if (fs::weakly_canonical(file) == fs::weakly_canonical(backgroundPDF)) {
+        // Not a comparison of the paths: they can differ in case, or be links to the same file
+        if (fs::exists(file) && fs::equivalent(file, backgroundPDF)) {
             // If the new file name (with the selected extension) is the previously selected pdf, warn the user
             std::string msg = _("Do not overwrite the background PDF! This will cause errors!");
             XojMsgBox::showErrorToUser(control->getGtkWindow(), msg);
@@ -35,11 +39,17 @@ auto BaseExportJob::checkOverwriteBackgroundPDF(fs::path const& file) const -> b
     return true;
 }
 
-auto BaseExportJob::testFilepath(const fs::path& file) const -> bool {
+auto BaseExportJob::testFilepath(Control* control, const fs::path& file) -> bool {
     try {
-        if (!file.empty() && fs::is_directory(file.parent_path()) && checkOverwriteBackgroundPDF(file)) {
-            return true;
+        if (file.empty()) {
+            return false;
         }
+        if (!fs::is_directory(file.parent_path())) {
+            std::string msg = FS(_F("The folder \"{1}\" does not exist.") % file.parent_path().u8string());
+            XojMsgBox::showErrorToUser(control->getGtkWindow(), msg);
+            return false;
+        }
+        return checkOverwriteBackgroundPDF(control, file);
     } catch (const fs::filesystem_error& e) {
         std::string msg = FS(_F("Failed to resolve path with the following error:\n{1}") % e.what());
         XojMsgBox::showErrorToUser(control->getGtkWindow(), msg);

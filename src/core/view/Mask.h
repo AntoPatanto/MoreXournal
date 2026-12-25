@@ -47,6 +47,13 @@ public:
      */
     Mask(int DPIScaling, const Range& extent, double zoom, cairo_content_t contentType = CAIRO_CONTENT_ALPHA);
 
+    /**
+     * @brief Reduce the zoom, if needed, so that a mask covering width x height is not too big for a cairo surface
+     * @param width The width to be covered, in local coordinates (same for the height)
+     * @param DPIScaling The device scale of the surface
+     */
+    static double limitZoom(double zoom, double width, double height, double DPIScaling);
+
     cairo_t* get();
     bool isInitialized() const;
     /**
@@ -55,8 +62,9 @@ public:
     void blitTo(cairo_t* targetCr) const;
     /**
      * @brief Paint the content of the surface to the target cairo context
+     * @param filter The filter used if the content has to be scaled
      */
-    void paintTo(cairo_t* targetCr) const;
+    void paintTo(cairo_t* targetCr, cairo_filter_t filter = CAIRO_FILTER_GOOD) const;
     /**
      * @brief Paint the content of the surface to the target cairo context
      */
@@ -82,6 +90,10 @@ public:
 private:
     template <typename DPIInfoType>
     void constructorImpl(DPIInfoType dpiInfo, const Range& extent, double zoom, cairo_content_t contentType);
+
+    /// False if the surface could not be created: using it would put the target context in an error state, and nothing
+    /// else could be drawn to it.
+    bool hasUsableSurface() const;
 
     xoj::util::CairoSPtr cr;
     int xOffset = 0;

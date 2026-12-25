@@ -11,11 +11,14 @@
 
 #pragma once
 
-#include <cairo.h>    // for cairo_surface_t
-#include <gtk/gtk.h>  // for GtkWidget
+#include <shared_mutex>  // for shared_lock
+
+#include <cairo.h>  // for cairo_t
 
 #include "Job.h"  // for Job, JobType
 
+class Document;
+class Range;
 class XojPageView;
 namespace xoj::util {
 template <class T>
@@ -37,13 +40,17 @@ public:
     void run() override;
 
 private:
-    void repaintPage() const;
-
-    void repaintPageArea(double x1, double y1, double x2, double y2) const;
+    /// Have the UI thread repaint the area, in page coordinates
+    void repaintPageArea(const Range& area) const;
 
     void rerenderRectangle(xoj::util::Rectangle<double> const& rect);
 
-    void renderToBuffer(cairo_t* cr) const;
+    /**
+     * @return The lock on the document. It must be held until the rendering is in the buffer of the page. Otherwise,
+     * the user could add an element meanwhile: it would be painted to the old buffer only, and disappear from the
+     * screen.
+     */
+    [[nodiscard]] std::shared_lock<Document> renderToBuffer(cairo_t* cr) const;
 
 private:
     XojPageView* view;

@@ -169,7 +169,8 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
         replaceKey("/Producer", (std::string(PROJECT_STRING) + " + QPDF " + QPDF_VERSION));
         replaceKey("/ModDate", createPDFDateStringForNow());
 
-        QPDFWriter writer(background, char_cast(saveDestination.u8string().data()));  // is UTF8 ok?
+        const auto destination = saveDestination.u8string();            // The writer keeps a pointer to it
+        QPDFWriter writer(background, char_cast(destination.c_str()));  // is UTF8 ok?
         writer.setObjectStreamMode(qpdf_o_generate);  // Compress the remaining document structure
         writer.write();
     } catch (const std::exception& e) {

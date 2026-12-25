@@ -11,7 +11,9 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <deque>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -181,4 +183,132 @@ TEST(XournalSchedulerThreadTest, noJobOfAPageRunsAfterRemovePageReturned) {
     for (auto& source: sources) {
         ASSERT_FALSE(source.usedAfterRemoval);
     }
+}
+
+namespace {
+
+/// A job which runs until it is released (or for 5 s, so that a failing test ends)
+class HeldJob: public Job {
+public:
+    struct State {
+        std::atomic<bool> started = false;
+        std::atomic<bool> release = false;
+        std::atomic<bool> done = false;
+
+        static auto wait(const std::atomic<bool>& flag) -> bool {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!flag && std::chrono::steady_clock::now() < end) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return flag;
+        }
+    };
+
+    HeldJob(State& state, JobType type, void* source): state(state), type(type), source(source) {}
+    void run() override {
+        state.started = true;
+        State::wait(state.release);
+        state.done = true;
+    }
+    auto getSource() -> void* override { return source; }
+    auto getType() -> JobType override { return type; }
+
+    static void add(XournalScheduler& scheduler, State& state, JobType type, JobPriority priority,
+                    void* source = nullptr) {
+        auto* job = new HeldJob(state, type, source);
+        scheduler.addJob(job, priority);
+        job->unref();
+    }
+
+private:
+    State& state;
+    JobType type;
+    void* source;
+};
+
+}  // namespace
+
+TEST(XournalSchedulerThreadTest, removePageDoesNotWaitForTheJobOfAnotherPage) {
+    int page = 0;
+    int otherPage = 0;
+    HeldJob::State running;
+    XournalScheduler scheduler;
+    scheduler.start();
+    HeldJob::add(scheduler, running, JOB_TYPE_RENDER, JOB_PRIORITY_URGENT, &otherPage);
+    ASSERT_TRUE(HeldJob::State::wait(running.started));
+
+    scheduler.removePage(reinterpret_cast<XojPageView*>(&page));
+    EXPECT_FALSE(running.done);
+
+    running.release = true;
+    scheduler.removePage(reinterpret_cast<XojPageView*>(&otherPage));
+    EXPECT_TRUE(running.done);
+    scheduler.stop();
+}
+
+TEST(XournalSchedulerThreadTest, lockWaitsForTheRunningJobOnly) {
+    HeldJob::State running;
+    HeldJob::State queued;
+    queued.release = true;
+    XournalScheduler scheduler;
+    scheduler.start();
+    HeldJob::add(scheduler, running, JOB_TYPE_RENDER, JOB_PRIORITY_URGENT);
+    HeldJob::add(scheduler, queued, JOB_TYPE_RENDER, JOB_PRIORITY_URGENT);
+    ASSERT_TRUE(HeldJob::State::wait(running.started));
+    std::thread releaser([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        running.release = true;
+    });
+
+    scheduler.lock();
+    EXPECT_TRUE(running.done);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_FALSE(queued.started);
+
+    scheduler.unlock();
+    EXPECT_TRUE(HeldJob::State::wait(queued.done));
+    releaser.join();
+    scheduler.stop();
+}
+
+TEST(XournalSchedulerThreadTest, finishTaskWaitsForQueuedExports) {
+    HeldJob::State running;
+    HeldJob::State exporting;
+    XournalScheduler scheduler;
+    scheduler.start();
+    HeldJob::add(scheduler, running, JOB_TYPE_RENDER, JOB_PRIORITY_URGENT);
+    HeldJob::add(scheduler, exporting, JOB_TYPE_BLOCKING, JOB_PRIORITY_NONE);
+    ASSERT_TRUE(HeldJob::State::wait(running.started));
+    std::thread releaser([&] {
+        running.release = true;
+        HeldJob::State::wait(exporting.started);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        exporting.release = true;
+    });
+
+    scheduler.finishTask();
+    EXPECT_TRUE(exporting.done);
+    releaser.join();
+    scheduler.stop();
+
+    // No thread left to run anything: must not wait forever
+    HeldJob::add(scheduler, exporting, JOB_TYPE_BLOCKING, JOB_PRIORITY_NONE);
+    scheduler.finishTask();
+}
+
+TEST(XournalSchedulerThreadTest, renderJobsRunAfterTheZoomDelay) {
+    HeldJob::State render;
+    HeldJob::State other;
+    render.release = true;
+    other.release = true;
+    XournalScheduler scheduler;
+    scheduler.start();
+    scheduler.blockRerenderZoom();
+    HeldJob::add(scheduler, render, JOB_TYPE_RENDER, JOB_PRIORITY_URGENT);
+    HeldJob::add(scheduler, other, JOB_TYPE_BLOCKING, JOB_PRIORITY_NONE);
+    EXPECT_TRUE(HeldJob::State::wait(other.done));
+    EXPECT_FALSE(render.started);
+    // Nothing else wakes the job thread up: no main loop, no other job
+    EXPECT_TRUE(HeldJob::State::wait(render.done));
+    scheduler.stop();
 }

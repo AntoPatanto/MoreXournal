@@ -1,8 +1,9 @@
 #include "PreviewJob.h"
 
-#include <memory>  // for __s...
-#include <mutex>   // for mutex
-#include <vector>  // for vector
+#include <memory>        // for __s...
+#include <mutex>         // for mutex
+#include <shared_mutex>  // for shared_lock
+#include <vector>        // for vector
 
 #include <glib-object.h>  // for g_o...
 #include <gtk/gtk.h>      // for Gtk...
@@ -23,7 +24,13 @@
 #include "view/View.h"                                            // for Con...
 #include "view/background/BackgroundFlags.h"                      // for BAC...
 
-PreviewJob::PreviewJob(SidebarPreviewBaseEntry* sidebar): sidebarPreview(sidebar) {}
+PreviewJob::PreviewJob(SidebarPreviewBaseEntry* sidebar):
+        sidebarPreview(sidebar), renderType(sidebar->getRenderType()) {
+    // getLayer is not defined for page preview
+    if (renderType != RENDER_TYPE_PAGE_PREVIEW) {
+        layer = dynamic_cast<SidebarPreviewLayerEntry&>(*sidebar).getLayer();
+    }
+}
 
 PreviewJob::~PreviewJob() { this->sidebarPreview = nullptr; }
 
@@ -55,34 +62,37 @@ void PreviewJob::drawPage() {
     ConstPageRef page = this->sidebarPreview->page;
     Document* doc = this->sidebarPreview->sidebar->getControl()->getDocument();
     DocumentView view;
-    view.setPdfCache(this->sidebarPreview->sidebar->getCache());
-    PreviewRenderType type = this->sidebarPreview->getRenderType();
-    Layer::Index layer = 0;
+    const auto pdfCache = this->sidebarPreview->sidebar->getCache();
+    view.setPdfCache(pdfCache.get());
 
-    doc->lock_shared();
+    auto flags = xoj::view::BACKGROUND_SHOW_ALL;
+    if (renderType == RENDER_TYPE_PAGE_LAYER && layer != 0) {
+        flags = xoj::view::BACKGROUND_FORCE_PAINT_BACKGROUND_COLOR_ONLY;
+    } else if (renderType != RENDER_TYPE_PAGE_PREVIEW) {
+        flags.forceVisible = xoj::view::FORCE_VISIBLE;
+    }
+    flags = view.drawPdfBackgroundUnlocked(doc, page, cr.get(), flags);
 
-    // getLayer is not defined for page preview
-    if (type != RENDER_TYPE_PAGE_PREVIEW) {
-        layer = (dynamic_cast<SidebarPreviewLayerEntry*>(this->sidebarPreview))->getLayer();
+    std::shared_lock lock(*doc);
+
+    if (renderType != RENDER_TYPE_PAGE_PREVIEW && layer > page->getLayerCount()) {
+        // The layer was deleted while this job was waiting: so will be the preview
+        return;
     }
 
     auto context = xoj::view::Context::createDefault(cr.get());
 
-    switch (type) {
+    switch (renderType) {
         case RENDER_TYPE_PAGE_PREVIEW:
             // render all layers
-            view.drawPage(page, cr.get(), true);
+            view.drawPage(page, cr.get(), true, flags);
             break;
 
         case RENDER_TYPE_PAGE_LAYER:
             // render single layer
             view.initDrawing(page, cr.get(), true);
-            if (layer == 0) {
-                auto flags = xoj::view::BACKGROUND_SHOW_ALL;
-                flags.forceVisible = xoj::view::FORCE_VISIBLE;
-                view.drawBackground(flags);
-            } else {
-                view.drawBackground(xoj::view::BACKGROUND_FORCE_PAINT_BACKGROUND_COLOR_ONLY);
+            view.drawBackground(flags);
+            if (layer != 0) {
                 const Layer* drawLayer = page->getLayersView()[layer - 1];
                 xoj::view::LayerView layerView(drawLayer);
                 layerView.draw(context);
@@ -93,8 +103,6 @@ void PreviewJob::drawPage() {
         case RENDER_TYPE_PAGE_LAYERSTACK: {
             // render all layers up to layer
             view.initDrawing(page, cr.get(), true);
-            auto flags = xoj::view::BACKGROUND_SHOW_ALL;
-            flags.forceVisible = xoj::view::FORCE_VISIBLE;
             view.drawBackground(flags);
             const auto layers = page->getLayersView();
             for (Layer::Index i = 0; i < layer; i++) {
@@ -109,8 +117,6 @@ void PreviewJob::drawPage() {
             // unknown type
             break;
     }
-
-    doc->unlock_shared();
 }
 
 void PreviewJob::clipToPage() {

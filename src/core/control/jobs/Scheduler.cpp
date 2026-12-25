@@ -1,11 +1,11 @@
 #include "Scheduler.h"
 
+#include <chrono>     // for microseconds
 #include <cinttypes>  // for PRId64
 #include <cstdint>    // for uint64_t
 
 #include "control/jobs/Job.h"  // for Job, JOB_TYPE_RENDER
 #include "util/Assert.h"       // for xoj_assert
-#include "util/glib_casts.h"   // for wrap_for_once_v
 
 #include "config-debug.h"  // for DEBUG_SCHEDULER
 
@@ -27,10 +27,6 @@ Scheduler::Scheduler() {
 
 Scheduler::~Scheduler() {
     SDEBUG("Destroy scheduler");
-
-    if (auto id = this->jobRenderThreadTimerId.exchange(0); id != 0) {
-        g_source_remove(id);
-    }
 
     stop();
 
@@ -110,108 +106,82 @@ auto Scheduler::getNextJobUnlocked(bool onlyNotRender, bool* hasRenderJobs) -> J
     return nullptr;
 }
 
-/**
- * Locks the complete scheduler
- */
-void Scheduler::lock() { this->schedulerMutex.lock(); }
+void Scheduler::lock() {
+    std::unique_lock lock{this->jobQueueMutex};
+    this->locked = true;
+    this->jobDoneCond.wait(lock, [this] { return !this->jobRunning; });
+}
 
-/**
- * Unlocks the complete scheduler
- */
-void Scheduler::unlock() { this->schedulerMutex.unlock(); }
-
-#define ZOOM_WAIT_US_TIMEOUT 300000  // 0.3s
-
-void Scheduler::blockRerenderZoom() { this->blockRenderZoomTime = g_get_monotonic_time() + ZOOM_WAIT_US_TIMEOUT; }
-
-void Scheduler::unblockRerenderZoom() {
-    this->blockRenderZoomTime = 0;
-
-    if (auto id = this->jobRenderThreadTimerId.exchange(0); id != 0) {
-        g_source_remove(id);
+void Scheduler::unlock() {
+    {
+        std::lock_guard lock{this->jobQueueMutex};
+        this->locked = false;
     }
-
     this->jobQueueCond.notify_all();
 }
 
-/**
- * If the Scheduler is blocking because we are zooming and there are only render jobs
- * we need to wakeup it later
- */
-auto Scheduler::jobRenderThreadTimer(Scheduler* scheduler) -> bool {
-    scheduler->jobRenderThreadTimerId = 0;
-    scheduler->blockRenderZoomTime = 0;
+#define ZOOM_WAIT_US_TIMEOUT 300000  // 0.3s
 
-    scheduler->jobQueueCond.notify_all();
+void Scheduler::blockRerenderZoom() {
+    std::lock_guard lock{this->jobQueueMutex};
+    this->blockRenderZoomTime = g_get_monotonic_time() + ZOOM_WAIT_US_TIMEOUT;
+}
 
-    return false;
+void Scheduler::unblockRerenderZoom() {
+    {
+        std::lock_guard lock{this->jobQueueMutex};
+        this->blockRenderZoomTime = 0;
+    }
+    this->jobQueueCond.notify_all();
 }
 
 auto Scheduler::jobThreadCallback(Scheduler* scheduler) -> gpointer {
+    // Everything the thread decides on is read under this lock and the lock is only released by waiting or to run a
+    // job, so no notification can get lost.
+    std::unique_lock lock{scheduler->jobQueueMutex};
+
     while (scheduler->threadRunning) {
-        // lock the whole scheduler
-        std::unique_lock schedulerLock{scheduler->schedulerMutex};
-        SDEBUG("Job Thread: Blocked scheduler.");
+        if (scheduler->locked) {
+            scheduler->jobQueueCond.wait(lock);
+            continue;
+        }
 
-        bool onlyNonRenderJobs = false;
-        gint64 diff = 1000;
+        gint64 zoomDelay = 0;
         if (scheduler->blockRenderZoomTime) {
-            SDEBUG("Zoom re-render blocking.");
-
-            diff = (scheduler->blockRenderZoomTime - g_get_monotonic_time()) / 1000;
-            if (diff <= 0) {
+            zoomDelay = scheduler->blockRenderZoomTime - g_get_monotonic_time();
+            if (zoomDelay <= 0) {
                 scheduler->blockRenderZoomTime = 0;
                 SDEBUG("Ended zoom re-render blocking.");
+            }
+        }
+        const bool onlyNonRenderJobs = zoomDelay > 0;
+
+        bool hasRenderJobs = false;
+        Job* job = scheduler->getNextJobUnlocked(onlyNonRenderJobs, &hasRenderJobs);
+        SDEBUG("get job: %" PRId64, (uint64_t)job);
+
+        if (job == nullptr) {
+            if (hasRenderJobs) {
+                scheduler->jobQueueCond.wait_for(lock, std::chrono::microseconds(zoomDelay));
             } else {
-                onlyNonRenderJobs = true;
-                SDEBUG("Rendering blocked: Only running non-rendering jobs.");
+                scheduler->jobQueueCond.wait(lock);
             }
+            continue;
         }
 
-        Job* job;
-        std::unique_lock runningLock{scheduler->jobRunningMutex, std::defer_lock};
+        // Set before releasing the queue: otherwise removeSource() could return while this job is about to start
+        scheduler->jobRunning = true;
+        scheduler->runningSource = job->getSource();
+        lock.unlock();
 
-        {
-            std::unique_lock jobLock{scheduler->jobQueueMutex};
-            SDEBUG("Job Thread: Locked job queue.");
+        SDEBUG("do job: %" PRId64, (uint64_t)job);
+        job->execute();
+        job->unref();
 
-            bool hasOnlyRenderJobs = false;
-            job = scheduler->getNextJobUnlocked(onlyNonRenderJobs, &hasOnlyRenderJobs);
-            if (job != nullptr) {
-                hasOnlyRenderJobs = false;
-            }
-
-            SDEBUG("get job: %" PRId64, (uint64_t)job);
-
-            if (job == nullptr) {
-                // unlock the whole scheduler
-                schedulerLock.unlock();
-
-                if (hasOnlyRenderJobs) {
-                    if (auto id = scheduler->jobRenderThreadTimerId.exchange(g_timeout_add(
-                                static_cast<guint>(diff), xoj::util::wrap_for_once_v<jobRenderThreadTimer>, scheduler));
-                        id != 0) {
-                        g_source_remove(id);
-                    }
-                }
-
-                if (scheduler->threadRunning) {
-                    scheduler->jobQueueCond.wait(jobLock);
-                }
-                continue;
-            }
-
-            // Lock before releasing the queue: otherwise finishTask() could return while this job is about to start
-            runningLock.lock();
-        }
-
-        // Run the job.
-        {
-            SDEBUG("do job: %" PRId64, (uint64_t)job);
-            job->execute();
-            job->unref();
-            runningLock.unlock();
-        }
+        lock.lock();
+        scheduler->jobRunning = false;
+        scheduler->runningSource = nullptr;
+        scheduler->jobDoneCond.notify_all();
 
         SDEBUG("next");
     }

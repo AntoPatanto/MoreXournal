@@ -70,9 +70,9 @@ auto Document::freeTreeContentEntry(GtkTreeModel* treeModel, GtkTreePath* path, 
 void Document::lock() { this->documentLock.lock(); }
 void Document::unlock() { this->documentLock.unlock(); }
 auto Document::try_lock() -> bool { return this->documentLock.try_lock(); }
-void Document::lock_shared() { this->documentLock.lock_shared(); }
-void Document::unlock_shared() { this->documentLock.unlock_shared(); }
-auto Document::try_lock_shared() -> bool { return this->documentLock.try_lock_shared(); }
+void Document::lock_shared() const { this->documentLock.lock_shared(); }
+void Document::unlock_shared() const { this->documentLock.unlock_shared(); }
+auto Document::try_lock_shared() const -> bool { return this->documentLock.try_lock_shared(); }
 
 void Document::clearDocument(bool destroy) {
     this->preview.reset();

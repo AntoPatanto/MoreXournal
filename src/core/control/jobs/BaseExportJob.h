@@ -28,15 +28,13 @@ protected:
 public:
     void afterRun() override;
 
-protected:
-    bool checkOverwriteBackgroundPDF(fs::path const& file) const;
-
     /**
-     * Test if the given path is valid
+     * Test if the given path is valid, and in particular if it is not the background PDF. Shows a message if it isn't.
+     * To be called from the UI thread, before creating the job.
      *
      * Returns true if the path is validated.
      */
-    bool testFilepath(const fs::path& file) const;
+    static bool testFilepath(Control* control, const fs::path& file);
 
 protected:
     fs::path filepath;

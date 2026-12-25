@@ -2075,10 +2075,25 @@ void Control::print() {
         bool& flag;
         explicit PrintGuard(bool& f): flag(f) { flag = true; }
         ~PrintGuard() { flag = false; }
-    } guard{this->isPrinting};
+    };
 
-    std::shared_lock<Document> lock(*this->doc);
-    PrintHandler::print(this->doc, getCurrentPageNo(), this->getGtkWindow());
+    // The pages are drawn from a nested main loop, in which the main window still receives events. Hence:
+    //  * the document can't be locked here: whatever needs the exclusive lock in that loop would wait forever.
+    //  * the application gets blocked, so that the pages don't change between the first one and the last one.
+    const bool wasBlocked = this->isBlocking;
+    block(_("Print"));
+    {
+        PrintGuard guard{this->isPrinting};
+        PrintHandler::print(this->doc, getCurrentPageNo(), this->getGtkWindow());
+    }
+    if (!wasBlocked) {
+        unblock();
+        this->win->getXournal()->requestFocus();
+    }
+
+    if (std::exchange(this->quitAfterPrinting, false)) {
+        quit();
+    }
 }
 
 auto Control::isBusy() const -> bool { return this->isBlocking || this->isPrinting; }
@@ -2222,7 +2237,7 @@ void Control::exportAsPdf() {
     auto suggestedPath = createExportFilePath(this->doc, this->settings);
 
     auto callback = [ctrl = this](std::optional<fs::path> out) {
-        if (out) {
+        if (out && BaseExportJob::testFilepath(ctrl, *out)) {
             auto* job = new PdfExportJob(ctrl, std::move(*out));
             ctrl->scheduler->addJob(job, JOB_PRIORITY_NONE);
             job->unref();
@@ -2261,7 +2276,7 @@ void Control::exportAs() {
                 xoj::SaveExportDialog::showExportFileDialog(
                         ctrl->getGtkWindow(), ctrl->settings, std::move(suggestedPath), filetype,
                         [ctrl, params = std::move(params)](std::optional<fs::path> p) mutable {
-                            if (p) {
+                            if (p && BaseExportJob::testFilepath(ctrl, *p)) {
                                 auto* job = new CustomExportJob(ctrl, std::move(p.value()), std::move(params));
                                 ctrl->getScheduler()->addJob(job, JOB_PRIORITY_NONE);
                                 job->unref();
@@ -2408,6 +2423,12 @@ auto Control::getFloatingElements() const -> FloatingElements {
 }
 
 void Control::quit(bool allowCancel) {
+    if (this->isPrinting && allowCancel) {
+        // The pages being printed are read from the document
+        this->quitAfterPrinting = true;
+        return;
+    }
+
     g_message("Quitting");
     auto afterClosed = [this, allowCancel](bool closed) {
         if (!closed) {

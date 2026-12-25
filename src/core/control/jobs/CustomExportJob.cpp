@@ -10,7 +10,6 @@
 #include "model/Document.h"                    // for Document
 #include "pdf/base/XojPdfExport.h"             // for XojPdfExport
 #include "pdf/base/XojPdfExportFactory.h"      // for XojPdfExportFactory
-#include "util/XojMsgBox.h"                    // for XojMsgBox
 #include "util/i18n.h"                         // for _, FS, _F
 
 #include "ImageExport.h"  // for ImageExport, EXPORT_GR...
@@ -49,9 +48,7 @@ void CustomExportJob::run() {
         doc->unlock_shared();
 
         if (!h.getErrorMessage().empty()) {
-            this->lastError = FS(_F("Save file error: {1}") % h.getErrorMessage());
-
-            callAfterRun();
+            this->errorMsg = FS(_F("Save file error: {1}") % h.getErrorMessage());
         }
     } else if (parameters->format == EXPORT_GRAPHICS_PDF) {
         // don't lock the page here for the whole flow, else we get a dead lock...
@@ -70,10 +67,8 @@ void CustomExportJob::run() {
     } else {
         exportGraphics();
     }
-}
 
-void CustomExportJob::afterRun() {
-    if (!this->lastError.empty()) {
-        XojMsgBox::showErrorToUser(control->getGtkWindow(), this->lastError);
+    if (!this->errorMsg.empty()) {
+        callAfterRun();  // Shows the error
     }
 }

@@ -3,6 +3,7 @@
 #include <algorithm>  // for copy, min
 #include <map>        // for map
 #include <memory>     // for __shared_ptr_access
+#include <shared_mutex>  // for shared_lock
 #include <sstream>    // for ostringstream, operator<<
 #include <stack>      // for stack
 #include <utility>    // for pair, make_pair
@@ -137,7 +138,12 @@ bool XojCairoPdfExport::endPdf() {
 }
 
 void XojCairoPdfExport::exportPage(size_t page, bool exportPdfBackground) {
+    // One page at a time: the user interface needs the document too
+    std::shared_lock lock(*doc);
     PageRef p = doc->getPage(page);
+    if (!p) {
+        return;
+    }
 
     cairo_pdf_surface_set_size(this->surface, p->getWidth(), p->getHeight());
 
