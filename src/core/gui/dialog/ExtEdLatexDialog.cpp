@@ -16,6 +16,7 @@
 #include "util/PathUtil.h"         // for readString
 #include "util/XojMsgBox.h"        // for XojMsgBox
 #include "util/i18n.h"             // for FS, _, _F, N_
+#include "util/raii/CStringWrapper.h"  // for OwnedCString
 #include "util/raii/GLibGuards.h"  // for GErrorGuard, GStrvGuard
 
 #include "AbstractLatexDialog.h"
@@ -107,9 +108,8 @@ void ExtEdLatexDialog::openEditor() {
         }
         editorCmd = maybeEditor;
     }
-    editorCmd += " '";
-    editorCmd += char_cast(tempf.u8string());
-    editorCmd += "'";
+    editorCmd += " ";
+    editorCmd += xoj::util::OwnedCString::assumeOwnership(g_shell_quote(char_cast(tempf.u8string().c_str()))).get();
 
     if (!g_shell_parse_argv(editorCmd.c_str(), nullptr, xoj::util::out_ptr(argv), xoj::util::out_ptr(err))) {
         XojMsgBox::showErrorToUser(getWindow(), FS(_F("Failed to parse external editor command: {1}") % err->message));
