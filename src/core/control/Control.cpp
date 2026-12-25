@@ -882,23 +882,22 @@ void Control::insertNewPage(size_t position, bool automatedInsertion) {
 
 void Control::appendNewPdfPages() {
     auto pageCount = this->doc->getPageCount();
-    // find last page with pdf background and get its pdf page number
-    auto currentPdfPageCount = [&]() {
-        for (size_t i = pageCount; i != 0; --i) {
-            if (auto page = doc->getPage(i - 1); page && page->getBackgroundType().isPdfPage()) {
-                return page->getPdfPageNr() + 1;
-            }
+    // find the highest pdf page number in use: the pages may have been reordered
+    size_t currentPdfPageCount = 0;
+    for (size_t i = 0; i < pageCount; ++i) {
+        if (auto page = doc->getPage(i); page && page->getBackgroundType().isPdfPage()) {
+            currentPdfPageCount = std::max(currentPdfPageCount, page->getPdfPageNr() + 1);
         }
-        return size_t{0U};
-    }();
+    }
 
+    // The pdf may be missing, or have fewer pages than when the document was written
     auto pdfPageCount = this->doc->getPdfPageCount();
-    auto insertCount = pdfPageCount - currentPdfPageCount;
-
-    if (insertCount == 0) {
+    if (pdfPageCount <= currentPdfPageCount) {
         string msg = FS(_F("No pdf pages available to append. You may need to reopen the document first."));
         XojMsgBox::showErrorToUser(getGtkWindow(), msg);
+        return;
     }
+    const auto insertCount = pdfPageCount - currentPdfPageCount;
     for (size_t i = 0; i != insertCount; ++i) {
 
         doc->lock_shared();
@@ -912,6 +911,7 @@ void Control::appendNewPdfPages() {
         } else {
             string msg = FS(_F("Unable to retrieve pdf page."));  // should not happen
             XojMsgBox::showErrorToUser(getGtkWindow(), msg);
+            return;  // the insertion positions below assume that no page is missing
         }
     }
 }
