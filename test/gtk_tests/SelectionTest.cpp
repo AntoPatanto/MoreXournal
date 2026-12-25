@@ -315,6 +315,27 @@ SELECTION_TEST(pastedElementsStayOnTop, 1) {
     EXPECT_EQ(app.elements(0), (Elements{a, pasted, b}));
 }
 
+SELECTION_TEST(undoingAMoveToAnotherPageRestoresTheOrder, 2) {
+    const Stroke* a = app.addRect(0, 100, 600);
+    const Stroke* b = app.addRect(0, 120, 610);
+    app.select(0, a);
+    const double zoom = app.xournal()->getZoom();
+    const auto offset =
+            app.xournal()->getViewFor(1)->getPixelPosition() - app.xournal()->getViewFor(0)->getPixelPosition();
+    app.drag(CURSOR_SELECTION_MOVE, {110, 610}, P(110 + offset.x / zoom, 110 + offset.y / zoom));
+    app.deselect();
+    ASSERT_EQ(app.elements(1), Elements{a});
+    expectPoint(a, 0, 100, 100);
+
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0), (Elements{a, b}));
+    expectPoint(a, 0, 100, 600);
+    app.redo();
+    app.deselect();
+    EXPECT_EQ(app.elements(1), Elements{a});
+}
+
 SELECTION_TEST(undoAfterRotatingAPastedSelectionKeepsItsRotation, 1) {
     const Stroke* s = app.addRect(0, 200, 200, 100, 40);
     app.select(0, s);
@@ -606,4 +627,23 @@ SELECTION_TEST(undoOfErasingStrokesRestoresTheOrder, 1) {
     EXPECT_EQ(app.elements(0), Elements{b});
     app.undo();
     EXPECT_EQ(app.elements(0), (Elements{a, b, c, d}));
+}
+
+SELECTION_TEST(undoOfATextEditRestoresTheOrder, 1) {
+    const Text* t = app.addText(0, 100, 100, "Some text");
+    const Stroke* s = app.addRect(0, 90, 90);
+    app.control->selectTool(TOOL_TEXT);
+    Pen(app).stroke(INPUT_DEVICE_PEN, 0, {105, 105}, {105, 105});
+    ASSERT_TRUE(t->isInEditing());
+    EXPECT_FALSE(t->cloneText()->isInEditing());
+    app.control->clearSelectionEndText();
+    const auto edited = app.elements(0);
+    ASSERT_EQ(edited.size(), 2U);
+    ASSERT_NE(edited.back(), t);
+    app.undo();
+    EXPECT_EQ(app.elements(0), (Elements{t, s}));
+    app.redo();
+    EXPECT_EQ(app.elements(0), edited);
+    app.undo();
+    EXPECT_EQ(app.elements(0), (Elements{t, s}));
 }

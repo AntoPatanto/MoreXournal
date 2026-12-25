@@ -14,18 +14,22 @@
 #include <string>  // for string
 #include <vector>  // for vector
 
+#include "model/Element.h"  // for Element, Element::Index
 #include "model/PageRef.h"  // for PageRef
 
 #include "UndoAction.h"  // for UndoAction
 
 class Layer;
 class Control;
-class Element;
 
 class MoveUndoAction: public UndoAction {
 public:
+    /**
+     * @param positions The indices of the elements in their layer, in ascending order. Only used if the elements change
+     * layer: without them, the elements are put on top.
+     */
     MoveUndoAction(Layer* sourceLayer, const PageRef& sourcePage, std::vector<Element*> selected, double mx, double my,
-                   Layer* targetLayer, PageRef targetPage);
+                   Layer* targetLayer, PageRef targetPage, std::vector<Element::Index> positions = {});
     ~MoveUndoAction() override;
 
 public:
@@ -35,12 +39,13 @@ public:
     std::string getText() override;
 
 private:
-    void switchLayer(std::vector<Element*>* entries, Layer* oldLayer, Layer* newLayer);
+    void switchLayer(Layer* oldLayer, Layer* newLayer);
     void repaint();
     void move();
 
 private:
     std::vector<Element*> elements;
+    std::vector<Element::Index> positions;
     PageRef targetPage;
 
     Layer* sourceLayer = nullptr;

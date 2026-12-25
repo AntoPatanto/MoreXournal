@@ -445,8 +445,12 @@ void EditSelectionContents::updateContent(Rectangle<double> bounds, Rectangle<do
     bool scale = (bounds.width != this->lastBounds.width || bounds.height != this->lastBounds.height);
 
     if (type == CURSOR_SELECTION_MOVE && move) {
+        std::vector<Element::Index> positions;
+        positions.reserve(this->insertionOrder.size());
+        std::transform(this->insertionOrder.begin(), this->insertionOrder.end(), std::back_inserter(positions),
+                       [](auto const& p) { return p.pos; });
         undo->addUndoAction(std::make_unique<MoveUndoAction>(this->sourceLayer, this->sourcePage, this->selected, mx,
-                                                             my, layer, targetPage));
+                                                             my, layer, targetPage, std::move(positions)));
     } else if (type == CURSOR_SELECTION_ROTATE && rotate) {
         undo->addUndoAction(std::make_unique<RotateUndoAction>(
                 this->sourcePage, &this->selected, snappedBounds.x + snappedBounds.width / 2,
