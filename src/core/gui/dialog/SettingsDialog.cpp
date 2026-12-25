@@ -23,6 +23,7 @@
 #include "util/Color.h"
 #include "util/GtkUtil.h"
 #include "util/PathUtil.h"
+#include "util/PlaceholderString.h"
 #include "util/Util.h"
 #include "util/XojMsgBox.h"
 #include "util/gtk4_helper.h"
@@ -56,6 +57,27 @@ void addCssClass(GtkWidget* widget, const char* cssClass) {
 
 void removeCssClass(GtkWidget* widget, const char* cssClass) {
     gtk_style_context_remove_class(gtk_widget_get_style_context(widget), cssClass);
+}
+
+void ignoreScrollEventsOnControls(GtkWidget* widget) {
+    if (GTK_IS_SPIN_BUTTON(widget) || GTK_IS_COMBO_BOX(widget) || GTK_IS_SCALE(widget)) {
+        static constexpr const char* GUARD_KEY = "mx-ignore-wheel-scroll";
+        if (!g_object_get_data(G_OBJECT(widget), GUARD_KEY)) {
+            g_object_set_data(G_OBJECT(widget), GUARD_KEY, GINT_TO_POINTER(1));
+            g_signal_connect(widget, "scroll-event",
+                             G_CALLBACK(+[](GtkWidget* w, GdkEventScroll*, gpointer) -> gboolean {
+                                 g_signal_stop_emission_by_name(w, "scroll-event");
+                                 return FALSE;
+                             }),
+                             nullptr);
+        }
+        return;
+    }
+    if (GTK_IS_CONTAINER(widget)) {
+        gtk_container_forall(
+                GTK_CONTAINER(widget), +[](GtkWidget* child, gpointer) { ignoreScrollEventsOnControls(child); },
+                nullptr);
+    }
 }
 
 void capSettingsDialogDefaultSize(GtkWindow* dialog, GtkWindow* parent) {
@@ -223,6 +245,8 @@ SettingsDialog::SettingsDialog(GladeSearchpath* gladeSearchPath, Settings* setti
     languageConfig = std::make_unique<LanguageConfigGui>(GTK_BOX(getWidget("hboxLanguageSelect")), settings);
     deviceTestingArea = std::make_unique<DeviceTestingArea>(gladeSearchPath,
                                                             GTK_BOX(getWidget("hboxInputDeviceClasses")), settings);
+
+    ignoreScrollEventsOnControls(GTK_WIDGET(this->contentStack));
 
     capSettingsDialogDefaultSize(this->window.get(), this->control ? this->control->getGtkWindow() : nullptr);
 
@@ -3198,15 +3222,19 @@ void SettingsDialog::setAudioRecordingFolder(fs::path folder) {
         gtk_widget_set_tooltip_text(btn, _("Folder not set - Select a folder to enable recording"));
         audioRecordingsFolder.clear();
     } else {
-        if (!fs::is_directory(folder)) {
-            g_warning("SettingsDialog::setAudioRecordingFolder(): provided path is not a directory: %s",
-                      char_cast(folder.u8string().c_str()));
-            return;
-        }
+        std::error_code ec;
+        const bool available = fs::is_directory(folder, ec) && !ec;
         auto name = folder.filename().u8string();
-        gtk_button_set_label(GTK_BUTTON(btn),
-                             name.empty() ? char_cast(folder.u8string().c_str()) : char_cast(name.c_str()));
-        gtk_widget_set_tooltip_text(btn, char_cast(folder.u8string().c_str()));
+        const auto fullPath = folder.u8string();
+        gtk_button_set_label(GTK_BUTTON(btn), name.empty() ? char_cast(fullPath.c_str()) : char_cast(name.c_str()));
+        if (available) {
+            gtk_widget_set_tooltip_text(btn, char_cast(fullPath.c_str()));
+        } else {
+            g_warning("SettingsDialog::setAudioRecordingFolder(): folder is not currently available: %s",
+                      char_cast(fullPath.c_str()));
+            const auto tip = FS(_F("{1} (not available)") % fullPath);
+            gtk_widget_set_tooltip_text(btn, tip.c_str());
+        }
         audioRecordingsFolder = std::move(folder);
     }
 }

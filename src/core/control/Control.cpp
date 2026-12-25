@@ -1382,6 +1382,7 @@ void Control::showSettings() {
         int horizontalSpaceAmountRight;
         int horizontalSpaceAmountLeft;
         bool unlimitedScrolling;
+        int pairsOffset;
         StylusCursorType stylusCursorType;
         EraserVisibility eraserVisibility;
         bool highlightPosition;
@@ -1397,6 +1398,7 @@ void Control::showSettings() {
             settings->getAddHorizontalSpaceAmountRight(),
             settings->getAddHorizontalSpaceAmountLeft(),
             settings->getUnlimitedScrolling(),
+            settings->getPairsOffset(),
             settings->getStylusCursorType(),
             settings->getEraserVisibility(),
             settings->isHighlightPosition(),
@@ -1457,6 +1459,11 @@ void Control::showSettings() {
 
                     xournal->layoutPages();
                     win->getLayout()->scrollRelative(xChange, yChange);
+                }
+
+                if (settingsBeforeDialog.pairsOffset != settings->getPairsOffset()) {
+                    ctrl->setPairsOffset(settings->getPairsOffset());
+                    ctrl->getActionDatabase()->setActionState(Action::PAIRED_PAGES_OFFSET, settings->getPairsOffset());
                 }
 
                 if (settingsBeforeDialog.stylusCursorType != settings->getStylusCursorType() ||
