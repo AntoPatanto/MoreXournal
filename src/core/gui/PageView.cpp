@@ -893,6 +893,9 @@ void XojPageView::rerenderPage(bool sizeChanged) {
         this->rerenderComplete = true;
         this->sizeChanged |= sizeChanged;
     }
+    if (this->search) {
+        this->search->contentChanged();
+    }
     this->xournal->getControl()->getScheduler()->addRerenderPage(this, this->visible || this->selected);
 }
 
@@ -961,6 +964,10 @@ auto XojPageView::toWidgetCoordinates(const xoj::util::Rectangle<double>& r) con
 
 void XojPageView::rerenderRect(double x, double y, double width, double height) {
     auto rect = Rectangle<double>{x, y, width, height};
+
+    if (this->search) {
+        this->search->contentChanged();
+    }
 
     this->repaintRectMutex.lock();
 
@@ -1163,6 +1170,10 @@ auto XojPageView::paintPage(cairo_t* cr, GdkRectangle* rect) -> bool {
         this->buffer.paintTo(cr);
     }  // Restore the state of cr and then release the mutex
        // restoring the state of cr ensures this->buffer.surface is not longer referenced as the source in cr.
+
+    if (this->search) {
+        this->search->refresh();  // Do not mark a text that has been changed or deleted
+    }
 
     /**
      * All the overlay painters below follow the assumption:
