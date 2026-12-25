@@ -723,6 +723,17 @@ TEST(McpToolsValidationTest, busyGuardBlocksAllTools) {
     EXPECT_FALSE(checkToolPreconditions(false, "get_document_info", false).has_value());
     EXPECT_FALSE(checkToolPreconditions(false, "add_text", true).has_value());
 
+    // Tools that move the view wait for the user to stop writing, the others don't disturb
+    for (const char* tool: {"add_page", "go_to_page"}) {
+        auto blocked = checkToolPreconditions(false, tool, true, true);
+        ASSERT_TRUE(blocked.has_value());
+        EXPECT_TRUE(blocked->isError);
+        EXPECT_EQ(blocked->content[0]["text"], WRITING_ERROR);
+        EXPECT_FALSE(checkToolPreconditions(false, tool, true, false).has_value());
+    }
+    EXPECT_FALSE(checkToolPreconditions(false, "add_text", true, true).has_value());
+    EXPECT_FALSE(checkToolPreconditions(false, "get_page_content", true, true).has_value());
+
     auto editsOff = checkToolPreconditions(false, "add_text", false);
     ASSERT_TRUE(editsOff.has_value());
     EXPECT_TRUE(editsOff->isError);

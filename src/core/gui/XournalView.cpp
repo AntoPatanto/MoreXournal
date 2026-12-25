@@ -661,6 +661,10 @@ auto XournalView::getTextEditor() const -> TextEditor* {
     return nullptr;
 }
 
+auto XournalView::isUserWriting() const -> bool {
+    return this->getTextEditor() != nullptr || GTK_XOURNAL(this->widget)->input->isInputRunning();
+}
+
 auto XournalView::getCache() const -> PdfCache* { return this->cache.get(); }
 
 void XournalView::pageInserted(size_t page) {

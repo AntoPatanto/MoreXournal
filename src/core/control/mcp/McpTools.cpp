@@ -1251,12 +1251,18 @@ auto isWriteTool(std::string_view toolName) -> bool {
            toolName == "go_to_page";
 }
 
-auto checkToolPreconditions(bool isBusy, std::string_view toolName, bool allowEdits) -> std::optional<ToolCallResult> {
+auto movesView(std::string_view toolName) -> bool { return toolName == "add_page" || toolName == "go_to_page"; }
+
+auto checkToolPreconditions(bool isBusy, std::string_view toolName, bool allowEdits, bool isUserWriting)
+        -> std::optional<ToolCallResult> {
     if (isBusy) {
         return ToolCallResult::text(std::string(BUSY_ERROR), true);
     }
     if (isWriteTool(toolName) && !allowEdits) {
         return ToolCallResult::text(std::string(EDITS_DISABLED_ERROR), true);
+    }
+    if (isUserWriting && movesView(toolName)) {
+        return ToolCallResult::text(std::string(WRITING_ERROR), true);
     }
     return std::nullopt;
 }
@@ -1267,7 +1273,10 @@ auto executeMcpToolOnMainThread(Control* control, const std::string& toolName, c
         return ToolCallResult::text("MoreXournal controller is unavailable", true);
     }
 
-    if (auto blocked = checkToolPreconditions(control->isBusy(), toolName, allowEdits); blocked.has_value()) {
+    const MainWindow* win = control->getWindow();
+    const bool isUserWriting = win && win->getXournal() && win->getXournal()->isUserWriting();
+    if (auto blocked = checkToolPreconditions(control->isBusy(), toolName, allowEdits, isUserWriting);
+        blocked.has_value()) {
         return std::move(*blocked);
     }
 

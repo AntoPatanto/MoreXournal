@@ -199,6 +199,16 @@ MCP_TEST(aNewTextIsSeenWhileItIsTyped) {
     const std::string typed = app.image();
     EXPECT_NE(typed, empty);
 
+    // The tools that move the page would close the text
+    for (const auto& [tool, args]:
+         std::vector<std::pair<const char*, json>>{{"add_page", {{"after", 0}}}, {"go_to_page", {{"page", 1}}}}) {
+        const auto res = app.call(tool, args);
+        EXPECT_TRUE(res.isError);
+        EXPECT_EQ(messageOf(res), WRITING_ERROR);
+    }
+    EXPECT_EQ(app.control->getDocument()->getPageCount(), 1U);
+    EXPECT_EQ(app.xournal()->getTextEditor(), editor);
+
     app.xournal()->endTextAllPages();
     EXPECT_EQ(app.image(), typed);
     EXPECT_FALSE(app.read("get_page_content")["layers"][0]["texts"][0].contains("being_edited"));
