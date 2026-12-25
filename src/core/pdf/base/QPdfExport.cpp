@@ -14,6 +14,7 @@
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFAcroFormDocumentHelper.hh>
 #include <qpdf/QPDFPageDocumentHelper.hh>
+#include <qpdf/QPDFPageLabelDocumentHelper.hh>
 #include <qpdf/QPDFPageObjectHelper.hh>
 #include <qpdf/QPDFWriter.hh>
 
@@ -31,6 +32,62 @@ QPdfExport::QPdfExport(const Document* doc, ProgressListener* progressListener):
 
 QPdfExport::~QPdfExport() = default;
 
+static void updatePageLabels(QPDF& background, size_t originalPageCount,
+                             const std::vector<HybridPdfExport::OutputPageInfo>& outputPageInfos) {
+    QPDFPageLabelDocumentHelper labelHelper(background);
+    if (!labelHelper.hasPageLabels()) {
+        return;
+    }
+
+    // Keep the original /PageLabels tree untouched when output pages match the original order.
+    bool isIdentity = outputPageInfos.size() == originalPageCount;
+    if (isIdentity) {
+        for (size_t i = 0; i < originalPageCount; ++i) {
+            if (outputPageInfos[i].pdfBackgroundPageNumber != i) {
+                isIdentity = false;
+                break;
+            }
+        }
+    }
+    if (isIdentity) {
+        return;
+    }
+
+    bool hasAnyPdfPage = std::any_of(outputPageInfos.begin(), outputPageInfos.end(),
+                                     [](const auto& info) { return info.pdfBackgroundPageNumber != npos; });
+    if (!hasAnyPdfPage) {
+        background.getRoot().removeKey("/PageLabels");
+        return;
+    }
+
+    std::vector<QPDFObjectHandle> newLabels;
+    size_t i = 0;
+    while (i < outputPageInfos.size()) {
+        const size_t bgStart = outputPageInfos[i].pdfBackgroundPageNumber;
+        if (bgStart == npos) {
+            // Give inserted non-PDF pages an empty label entry so following PDF pages keep their labels.
+            newLabels.push_back(QPDFObjectHandle::newInteger(as_signed(i)));
+            newLabels.push_back(QPDFPageLabelDocumentHelper::pageLabelDict(pl_none, 1, ""));
+            while (i < outputPageInfos.size() && outputPageInfos[i].pdfBackgroundPageNumber == npos) {
+                ++i;
+            }
+        } else {
+            const size_t runStart = i;
+            size_t bgEnd = bgStart;
+            ++i;
+            while (i < outputPageInfos.size() && outputPageInfos[i].pdfBackgroundPageNumber == bgEnd + 1) {
+                bgEnd = outputPageInfos[i].pdfBackgroundPageNumber;
+                ++i;
+            }
+            labelHelper.getLabelsForPageRange(as_signed(bgStart), as_signed(bgEnd), as_signed(runStart), newLabels);
+        }
+    }
+
+    QPDFObjectHandle pageLabels = QPDFObjectHandle::newDictionary();
+    pageLabels.replaceKey("/Nums", QPDFObjectHandle::newArray(newLabels));
+    background.getRoot().replaceKey("/PageLabels", background.makeIndirectObject(pageLabels));
+}
+
 static void reorderBackgrounds(QPDF& background, const std::vector<HybridPdfExport::OutputPageInfo>& outputPageInfos) {
     auto pageHelper = QPDFPageDocumentHelper(background);
     // We may need to shuffle the pages around: Remember the original pages addresses.
@@ -38,6 +95,7 @@ static void reorderBackgrounds(QPDF& background, const std::vector<HybridPdfExpo
     auto count = backgroundPages.size();
     // Count occurrences of background pages: the user might have duplicated or removed pages
     auto occurrences = HybridPdfExport::countOccurrences(count, outputPageInfos);
+    updatePageLabels(background, count, outputPageInfos);
 
     size_t nbValidPages = 0;
     std::optional<QPDFPageObjectHelper> lastPageSet;
