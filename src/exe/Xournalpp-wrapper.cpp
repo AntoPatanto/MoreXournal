@@ -43,8 +43,9 @@
 
 static constexpr const char* UI_RESOURCE = "/org/xournalpp/wrapper/ui/crashDialog.glade";
 
-// See CrashHandler::emergencySave()
+// See emergencySave() in CrashHandler.cpp
 static constexpr const char* EMERGENCY_SAVE_MSG_REGEX = "Successfully saved document to \"(.*)\"";
+static constexpr const char* NOTHING_TO_SAVE_MSG = "There are no unsaved changes to recover";
 
 static auto escape(const std::string& str) {
     return xoj::util::OwnedCString::assumeOwnership(g_uri_escape_string(str.c_str(), nullptr, true));
@@ -92,7 +93,9 @@ static void activate(GtkApplication* app, std::string* str) {
     auto* entry = GTK_ENTRY(gtk_builder_get_object(builder.get(), "entryPathEmergencySave"));
     std::smatch res;
     std::regex_search(*str, res, std::regex(EMERGENCY_SAVE_MSG_REGEX));
-    if (res.empty()) {
+    if (str->find(NOTHING_TO_SAVE_MSG) != std::string::npos) {
+        gtk_editable_set_text(GTK_EDITABLE(entry), "All changes were already saved");
+    } else if (res.empty()) {
         gtk_editable_set_text(GTK_EDITABLE(entry), "FAILED");
         gtk_widget_add_css_class(GTK_WIDGET(entry), "error");
     } else {

@@ -156,9 +156,6 @@ Control::Control(GApplication* gtkApp, GladeSearchpath* gladeSearchPath): gtkApp
 
     this->doc = new Document(this);
 
-    // for crashhandling
-    setEmergencyDocument(this->doc);
-
 
     this->zoom = new ZoomControl();
 
@@ -178,9 +175,12 @@ Control::Control(GApplication* gtkApp, GladeSearchpath* gladeSearchPath): gtkApp
 
     this->pluginController = new PluginController(this);
     this->pluginController->registerToolbar();
+
+    setEmergencyControl(this);
 }
 
 Control::~Control() {
+    setEmergencyControl(nullptr);
     if (this->mcpServer) {
         this->mcpServer->stop();
         this->mcpServer.reset();
@@ -205,7 +205,6 @@ Control::~Control() {
     delete this->sidebar;
     this->sidebar = nullptr;
 
-    setEmergencyDocument(nullptr);
     delete this->doc;
     this->doc = nullptr;
     delete this->searchBar;
@@ -1569,8 +1568,6 @@ void Control::replaceDocument(std::unique_ptr<Document> doc, int scrollToPage) {
     *this->doc = *doc;  // This calls fireDocumentChanged(DOCUMENT_CHANGE_COMPLETE). No need to fire it again
     this->doc->unlock();
 
-    setEmergencyDocument(this->doc);
-
     // Set folder as last save path, so the next save will be at the current document location
     // This is important because of the new .xopp format, where Xournal .xoj handled as import,
     // not as file to load
@@ -2266,7 +2263,28 @@ void Control::documentSaved(uint64_t undoState) {
     this->doc->unlock_shared();
 
     this->undoRedo->documentSaved(undoState);
+    this->deleteRecoveryFile();
     RecentManager::addRecentFileFilename(filepath);
+}
+
+void Control::documentRecovered(fs::path file) {
+    this->doc->lock();
+    this->doc->setFilepath({});
+    this->doc->unlock();
+    this->recoveryFile = std::move(file);
+    this->undoRedo->documentRecovered();
+}
+
+void Control::deleteRecoveryFile() {
+    if (this->recoveryFile.empty()) {
+        return;
+    }
+    try {
+        SaveHandler::removeWithAttachments(this->recoveryFile);
+    } catch (const fs::filesystem_error& e) {
+        g_warning("Could not delete the recovery file: %s", e.what());
+    }
+    this->recoveryFile.clear();
 }
 
 auto Control::getFloatingElements() const -> FloatingElements {
@@ -2383,6 +2401,8 @@ void Control::closeDocument() {
     clearSelectionEndText();
     this->undoRedo->clearContents();
     ++this->documentSession;
+    // The recovered document was saved or discarded
+    this->deleteRecoveryFile();
 
     this->scheduler->removeAllJobs();
     this->scheduler->finishTask();  // Finish current task. Must be called to finish pending saves.

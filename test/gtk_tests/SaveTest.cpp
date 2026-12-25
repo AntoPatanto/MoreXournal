@@ -14,6 +14,7 @@
 #include <gtk/gtk.h>
 
 #include "control/Control.h"
+#include "control/CrashHandler.h"
 #include "control/RecentManager.h"
 #include "control/ToolHandler.h"
 #include "control/jobs/XournalScheduler.h"
@@ -329,6 +330,35 @@ SAVE_TEST(failedAutosaveIsTriedAgain) {
     app.control->autosave();
     ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
     EXPECT_EQ(strokesIn(app.dir / "missing" / ".a.autosave.xopp"), Xs{10});
+}
+
+SAVE_TEST(recoveredDocumentIsUnsavedAndItsFileIsKept) {
+    const auto recovery = app.dir / "emergencysave-1-2.xopp";
+    app.setPath(recovery);
+    app.draw(10);
+    ASSERT_TRUE(app.save());
+
+    app.control->openFileWithoutSavingTheCurrentDocument(recovery, false, -1, [&](bool ok) {
+        ASSERT_TRUE(ok);
+        app.control->documentRecovered(recovery);
+    });
+    EXPECT_TRUE(app.changed());
+    EXPECT_TRUE(app.doc()->getFilepath().empty());
+    EXPECT_TRUE(fs::exists(recovery));
+
+    // If the application crashes again, the file has the new state, with what is selected at the moment
+    const Stroke* selected = app.draw(20);
+    app.window->getXournal()->setSelection(SelectionFactory::createFromElementOnActiveLayer(
+                                                   app.control.get(), app.doc()->getPage(0), app.view(), selected)
+                                                   .release());
+    emergencySave();
+    EXPECT_EQ(strokesIn(recovery), (Xs{10, 20}));
+
+    app.setPath(app.dir / "a.xopp");
+    EXPECT_TRUE(app.save());
+    EXPECT_FALSE(app.changed());
+    EXPECT_FALSE(fs::exists(recovery));
+    EXPECT_EQ(strokesIn(app.dir / "a.xopp"), (Xs{10, 20}));
 }
 
 SAVE_TEST(elementsMovedByTheVerticalSpaceToolAreAutosaved) {

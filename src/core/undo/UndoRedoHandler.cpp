@@ -87,6 +87,8 @@ void UndoRedoHandler::clearContents() {
     this->savedState = 0;
     this->autosavedState = 0;
     this->oldestState = 0;
+    this->neverSaved = false;
+    this->neverAutosaved = false;
 
     printContents();
 }
@@ -229,10 +231,24 @@ auto UndoRedoHandler::currentState() -> uint64_t {
     return canUndo() ? (*stack.prev(stack.head))->getId() : this->oldestState;
 }
 
-auto UndoRedoHandler::isChanged() -> bool { return this->savedState != currentState(); }
+auto UndoRedoHandler::isChanged() -> bool { return this->neverSaved || this->savedState != currentState(); }
 
-auto UndoRedoHandler::isChangedAutosave() -> bool { return this->autosavedState != currentState(); }
+auto UndoRedoHandler::isChangedAutosave() -> bool {
+    return this->neverAutosaved || this->autosavedState != currentState();
+}
 
-void UndoRedoHandler::documentAutosaved(uint64_t state) { this->autosavedState = state; }
+void UndoRedoHandler::documentAutosaved(uint64_t state) {
+    this->autosavedState = state;
+    this->neverAutosaved = false;
+}
 
-void UndoRedoHandler::documentSaved(uint64_t state) { this->savedState = state; }
+void UndoRedoHandler::documentSaved(uint64_t state) {
+    this->savedState = state;
+    this->neverSaved = false;
+}
+
+void UndoRedoHandler::documentRecovered() {
+    this->neverSaved = true;
+    this->neverAutosaved = true;
+    fireUpdateUndoRedoButtons({});
+}

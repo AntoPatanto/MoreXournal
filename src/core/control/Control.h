@@ -140,6 +140,14 @@ public:
      */
     void documentSaved(uint64_t undoState);
 
+    /**
+     * To be called when the current document was loaded from a recovery file: it counts as unsaved, and the file is
+     * kept until the document is saved or discarded.
+     */
+    void documentRecovered(fs::path file);
+    /// The recovery file of the current document, if any
+    const fs::path& getRecoveryFile() const { return recoveryFile; }
+
     /// Whether the document is being written to its file. It can be edited in the meantime.
     bool isSavingDocument() const { return isSaving; }
 
@@ -459,6 +467,8 @@ private:
      */
     void closeDocument();
 
+    void deleteRecoveryFile();
+
     /**
      * Forcibly replaces the opened document.
      * WARNING: Be sure the active document has been saved (or discarded) before calling replaceDocument()
@@ -558,6 +568,8 @@ private:
     fs::path lastAutosaveFilename;
     bool isAutosaving = false;
     bool autosaveFailed = false;
+
+    fs::path recoveryFile;
 
     bool isSaving = false;
     /// To be called once the running save is finished. The parameter tells whether it worked.

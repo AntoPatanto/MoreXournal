@@ -60,7 +60,8 @@ public:
     /// @param state The state that was written, which may be older than the current one
     void documentAutosaved(uint64_t state);
     void documentSaved(uint64_t state);
-
+    /// The document exists nowhere but in a recovery file: it counts as changed, whatever is undone, until it is saved
+    void documentRecovered();
 
 private:
     void clearRedo();
@@ -91,6 +92,8 @@ private:
     uint64_t autosavedState = 0;
     /// State of the document when everything that can be undone is undone: the last action dropped by a full stack
     uint64_t oldestState = 0;
+    bool neverSaved = false;
+    bool neverAutosaved = false;
 
     std::vector<UndoRedoListener*> listener;
 

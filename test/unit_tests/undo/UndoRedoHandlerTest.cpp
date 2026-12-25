@@ -51,3 +51,27 @@ TEST(UndoRedoHandler, undoingEverythingInANewDocumentLeavesItUnchanged) {
     handler.undo();
     EXPECT_FALSE(handler.isChanged());
 }
+
+TEST(UndoRedoHandler, recoveredDocumentIsUnsavedUntilItIsSaved) {
+    UndoRedoHandler handler(nullptr);
+    handler.documentRecovered();
+    EXPECT_TRUE(handler.isChanged());
+    EXPECT_TRUE(handler.isChangedAutosave());
+    EXPECT_FALSE(handler.canUndo());
+
+    act(handler);
+    handler.undo();
+    EXPECT_TRUE(handler.isChanged());
+
+    // An autosave is not a save
+    handler.documentAutosaved(handler.currentState());
+    EXPECT_FALSE(handler.isChangedAutosave());
+    EXPECT_TRUE(handler.isChanged());
+
+    handler.documentSaved(handler.currentState());
+    EXPECT_FALSE(handler.isChanged());
+
+    handler.documentRecovered();
+    handler.clearContents();
+    EXPECT_FALSE(handler.isChanged());
+}
