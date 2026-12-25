@@ -42,6 +42,24 @@ PenInputHandler::PenInputHandler(InputContext* inputContext): AbstractInputHandl
 
 PenInputHandler::~PenInputHandler() = default;
 
+XojPageView* PenInputHandler::getValidSequenceStartPage() {
+    if (!this->sequenceStartPage) {
+        return nullptr;
+    }
+    const XournalView* view = this->inputContext->getView();
+    if (!view) {
+        this->sequenceStartPage = nullptr;
+        return nullptr;
+    }
+    const auto& pages = view->getViewPages();
+    const bool stillExists = std::any_of(pages.begin(), pages.end(),
+                                         [this](const auto& pv) { return pv.get() == this->sequenceStartPage; });
+    if (!stillExists) {
+        this->sequenceStartPage = nullptr;
+    }
+    return this->sequenceStartPage;
+}
+
 void PenInputHandler::updateLastEvent(InputEvent const& event) {
     if (!event) {
         return;
@@ -279,6 +297,9 @@ bool PenInputHandler::isCurrentTapSelection(InputEvent const& event) const {
 }
 
 auto PenInputHandler::actionMotion(InputEvent const& event) -> bool {
+    // A page can be deleted (e.g. via Ctrl+Z) while a drag is in progress; never dereference a freed XojPageView
+    this->getValidSequenceStartPage();
+
     /*
      * Workaround for misbehaving devices where Enter events are not published every time
      * This is required to disable outside scrolling again
@@ -426,6 +447,8 @@ auto PenInputHandler::actionMotion(InputEvent const& event) -> bool {
 }
 
 auto PenInputHandler::actionEnd(InputEvent const& event) -> bool {
+    this->getValidSequenceStartPage();
+
     GtkXournal* xournal = inputContext->getXournal();
     XournalppCursor* cursor = xournal->view->getCursor();
     ToolHandler* toolHandler = inputContext->getToolHandler();
