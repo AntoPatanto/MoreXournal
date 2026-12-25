@@ -3481,6 +3481,41 @@ static int applib_openFile(lua_State* L) {
     return 1;
 }
 
+/*
+ * Validate raw image bytes with GdkPixbufLoader before constructing an Image so invalid or empty
+ * buffers are rejected cleanly without asserting in Image::setImage or leaving format == nullptr.
+ */
+static std::optional<std::string> validateImageData(const char* data, size_t dataLen) {
+    if (dataLen == 0) {
+        return "image data is empty";
+    }
+    xoj::util::GObjectSPtr<GdkPixbufLoader> loader(gdk_pixbuf_loader_new(), xoj::util::adopt);
+    GError* err = nullptr;
+    if (!gdk_pixbuf_loader_write(loader.get(), reinterpret_cast<const guchar*>(data), dataLen, &err)) {
+        std::string msg = err ? err->message : "invalid image data";
+        if (err) {
+            g_error_free(err);
+        }
+        gdk_pixbuf_loader_close(loader.get(), nullptr);
+        return msg;
+    }
+    if (!gdk_pixbuf_loader_close(loader.get(), &err)) {
+        std::string msg = err ? err->message : "invalid image data";
+        if (err) {
+            g_error_free(err);
+        }
+        return msg;
+    }
+    GdkPixbuf* pixbuf = gdk_pixbuf_loader_get_pixbuf(loader.get());
+    if (!gdk_pixbuf_loader_get_format(loader.get()) || !pixbuf) {
+        return "unrecognized image format";
+    }
+    if (gdk_pixbuf_get_width(pixbuf) <= 0 || gdk_pixbuf_get_height(pixbuf) <= 0) {
+        return "invalid image dimensions";
+    }
+    return std::nullopt;
+}
+
 /**
  * Adds images from the provided paths or the provided image data on the current page on the current layer.
  *
@@ -3637,11 +3672,28 @@ static int applib_addImages(lua_State* L) {
                 continue;
             }
         } else {  // data was provided instead
+            if (auto err = validateImageData(data, dataLen); err.has_value()) {
+                lua_pushfstring(L, "Error: creating the image from data failed: %s", err->c_str());  // soft error
+                lua_settable(L, -4);                                                                 // insert
+                continue;
+            }
             img = std::make_unique<Image>();
             img->setImage(std::string(data, dataLen));
+            if (auto err = img->renderBuffer(); err.has_value() || !img->getImageFormat()) {
+                lua_pushfstring(L, "Error: creating the image from data failed: %s",
+                                err.has_value() ? err->c_str() : "unrecognized image format");  // soft error
+                lua_settable(L, -4);                                                            // insert
+                continue;
+            }
         }
 
         auto [width, height] = img->getNaturalSize();
+        if (width <= 0 || height <= 0) {
+            lua_pushfstring(L, "Error: creating the image (%s) failed: invalid dimensions.",
+                            path ? path : "<data>");  // soft error
+            lua_settable(L, -4);                      // insert
+            continue;
+        }
 
         // apply width/height parameter
         if (maxWidthParam != -1 && maxHeightParam != -1) {
@@ -3682,17 +3734,17 @@ static int applib_addImages(lua_State* L) {
         // already sets width/height in the image
         ImageHandler::automaticScaling(*img, {x, y, width, height}, page);
 
-        // store the image to later build the undo/redo action chain
-        images.push_back(img.get());
-
-        auto ptr = static_cast<void*>(img.get());
+        auto* imgPtr = img.get();
         bool succ = ImageHandler::addImageToDocument(std::move(img), page, control, false);
         if (!succ) {
-            lua_pushfstring(L, "Error: Inserting the image (%s) failed.", path);  // soft error
+            lua_pushfstring(L, "Error: Inserting the image (%s) failed.", path ? path : "<data>");  // soft error
             lua_settable(L, -4);
+            continue;
         }
-        lua_pushlightuserdata(L, ptr);  // value
-        lua_settable(L, -4);            // insert
+        // Only record the image for undo after insertion succeeds so a failed insert cannot dangle.
+        images.push_back(imgPtr);
+        lua_pushlightuserdata(L, static_cast<void*>(imgPtr));  // value
+        lua_settable(L, -4);                                   // insert
     }
     // Check how the user wants to handle undoing
     lua_getfield(L, 1, "allowUndoRedoAction");
