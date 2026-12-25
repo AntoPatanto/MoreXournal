@@ -337,14 +337,16 @@ auto EditSelectionContents::setColor(Color color) -> UndoActionPtr {
  * the selection is cleared after
  */
 void EditSelectionContents::fillUndoItem(DeleteUndoAction* undo) {
-    Layer* layer = this->sourceLayer;
+    // The elements must have the coordinates that the undo actions of this selection expect: apply what is on the undo
+    // stack, and drop a drag that is still running
+    this->rotation = this->lastRotation;
+    InsertionOrder elts = this->makeMoveEffective(this->lastBounds, this->lastSnappedBounds);
 
-    for (auto& [e, pos]: this->insertionOrder) {
-        undo->addElement(layer, std::move(e), pos);
+    // DeleteUndoAction puts the elements back starting with the last one added, and the indices are valid if the
+    // lowest element is inserted first
+    for (auto it = elts.rbegin(); it != elts.rend(); ++it) {
+        undo->addElement(this->sourceLayer, std::move(it->e), it->pos);
     }
-
-    this->selected.clear();
-    this->insertionOrder.clear();
 }
 
 /**

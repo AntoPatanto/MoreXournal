@@ -11,8 +11,8 @@
 
 #pragma once
 
-#include <set>     // for multiset
 #include <string>  // for string
+#include <vector>  // for vector
 
 #include "model/Element.h"  // for Element, Element::Index
 #include "model/PageRef.h"  // for PageRef
@@ -31,12 +31,15 @@ public:
     bool undo(Control* control) override;
     bool redo(Control* control) override;
 
+    /**
+     * @param pos The index e had when it was removed, i.e. after the removal of the elements added before it. Undo
+     * therefore puts the elements back in reverse order.
+     */
     void addElement(Layer* layer, ElementPtr e, Element::Index pos);
 
     std::string getText() override;
 
 private:
-    // Todo (performance): replace by flat_multi_set / sorted_vector
-    std::multiset<PageLayerPosEntry<Element>> elements{};
+    std::vector<PageLayerPosEntry<Element>> elements{};
     bool eraser = true;
 };

@@ -228,6 +228,47 @@ SELECTION_TEST(undoingALayerChangeLeavesTheSelectedElementsOnTheirLayer, 1) {
     EXPECT_EQ(app.elements(0, 1), Elements{top});
 }
 
+SELECTION_TEST(deletingAMovedSelectionCanBeUndone, 1) {
+    const Stroke* a = app.addRect(0, 100, 100);
+    const Stroke* b = app.addRect(0, 200, 100);
+    const Stroke* c = app.addRect(0, 300, 100);
+    InsertionOrderRef elts{InsertionPositionRef{a, 0}, InsertionPositionRef{c, 2}};
+    app.xournal()->setSelection(SelectionFactory::createFromElementsOnActiveLayer(app.control.get(), app.page(0),
+                                                                                  app.xournal()->getViewFor(0), elts)
+                                        .release());
+    app.drag(CURSOR_SELECTION_MOVE, {110, 110}, {130, 310});
+    app.control->deleteSelection();
+    EXPECT_EQ(app.elements(0), Elements{b});
+
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0), (Elements{a, b, c}));
+    expectPoint(a, 0, 120, 300);
+    expectPoint(c, 0, 320, 300);
+
+    app.undo();
+    expectPoint(a, 0, 100, 100);
+    app.redo();
+    app.redo();
+    EXPECT_EQ(app.elements(0), Elements{b});
+}
+
+SELECTION_TEST(deletingAScaledAndRotatedSelectionCanBeUndone, 1) {
+    const Stroke* s = app.addRect(0, 200, 200);
+    app.select(0, s);
+    app.dragBottomRight(30, 30);
+    app.rotateTo(G_PI / 2);
+    app.control->deleteSelection();
+    app.undo();
+    app.undo();
+    app.undo();
+    app.deselect();
+    EXPECT_FALSE(app.undoStack()->canUndo());
+    expectPoint(s, 0, 200, 200);
+    expectPoint(s, 2, 250, 240);
+    EXPECT_NEAR(s->getWidth(), 2, 1e-9);
+}
+
 SELECTION_TEST(undoRestoresTheFill, 1) {
     const Stroke* filled = app.addRect(0, 100, 100, 50, 40, 128);
     const Stroke* empty = app.addRect(0, 200, 100);
@@ -466,4 +507,21 @@ SELECTION_TEST(aDotCanBeSelected, 1) {
     Pen(app).stroke(INPUT_DEVICE_PEN, 0, {200, 200}, {200, 200});
     ASSERT_TRUE(app.sel());
     EXPECT_EQ(app.sel()->getElementsView().clone(), std::vector<const Element*>{dot});
+}
+
+SELECTION_TEST(undoOfErasingStrokesRestoresTheOrder, 1) {
+    const Stroke* a = app.addStroke(0, {{100, 100}, {100, 200}});
+    const Stroke* b = app.addStroke(0, {{120, 300}, {120, 400}});
+    const Stroke* c = app.addStroke(0, {{140, 100}, {140, 200}});
+    const Stroke* d = app.addStroke(0, {{120, 100}, {120, 200}});
+    app.control->selectTool(TOOL_ERASER);
+    app.control->getToolHandler()->setEraserType(ERASER_TYPE_DELETE_STROKE);
+    Pen(app).stroke(INPUT_DEVICE_PEN, 0, {90, 150}, {150, 150});
+    ASSERT_EQ(app.elements(0), Elements{b});
+    app.undo();
+    EXPECT_EQ(app.elements(0), (Elements{a, b, c, d}));
+    app.redo();
+    EXPECT_EQ(app.elements(0), Elements{b});
+    app.undo();
+    EXPECT_EQ(app.elements(0), (Elements{a, b, c, d}));
 }
