@@ -522,8 +522,9 @@ static int applib_openDialog(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
 
     const std::string& pluginName = plugin->getName();
-    auto header =
-            (error ? std::string("<b>Error in </b>") : "") + std::string("MoreXournal Plugin «") + pluginName + "»";
+    auto escapedPluginName = xoj::util::OwnedCString::assumeOwnership(g_markup_escape_text(pluginName.c_str(), -1));
+    auto header = (error ? std::string("<b>Error in </b>") : "") + std::string("MoreXournal Plugin «") +
+                  escapedPluginName.get() + "»";
 
     XojMsgBox::askQuestionWithMarkup(nullptr, header, msg, buttons, [cb, plugin](int response) {
         if (cb != "" && response >= 1) {
