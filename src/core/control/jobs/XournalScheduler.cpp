@@ -1,9 +1,10 @@
 #include "XournalScheduler.h"
 
-#include <array>   // for array
-#include <deque>   // for _Deque_iterator, deque, operator!=
-#include <mutex>   // for lock_guard
-#include <string>  // for string
+#include <algorithm>  // for any_of, none_of
+#include <array>      // for array
+#include <deque>      // for _Deque_iterator, deque, operator!=
+#include <mutex>      // for lock_guard, unique_lock
+#include <string>     // for string
 
 #include "control/jobs/Scheduler.h"  // for JOB_PRIORITY_URGENT, JOB_PRIORIT...
 
@@ -56,34 +57,46 @@ void XournalScheduler::removeAllJobs() {
     }
 }
 
-void XournalScheduler::finishTask() { std::lock_guard lock{this->jobRunningMutex}; }
+void XournalScheduler::finishTask() {
+    std::unique_lock lock{this->jobQueueMutex};
+    this->jobDoneCond.wait(lock, [this] {
+        if (this->jobRunning) {
+            return false;
+        }
+        if (!this->thread || !this->threadRunning) {
+            return true;  // The queued jobs will never run
+        }
+        return std::none_of(this->jobQueue.begin(), this->jobQueue.end(), [](const std::deque<Job*>* queue) {
+            return std::any_of(queue->begin(), queue->end(), [](Job* job) {
+                return job->getType() != JOB_TYPE_PREVIEW && job->getType() != JOB_TYPE_RENDER;
+            });
+        });
+    });
+}
 
 void XournalScheduler::removeSource(void* source, JobType type, JobPriority priority, bool awaitFinishTask) {
-    {
-        std::lock_guard lock{this->jobQueueMutex};
-        std::deque<Job*>& queue = *this->jobQueue[priority];
+    std::unique_lock lock{this->jobQueueMutex};
+    std::deque<Job*>& queue = *this->jobQueue[priority];
 
-        auto it = queue.begin();
+    auto it = queue.begin();
 
-        while (it != queue.end()) {
-            Job* job = *it;
+    while (it != queue.end()) {
+        Job* job = *it;
 
-            if (job->getType() == type && job->getSource() == source) {
-                it = queue.erase(it);
+        if (job->getType() == type && job->getSource() == source) {
+            it = queue.erase(it);
 
-                job->deleteJob();
-                job->unref();
-                job = nullptr;
-            } else {
-                ++it;
-            }
+            job->deleteJob();
+            job->unref();
+            job = nullptr;
+        } else {
+            ++it;
         }
     }
 
-    // wait until the last job is done
-    // we can be sure we don't access "source"
+    // Wait until the running job no longer accesses "source". Don't wait for the jobs of the other sources.
     if (awaitFinishTask) {
-        finishTask();
+        this->jobDoneCond.wait(lock, [&] { return this->runningSource != source; });
     }
 }
 

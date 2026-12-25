@@ -31,7 +31,7 @@ public:
 public:
     /**
      * Remove source, e.g. if a page is removed they don't need to repaint.
-     * Blocks until all jobs that could be using the source have finished.
+     * Blocks until the running job has finished, if it uses the source.
      */
     void removeSidebar(SidebarPreviewBaseEntry* preview);
     void removePage(XojPageView* view);
@@ -57,7 +57,8 @@ public:
     std::vector<XojPageView*> dropRenderJobsExcept(const std::unordered_set<const XojPageView*>& retained);
 
     /**
-     * Blocks until all currently running Job%s have been executed
+     * Blocks until the running job and all the queued jobs that removeAllJobs() leaves in place (saving, exporting...)
+     * have been executed
      */
     void finishTask();
 
