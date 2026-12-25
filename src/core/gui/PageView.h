@@ -84,6 +84,8 @@ public:
     void deleteOverlayView(xoj::view::OverlayView* v, Range rg) override;
 
     double getZoom() const override;
+    /// The zoom at which the page is rendered: less than getZoom() if the page is too big for a buffer at that zoom
+    double getBufferZoom() const;
     ZoomControl* getZoomControl() const override;
     Range getVisiblePart() const override;
 

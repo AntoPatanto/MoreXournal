@@ -16,6 +16,7 @@
 #include "model/Document.h"             // for Document
 #include "model/XojPage.h"              // for Page
 #include "util/Assert.h"                // for xoj_assert
+#include "util/Range.h"                 // for Range
 #include "util/Rectangle.h"             // for Rectangle
 #include "util/Util.h"                  // for execInUiThread
 #include "util/raii/CairoWrappers.h"    // for CairoSurfaceSPtr, CairoSPtr
@@ -46,7 +47,11 @@ void RenderJob::rerenderRectangle(Rectangle<double> const& rect) {
 
     Range maskRange(rect);
     maskRange.addPadding(RENDER_PADDING);
-    xoj::view::Mask newMask(view->xournal->getDpiScaleFactor(), maskRange, view->xournal->getZoom(),
+    maskRange = maskRange.intersect(Range(0, 0, view->page->getWidth(), view->page->getHeight()));
+    if (maskRange.empty()) {
+        return;
+    }
+    xoj::view::Mask newMask(view->xournal->getDpiScaleFactor(), maskRange, view->getBufferZoom(),
                             CAIRO_CONTENT_COLOR_ALPHA);
 
     renderToBuffer(newMask.get());
@@ -71,7 +76,7 @@ void RenderJob::run() {
 
     if (rerenderComplete) {
         xoj::view::Mask newMask(view->xournal->getDpiScaleFactor(),
-                                Range(0, 0, view->page->getWidth(), view->page->getHeight()), view->xournal->getZoom(),
+                                Range(0, 0, view->page->getWidth(), view->page->getHeight()), view->getBufferZoom(),
                                 CAIRO_CONTENT_COLOR_ALPHA);
 
         renderToBuffer(newMask.get());

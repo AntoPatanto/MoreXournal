@@ -929,6 +929,10 @@ void XojPageView::deleteOverlayView(xoj::view::OverlayView* v, Range rg) {
 
 double XojPageView::getZoom() const { return xournal->getZoom(); }
 
+double XojPageView::getBufferZoom() const {
+    return xoj::view::Mask::limitZoom(getZoom(), getWidth(), getHeight(), xournal->getDpiScaleFactor());
+}
+
 ZoomControl* XojPageView::getZoomControl() const { return this->getXournal()->getControl()->getZoomControl(); }
 
 Range XojPageView::getVisiblePart() const {
@@ -1142,7 +1146,7 @@ auto XojPageView::paintPage(cairo_t* cr, GdkRectangle* rect) -> bool {
         std::lock_guard lock(this->drawingMutex);  // Lock the mutex first
         xoj::util::CairoSaveGuard saveGuard(cr);   // see comment at the end of the scope
         const bool loading = !this->buffer.isInitialized();
-        const bool wrongZoom = !loading && this->buffer.getZoom() != zoom;
+        const bool wrongZoom = !loading && this->buffer.getZoom() != getBufferZoom();
         if (loading || wrongZoom) {
             rerenderPage();
         }
@@ -1156,10 +1160,8 @@ auto XojPageView::paintPage(cairo_t* cr, GdkRectangle* rect) -> bool {
             return true;
         }
 
-        if (wrongZoom) {
-            cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_FAST);
-        }
-        this->buffer.paintTo(cr);
+        // While zooming, scaling the old buffer must be fast. It is replaced soon.
+        this->buffer.paintTo(cr, wrongZoom ? CAIRO_FILTER_FAST : CAIRO_FILTER_GOOD);
     }  // Restore the state of cr and then release the mutex
        // restoring the state of cr ensures this->buffer.surface is not longer referenced as the source in cr.
 
