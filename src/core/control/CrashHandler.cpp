@@ -1,5 +1,9 @@
 #include "CrashHandler.h"
 
+#ifndef _WIN32
+#include <unistd.h>  // for alarm
+#endif
+
 #include <atomic>
 #include <csignal>
 #include <iostream>
@@ -44,21 +48,36 @@ void emergencySave() {
 }
 
 
-/// Print a backtrace and try to make an emergency save
+/// Try to make an emergency save and print a backtrace
 extern "C" void crashHandler(int sig) {
     int crash = ++alreadyCrashed;
 
     std::cerr << "\n\n\n*************************************************************************\n\n";
     std::cerr << "[Crash Handler] Crashed " << crash << " time(s) with signal " << sig << std::endl;
     if (crash == 1) {  // Avoid a loop in case we crash again on emergencySave()
+#ifndef _WIN32
+        // Nothing below is safe in a signal handler. If the crash happened while a lock was held (the one of the heap,
+        // say), it may wait forever: end the process then, so that the wrapper can tell the user about the crash.
+        std::signal(SIGALRM, SIG_DFL);
+        constexpr unsigned int TIMEOUT_IN_SECONDS = 60;  // Way more than any document needs to be saved
+        alarm(TIMEOUT_IN_SECONDS);
+
+        // Come back here if emergencySave() crashes the same way, to print the stacktrace nevertheless
+        sigset_t set;
+        sigemptyset(&set);
+        sigaddset(&set, sig);
+        pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
+#endif
+        emergencySave();
+    }
+    if (crash <= 2) {
         std::cerr << xoj::util::getVersionInfo() << std::endl;
 
         std::cerr << "\nTry to get a stacktrace...\n";
 
+        // Resolving the symbols takes the most memory and locks, so it comes after the document is safe
         Stacktrace::printStacktrace(std::cerr);
         std::cerr << std::endl;
-
-        emergencySave();
     }
 
 #ifdef __unix__
