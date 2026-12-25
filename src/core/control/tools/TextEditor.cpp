@@ -1211,7 +1211,7 @@ void TextEditor::finalizeEdition() {
 
         doc->lock();
         Layer* layer = this->page->getSelectedLayer();
-        auto [orig, _] = layer->removeElement(this->originalTextElement);
+        auto [orig, origPos] = layer->removeElement(this->originalTextElement);
         auto ptr = this->textElement.get();
         layer->addElement(std::move(this->textElement));
         doc->unlock();
@@ -1221,7 +1221,7 @@ void TextEditor::finalizeEdition() {
         if (orig) [[likely]] {
             xoj_assert(orig.get() == this->originalTextElement);
             this->originalTextElement->setInEditing(false);
-            undo->addUndoAction(std::make_unique<TextBoxUndoAction>(this->page, layer, ptr, std::move(orig)));
+            undo->addUndoAction(std::make_unique<TextBoxUndoAction>(this->page, layer, ptr, std::move(orig), origPos));
         } else {
             // A warning has already been issued
             undo->addUndoAction(std::make_unique<InsertUndoAction>(this->page, layer, ptr));

@@ -219,12 +219,7 @@ EditSelection::EditSelection(Control* ctrl, InsertionOrder elts, const PageRef& 
         undo(ctrl->getUndoRedoHandler()),
         snappingHandler(ctrl->getSettings()) {
     snappingHandler.setPageRef(page);
-    // make the visible bounding box large enough so that anchors do not collapse even for horizontal/vertical strokes
-    const double PADDING = 12.;
-    x = bounds.minX - PADDING;
-    y = bounds.minY - PADDING;
-    width = bounds.getWidth() + 2 * PADDING;
-    height = bounds.getHeight() + 2 * PADDING;
+    this->setFrame(bounds, snappingBounds);
 
     this->contents = std::make_unique<EditSelectionContents>(this->getRect(), this->snappedBounds, this->sourcePage,
                                                              this->sourceLayer, this->view);
@@ -246,6 +241,14 @@ EditSelection::EditSelection(Control* ctrl, const PageRef& page, Layer* layer, X
     snappingHandler.setPageRef(page);
 }
 
+void EditSelection::setFrame(const Range& bounds, const Range& snappingBounds) {
+    this->x = bounds.minX - PADDING;
+    this->y = bounds.minY - PADDING;
+    this->width = bounds.getWidth() + 2 * PADDING;
+    this->height = bounds.getHeight() + 2 * PADDING;
+    this->snappedBounds = Rectangle<double>(snappingBounds);
+}
+
 EditSelection::~EditSelection() {
     this->edgePanHandler.cancel();
     finalizeSelection();
@@ -256,25 +259,15 @@ EditSelection::~EditSelection() {
  * them to new layer if any or to the old if no new layer
  */
 void EditSelection::finalizeSelection() {
-    XojPageView* v = getPageViewUnderCursor();
-    if (v == nullptr) {  // Not on any page - move back to original page and position
-        double ox = this->snappedBounds.x - this->x;
-        double oy = this->snappedBounds.y - this->y;
-        this->x = this->contents->getOriginalX();
-        this->y = this->contents->getOriginalY();
-        this->snappedBounds.x = this->x + ox;
-        this->snappedBounds.y = this->y + oy;
-        v = this->contents->getSourceView();
-
-        PageRef page = v->getPage();
-        Layer* layer = page->getSelectedLayer();
-        // Create an Undo action to compensate - avoids Segfault/Freeze if the user presses undo after this happened
-        this->contents->updateContent(this->getRect(), this->snappedBounds, this->rotation, layer, page, this->undo,
-                                      CURSOR_SELECTION_MOVE);
+    if (!this->contents) {
+        // Reading the clipboard failed before there was anything to finalize
+        return;
     }
 
-
-    this->view = v;
+    // The elements land on the page of this->view: every move keeps it up to date
+    if (!this->contents->getInsertionOrder().empty() && this->getRect() != this->contents->getOriginalBounds()) {
+        this->bringBackOntoPage();
+    }
 
     auto insertOrder = this->contents->makeMoveEffective(this->getRect(), this->snappedBounds);
 
@@ -307,8 +300,36 @@ void EditSelection::finalizeSelection() {
     this->view->getXournal()->repaintSelection(true);
 }
 
+void EditSelection::bringBackOntoPage() {
+    const PageRef page = this->view->getPage();
+    const double sin = std::abs(std::sin(this->rotation));
+    const double cos = std::abs(std::cos(this->rotation));
+    const double w = std::abs(this->snappedBounds.width) * cos + std::abs(this->snappedBounds.height) * sin;
+    const double h = std::abs(this->snappedBounds.width) * sin + std::abs(this->snappedBounds.height) * cos;
+    const double left = this->snappedBounds.x + this->snappedBounds.width / 2 - w / 2;
+    const double top = this->snappedBounds.y + this->snappedBounds.height / 2 - h / 2;
+
+    if (left <= page->getWidth() && left + w >= 0 && top <= page->getHeight() && top + h >= 0) {
+        return;
+    }
+
+    const double dx = std::max(0.0, std::min(left, page->getWidth() - w)) - left;
+    const double dy = std::max(0.0, std::min(top, page->getHeight() - h)) - top;
+    this->x += dx;
+    this->y += dy;
+    this->snappedBounds.x += dx;
+    this->snappedBounds.y += dy;
+    // This move needs its own undo action: the undo stack only knows the position off the page
+    this->contents->updateContent(this->getRect(), this->snappedBounds, this->rotation, page->getSelectedLayer(), page,
+                                  this->undo, CURSOR_SELECTION_MOVE);
+}
+
 auto EditSelection::makeMoveEffective() -> InsertionOrder {
     return contents->makeMoveEffective(this->getRect(), this->snappedBounds);
+}
+
+auto EditSelection::cloneTransformedElements() const -> std::vector<ElementPtr> {
+    return contents->cloneTransformedElements(this->getRect(), this->snappedBounds);
 }
 
 
@@ -408,15 +429,9 @@ void EditSelection::setTransient(bool transient) { this->transient = transient; 
 
 auto EditSelection::isTransient() const -> bool { return this->transient; }
 
-void EditSelection::setGrabPointToCenter() {
-    this->relMousePosX = this->snappedBounds.width / 2;
-    this->relMousePosY = this->snappedBounds.height / 2;
-}
-
-auto EditSelection::getDestinationView() -> XojPageView* {
-    // Same choice as in finalizeSelection()
-    XojPageView* v = getPageViewUnderCursor();
-    return v ? v : this->contents->getSourceView();
+void EditSelection::setSourceLayer(Layer* layer) {
+    this->sourceLayer = layer;
+    this->contents->setSourceLayer(layer);
 }
 
 /**
@@ -435,7 +450,24 @@ auto EditSelection::setColor(Color color) -> UndoActionPtr { return this->conten
  * Sets the font of all containing text elements, return an undo action
  * (or nullptr if there are no Text elements)
  */
-auto EditSelection::setFont(const XojFont& font) -> UndoActionPtr { return this->contents->setFont(font); }
+auto EditSelection::setFont(const XojFont& font) -> UndoActionPtr {
+    auto undo = this->contents->setFont(font);
+    if (undo) {
+        // The texts have a new size: start over with a frame around the elements as they are now
+        InsertionOrder elts = this->makeMoveEffective();
+        auto [bounds, snappingBounds] = SelectionFactory::computeBoxes(elts);
+        this->setFrame(bounds, snappingBounds);
+        this->rotation = 0;
+        this->view->getXournal()->getCursor()->setRotationAngle(0);
+        this->view->getXournal()->getCursor()->setMirror(false);
+        this->contents = std::make_unique<EditSelectionContents>(this->getRect(), this->snappedBounds, this->sourcePage,
+                                                                 this->sourceLayer, this->view);
+        this->contents->replaceInsertionOrder(std::move(elts));
+        this->updateMatrix();
+        this->view->getXournal()->repaintSelection();
+    }
+    return undo;
+}
 
 /**
  * Fills de undo item if the selection is deleted
@@ -469,6 +501,12 @@ auto EditSelection::getInsertionOrder() const -> const InsertionOrder& { return 
 
 auto EditSelection::rearrangeInsertionOrder(const OrderChange change) -> UndoActionPtr {
     InsertionOrder orderOwned = this->contents->stealInsertionOrder();
+    PageRef page = this->view->getPage();
+    // "On top" is stored as the largest index: replace it by the actual index before computing with it
+    auto topIndex = static_cast<Element::Index>(page->getSelectedLayer()->getElementsView().size());
+    for (auto& [_, pos]: orderOwned) {
+        pos = std::min(pos, topIndex++);
+    }
     auto oldOrd = refInsertionOrder(orderOwned);
     std::string desc = _("Arrange");
     switch (change) {
@@ -510,7 +548,6 @@ auto EditSelection::rearrangeInsertionOrder(const OrderChange change) -> UndoAct
 
     auto newOrd = refInsertionOrder(orderOwned);
     this->contents->replaceInsertionOrder(std::move(orderOwned));
-    PageRef page = this->view->getPage();
 
     return std::make_unique<ArrangeUndoAction>(page, page->getSelectedLayer(), desc, std::move(oldOrd),
                                                std::move(newOrd));
@@ -591,6 +628,9 @@ void EditSelection::mouseDown(CursorSelectionType type, double x, double y, xoj:
         }
         this->shapeHandle = *handle;
         this->shapeDownPos = xoj::util::Point<double>(viewX / zoom, viewY / zoom) - getShapeOffset();
+        this->shapeGrabOffset =
+                this->shapeDownPos -
+                ShapeHandles::handlesFor(*s->getShape(), xoj::handles::SHAPE_ROTATE_DISTANCE_PX / zoom)[*handle].pos;
         this->shapeMousePos = this->shapeDownPos;
         this->shapePreview.reset();
         this->view->getXournal()->repaintSelection();
@@ -901,6 +941,11 @@ void EditSelection::moveSelection(double dx, double dy, bool addMoveUndo) {
     updateMatrix();
 
     if (addMoveUndo) {
+        if (!this->isMoving()) {
+            // No pointer involved: the centre decides on which page the selection is, not the last press
+            this->relMousePosX = this->snappedBounds.width / 2;
+            this->relMousePosY = this->snappedBounds.height / 2;
+        }
         XojPageView* v = getPageViewUnderCursor();
 
         if (v && v != this->view) {
@@ -911,9 +956,10 @@ void EditSelection::moveSelection(double dx, double dy, bool addMoveUndo) {
 
             translateToView(v);
         }
-        this->contents->updateContent(this->getRect(), this->snappedBounds, this->rotation,
-                                      this->view->getPage()->getSelectedLayer(), this->view->getPage(), this->undo,
-                                      CURSOR_SELECTION_MOVE);
+        this->sourcePage = this->view->getPage();
+        this->sourceLayer = this->sourcePage->getSelectedLayer();
+        this->contents->updateContent(this->getRect(), this->snappedBounds, this->rotation, this->sourceLayer,
+                                      this->sourcePage, this->undo, CURSOR_SELECTION_MOVE);
     }
 
     this->view->getXournal()->repaintSelection();
@@ -1390,7 +1436,9 @@ void EditSelection::shapeMouseMove(double mouseX, double mouseY, bool alt, doubl
         const PageRef page = this->view->getPage();
         const double maxX = page->getWidth();
         const double maxY = page->getHeight();
-        const Point clampedMouse(std::clamp(mouse.x, 0.0, maxX), std::clamp(mouse.y, 0.0, maxY));
+        // The handle keeps its distance to the pointer, so it does not jump when it was pressed off its centre
+        const Point clampedMouse(std::clamp(mouse.x - this->shapeGrabOffset.x, 0.0, maxX),
+                                 std::clamp(mouse.y - this->shapeGrabOffset.y, 0.0, maxY));
         Point snapped;
         if (base.type == ShapeType::LINE) {
             // Like the line tool: snap the angle around the other end, then to the grid
@@ -1557,9 +1605,8 @@ void EditSelection::readSerialized(ObjectInputStream& in) {
 
     this->rotation = in.readDouble();
 
-    this->contents =
-            std::make_unique<EditSelectionContents>(xoj::util::Rectangle<double>(), xoj::util::Rectangle<double>(),
-                                                    this->sourcePage, this->sourceLayer, this->view);
+    this->contents = std::make_unique<EditSelectionContents>(this->getRect(), this->snappedBounds, this->sourcePage,
+                                                             this->sourceLayer, this->view);
     this->contents->readSerialized(in);
 
     in.endObject();

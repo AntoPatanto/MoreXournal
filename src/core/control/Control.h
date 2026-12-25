@@ -266,7 +266,8 @@ public:
     /// applies to the tool and not to that shape
     void dismissTransientSelection();
 
-    void moveSelectionToLayer(size_t layerNo);
+    /// Moves the selection to the layer above (or below) its own one, on the page of the selection
+    void moveSelectionToNextLayer(bool up);
 
     void setCopyCutEnabled(bool enabled);
 

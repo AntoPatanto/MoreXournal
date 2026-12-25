@@ -79,7 +79,9 @@ public:
     void copyCurrentLayer();
     void moveCurrentLayer(bool up);
     void mergeCurrentLayerDown();
-    void switchToLay(Layer::Index layerId, bool hideShow = false, bool clearSelection = true);
+    void switchToLay(Layer::Index layerId, bool hideShow = false);
+    /// Selects a layer of any page, not only of the current one, without clearing the selection
+    void switchToLayOfPage(const PageRef& page, Layer::Index layerId);
     void setLayerVisible(Layer::Index layerId, bool visible);
 
     PageRef getCurrentPage() const;

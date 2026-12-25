@@ -151,6 +151,9 @@ public:
      */
     Layer* getSourceLayer() const;
 
+    /// To be called when another layer of the page gets selected while this selection is kept
+    void setSourceLayer(Layer* layer);
+
     inline XojPageView* getView() const { return view; }
 
 public:
@@ -210,12 +213,6 @@ public:
      */
     void setTransient(bool transient);
     bool isTransient() const;
-
-    /// Let the centre of the selection decide which page the elements land on when the selection is finalized
-    void setGrabPointToCenter();
-
-    /// The view whose page receives the elements when the selection is finalized
-    XojPageView* getDestinationView();
 
 public:
     /**
@@ -340,7 +337,22 @@ public:
     /// Applies the transformation to the selected elements, empties the selection and return the modified elements
     InsertionOrder makeMoveEffective();
 
+    /// Copies of the selected elements with the pending move, scaling and rotation applied
+    std::vector<ElementPtr> cloneTransformedElements() const;
+
+    /**
+     * Space between the elements and the frame, so that the handles do not collapse even for horizontal or vertical
+     * strokes
+     */
+    static constexpr double PADDING = 12.;
+
 private:
+    /// Put the frame of the unrotated selection around elements with the given bounds
+    void setFrame(const Range& bounds, const Range& snappingBounds);
+
+    /// If the selection lies completely outside of its page, move it to the closest position inside
+    void bringBackOntoPage();
+
     /// Whether the underlying page is dark (e.g. dark-recoloured or dark paper colour)
     bool isPaperDark() const;
 
@@ -506,6 +518,8 @@ private:  // HANDLER
      * shape's coordinates) and a copy of the stroke with the new geometry (nullptr until the first motion)
      */
     size_t shapeHandle = 0;
+    /// From the centre of the dragged handle to the press
+    xoj::util::Point<double> shapeGrabOffset{};
     xoj::util::Point<double> shapeDownPos{};
     xoj::util::Point<double> shapeMousePos{};
     std::unique_ptr<Stroke> shapePreview;

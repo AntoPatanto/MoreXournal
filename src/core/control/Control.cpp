@@ -2524,8 +2524,8 @@ void Control::clipboardPasteXournal(ObjectInputStream& in) {
         // document lock not needed anymore, because we don't change the document, we only change the selection
 
         int count = in.readInt();
-        auto pasteAddUndoAction = std::make_unique<AddUndoAction>(page, false);
-        // this will undo a group of elements that are inserted
+        // Nothing must land on the page if one of the elements cannot be read
+        std::vector<ElementPtr> elements;
 
         for (int i = 0; i < count; i++) {
             std::string name = in.getNextObjectName();
@@ -2547,9 +2547,15 @@ void Control::clipboardPasteXournal(ObjectInputStream& in) {
 
             element->readSerialized(in);
 
-            pasteAddUndoAction->addElement(layer, element.get(), layer->indexOf(element.get()));
-            // Todo: unique_ptr
-            selection->addElement(std::move(element), std::numeric_limits<Element::Index>::max());
+            elements.emplace_back(std::move(element));
+        }
+
+        // this will undo a group of elements that are inserted
+        auto pasteAddUndoAction = std::make_unique<AddUndoAction>(page, false);
+        for (auto& e: elements) {
+            constexpr auto ON_TOP = std::numeric_limits<Element::Index>::max();
+            pasteAddUndoAction->addElement(layer, e.get(), ON_TOP);
+            selection->addElement(std::move(e), ON_TOP);
         }
         undoRedo->addUndoAction(std::move(pasteAddUndoAction));
 
@@ -2576,26 +2582,31 @@ void Control::clipboardPasteXournal(ObjectInputStream& in) {
     }
 }
 
-void Control::moveSelectionToLayer(size_t layerNo) {
-    PageRef currentP = getCurrentPage();
-    if (layerNo >= currentP->getLayerCount()) {
-        return;
-    }
+void Control::moveSelectionToNextLayer(bool up) {
     auto selection = getWindow()->getXournal()->getSelection();
     if (!selection) {
         return;
     }
+    // Not the current page: the user may have scrolled away from the selection
+    const PageRef page = selection->getSourcePage();
+    const auto oldLayerId = page->getSelectedLayerId();
+    if (up ? oldLayerId >= page->getLayerCount() : oldLayerId < 2) {
+        return;
+    }
+    // Layer number = layer id - 1
+    const auto layerNo = up ? oldLayerId : oldLayerId - 2;
 
-    auto* oldLayer = currentP->getSelectedLayer();
-    auto* newLayer = currentP->getLayers().at(layerNo);
-    auto moveSelUndo = std::make_unique<MoveSelectionToLayerUndoAction>(currentP, getLayerController(), oldLayer,
-                                                                        currentP->getSelectedLayerId() - 1, layerNo);
-    for (const auto* e: selection->getElementsView()) {
-        moveSelUndo->addElement(newLayer, e, newLayer->indexOf(e));
+    auto* oldLayer = page->getSelectedLayer();
+    auto* newLayer = page->getLayers().at(layerNo);
+    auto moveSelUndo = std::make_unique<MoveSelectionToLayerUndoAction>(page, getLayerController(), oldLayer,
+                                                                        oldLayerId - 1, layerNo);
+    for (const auto& [e, pos]: selection->getInsertionOrder()) {
+        moveSelUndo->addElement(newLayer, e.get(), pos);
     }
     undoRedo->addUndoAction(std::move(moveSelUndo));
 
-    getLayerController()->switchToLay(layerNo + 1, /*hideShow=*/false, /*clearSelection=*/false);
+    getLayerController()->switchToLayOfPage(page, layerNo + 1);
+    selection->setSourceLayer(newLayer);
 }
 
 void Control::deleteSelection() {
@@ -2614,8 +2625,7 @@ void Control::duplicateSelection() {
         return;
     }
 
-    sel->setGrabPointToCenter();
-    XojPageView* view = sel->getDestinationView();
+    XojPageView* view = sel->getView();
     const bool transient = sel->isTransient();
     const std::vector<const Element*> originals = sel->getElementsView().clone();
     if (originals.empty()) {

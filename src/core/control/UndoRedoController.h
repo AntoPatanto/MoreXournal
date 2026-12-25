@@ -13,8 +13,9 @@
 
 #include <vector>  // for vector
 
+#include "model/PageRef.h"  // for PageRef
+
 class Control;
-class Layer;
 class Element;
 
 class UndoRedoController {
@@ -37,9 +38,9 @@ private:
     Control* control = nullptr;
 
     /**
-     * Layer of the selection before change
+     * Page of the selection before change
      */
-    Layer* layer = nullptr;
+    PageRef page;
 
     /**
      * Selected elements

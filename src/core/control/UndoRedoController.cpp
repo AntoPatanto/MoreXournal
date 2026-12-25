@@ -7,6 +7,7 @@
 
 #include "control/tools/EditSelection.h"  // for EditSelection
 #include "gui/MainWindow.h"               // for MainWindow
+#include "gui/PageView.h"                 // for XojPageView
 #include "gui/XournalView.h"              // for XournalView
 #include "model/Document.h"               // for Document
 #include "model/ElementInsertionPosition.h"
@@ -17,8 +18,6 @@
 
 #include "Control.h"  // for Control
 
-class XojPageView;
-
 UndoRedoController::UndoRedoController(Control* control): control(control) {}
 
 UndoRedoController::~UndoRedoController() = default;
@@ -26,7 +25,7 @@ UndoRedoController::~UndoRedoController() = default;
 void UndoRedoController::before() {
     EditSelection* selection = control->getWindow()->getXournal()->getSelection();
     if (selection != nullptr) {
-        layer = selection->getSourceLayer();
+        page = selection->getView()->getPage();
         elements = selection->getElementsView().clone();
         transient = selection->isTransient();
     }
@@ -37,23 +36,26 @@ void UndoRedoController::before() {
 void UndoRedoController::after() {
     // Restore selection, if any
 
-    if (layer == nullptr) {
-        // No layer - no selection
+    if (!page) {
+        // No page - no selection
         return;
     }
 
     Document* doc = control->getDocument();
 
-    PageRef page = control->getCurrentPage();
+    // Not the current page: the user may have scrolled away, and undoing may have changed it
     std::unique_lock lock(*doc);
     size_t pageNo = doc->indexOf(page);
     XojPageView* view = control->getWindow()->getXournal()->getViewFor(pageNo);
 
-    if (!view || !page) {
+    if (!view) {
         // The page may have been undone
         return;
     }
 
+    // The action may have changed the selected layer. A selection must be on the selected layer, so elements of another
+    // layer are left alone.
+    Layer* layer = page->getSelectedLayer();
     InsertionOrderRef remainingElements;
     for (const Element* e: elements) {
         // Test, if the element has been removed since

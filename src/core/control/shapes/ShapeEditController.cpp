@@ -34,8 +34,7 @@ Committed commit(Control* control, EditSelection* sel) {
     Stroke* s = sel->getShapeStroke();
     xoj_assert(s);
     const auto before = s->getShape()->pts.front();
-    sel->setGrabPointToCenter();
-    XojPageView* view = sel->getDestinationView();
+    XojPageView* view = sel->getView();
     const bool transient = sel->isTransient();
 
     control->getWindow()->getXournal()->clearSelection();  // Deletes sel

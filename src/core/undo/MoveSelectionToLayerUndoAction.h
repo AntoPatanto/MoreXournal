@@ -32,6 +32,7 @@ public:
     bool undo(Control* control) override;
     bool redo(Control* control) override;
 
+    /// @param pos The index of e in the old layer. The selection puts e at the same index of the new layer.
     void addElement(Layer* layer, const Element* e, Element::Index pos);
 
     std::string getText() override;

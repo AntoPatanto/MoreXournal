@@ -18,7 +18,7 @@ DeleteUndoAction::DeleteUndoAction(const PageRef& page, bool eraser): UndoAction
 }
 
 void DeleteUndoAction::addElement(Layer* layer, ElementPtr e, Element::Index pos) {
-    elements.emplace(layer, std::move(e), pos);
+    elements.emplace_back(layer, std::move(e), pos);
 }
 
 auto DeleteUndoAction::undo(Control* control) -> bool {
@@ -31,8 +31,8 @@ auto DeleteUndoAction::undo(Control* control) -> bool {
 
     Document* doc = control->getDocument();
     doc->lock();
-    for (auto& elem: elements) {
-        elem.layer->insertElement(std::move(elem.elementOwn), elem.pos);
+    for (auto it = elements.rbegin(); it != elements.rend(); ++it) {
+        it->layer->insertElement(std::move(it->elementOwn), it->pos);
     }
     doc->unlock();
     for (const auto& elem: elements) {

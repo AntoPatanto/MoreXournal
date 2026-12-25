@@ -365,12 +365,9 @@ void LayerController::setLayerVisible(Layer::Index layerId, bool visible) {
  *
  * @param hideShow	Auto hide / show other layers,
  * 					as it was before the advance layer menu
- * @param clearSelection Clear / keep current selection before switching layers.
  */
-void LayerController::switchToLay(Layer::Index layerId, bool hideShow, bool clearSelection) {
-    if (clearSelection) {
-        control->clearSelectionEndText();
-    }
+void LayerController::switchToLay(Layer::Index layerId, bool hideShow) {
+    control->clearSelectionEndText();
 
     auto lock = std::shared_lock(*control->getDocument());
     PageRef p = getCurrentPage();
@@ -386,6 +383,16 @@ void LayerController::switchToLay(Layer::Index layerId, bool hideShow, bool clea
         for (Layer::Index i = 1; i <= p->getLayerCount(); i++) { p->setLayerVisible(i, i <= layerId); }
 
         fireLayerVisibilityChanged();
+    }
+}
+
+void LayerController::switchToLayOfPage(const PageRef& page, Layer::Index layerId) {
+    {
+        std::lock_guard lock(*control->getDocument());
+        page->setSelectedLayerId(layerId);
+    }
+    if (page == getCurrentPage()) {
+        fireSelectedLayerChanged();
     }
 }
 

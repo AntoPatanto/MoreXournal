@@ -117,6 +117,13 @@ auto PenInputHandler::actionStart(InputEvent const& event) -> bool {
 
     GtkXournal* xournal = this->inputContext->getXournal();
 
+    // The eraser tip of the pen erases the shape that was just drawn, it does not drag it. Like picking the eraser from
+    // the toolbar, it ends the transient selection.
+    if (toolType == TOOL_ERASER && xournal->selection && xournal->selection->isTransient()) {
+        xournal->view->clearSelection();
+        changeTool(event);
+    }
+
     // hand tool don't change the selection, so you can scroll e.g. with your touchscreen without remove the selection
     bool changeSelection = xournal->selection && toolType != TOOL_HAND;
     if ((event.state & GDK_SHIFT_MASK)) {
