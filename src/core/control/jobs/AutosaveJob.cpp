@@ -1,62 +1,62 @@
 #include "AutosaveJob.h"
 
-#include <glib.h>  // for g_message, g_warning
+#include <mutex>         // for lock_guard
+#include <shared_mutex>  // for shared_lock
+#include <utility>       // for move
 
-#include "control/Control.h"              // for Control
-#include "control/jobs/Job.h"             // for JOB_TYPE_AUTOSAVE, JobType
-#include "control/xojfile/SaveHandler.h"  // for SaveHandler
-#include "model/Document.h"               // for Document
-#include "undo/UndoRedoHandler.h"         // for UndoRedoHandler
-#include "util/PathUtil.h"                // for clearExtensions, getAutosav...
-#include "util/XojMsgBox.h"               // for XojMsgBox
-#include "util/i18n.h"                    // for FS, _F
+#include <glib.h>  // for g_message
 
-#include "filesystem.h"  // for path
+#include "control/Control.h"       // for Control
+#include "control/jobs/Job.h"      // for JOB_TYPE_AUTOSAVE, JobType
+#include "model/Document.h"        // for Document
+#include "undo/UndoRedoHandler.h"  // for UndoRedoHandler
+#include "util/PathUtil.h"         // for clearExtensions, getAutosav...
+#include "util/i18n.h"             // for FS, _F
 
-AutosaveJob::AutosaveJob(Control* control): control(control) {}
+AutosaveJob::AutosaveJob(Control* control, std::function<void(const std::string&)> callback):
+        control(control),
+        callback(std::move(callback)),
+        undoState(control->getUndoRedoHandler()->currentState()),
+        documentSession(control->getDocumentSession()) {
+    const Document* doc = control->getDocument();
+
+    std::shared_lock lock(*control->getDocument());
+    this->filepath = doc->getFilepath();
+    if (this->filepath.empty()) {
+        this->filepath = Util::getAutosaveFilepath();
+    } else {
+        this->filepath.replace_filename(fs::path(".") += this->filepath.filename());
+    }
+    Util::clearExtensions(this->filepath);
+    this->filepath += ".autosave.xopp";
+
+    this->handler.prepareSave(doc, this->filepath);
+}
 
 AutosaveJob::~AutosaveJob() = default;
 
-void AutosaveJob::afterRun() {
-    std::string msg = FS(_F("Error while autosaving: {1}") % this->error);
-    XojMsgBox::showErrorToUser(control->getGtkWindow(), msg);
+void AutosaveJob::run() {
+    g_message("%s", FS(_F("Autosaving to {1}") % this->filepath.u8string()).c_str());
+
+    this->handler.saveTo(this->filepath);
+    if (this->handler.getErrorMessage().empty()) {
+        // Not in afterRun(), which is not called any more if the application quits now
+        this->control->setLastAutosaveFile(this->filepath);
+    }
+    callAfterRun();
 }
 
-void AutosaveJob::run() {
-    SaveHandler handler;
-
-    control->getUndoRedoHandler()->documentAutosaved();
-
-    Document* doc = control->getDocument();
-
-    doc->lock_shared();
-    auto filepath = doc->getFilepath();
-
-    if (filepath.empty()) {
-        filepath = Util::getAutosaveFilepath();
-    } else {
-        filepath.replace_filename(fs::path(".") += filepath.filename());
+void AutosaveJob::afterRun() {
+    // Otherwise another document was opened meanwhile
+    if (this->handler.getErrorMessage().empty() && this->documentSession == this->control->getDocumentSession()) {
+        Document* doc = this->control->getDocument();
+        {
+            std::lock_guard lock(*doc);
+            this->handler.updateDocumentInfo(doc);
+        }
+        this->control->getUndoRedoHandler()->documentAutosaved(this->undoState);
     }
-    Util::clearExtensions(filepath);
-    filepath += ".autosave.xopp";
-
-    handler.prepareSave(doc, filepath);
-    doc->unlock_shared();
-
-    g_message("%s", FS(_F("Autosaving to {1}") % filepath.string()).c_str());
-
-    handler.saveTo(filepath);
-
-    doc->lock();
-    handler.updateDocumentInfo(doc);
-    doc->unlock();
-
-    this->error = handler.getErrorMessage();
-    if (!this->error.empty()) {
-        callAfterRun();
-    } else {
-        control->setLastAutosaveFile(filepath);
-    }
+    this->callback(this->handler.getErrorMessage());
 }
 
 auto AutosaveJob::getType() -> JobType { return JOB_TYPE_AUTOSAVE; }

@@ -67,10 +67,7 @@ void UndoRedoHandler::printContents() {
         for (auto it = stack.head; it != stack.end; it = stack.next(it)) {
             printAction(*it, ++n);
         }
-        g_message("savedUndo");
-        if (this->savedUndo) {
-            printAction(this->savedUndo);
-        }
+        g_message("savedState: %" PRIu64, this->savedState);
     }
 }
 
@@ -87,8 +84,9 @@ void UndoRedoHandler::clearContents() {
 
     stack = UndoStack();
 
-    this->savedUndo = nullptr;
-    this->autosavedUndo = nullptr;
+    this->savedState = 0;
+    this->autosavedState = 0;
+    this->oldestState = 0;
 
     printContents();
 }
@@ -180,6 +178,7 @@ void UndoRedoHandler::addUndoAction(UndoActionPtr action) {
         g_message("addUndoAction()::Delete UndoAction: %p / %s", stack.head->get(),
                   (*stack.head)->getClassName().c_str());
 #endif  // UNDO_TRACE
+        this->oldestState = (*stack.head)->getId();
         stack.head->reset();
     }
 
@@ -226,21 +225,14 @@ void UndoRedoHandler::fireUpdateUndoRedoButtons(const std::vector<PageRef>& page
 
 void UndoRedoHandler::addUndoRedoListener(UndoRedoListener* listener) { this->listener.emplace_back(listener); }
 
-auto UndoRedoHandler::isChanged() -> bool {
-    if (!canUndo()) {
-        return this->savedUndo;
-    }
-
-    return this->savedUndo != stack.prev(stack.head)->get();
+auto UndoRedoHandler::currentState() -> uint64_t {
+    return canUndo() ? (*stack.prev(stack.head))->getId() : this->oldestState;
 }
 
-auto UndoRedoHandler::isChangedAutosave() -> bool {
-    if (!canUndo()) {
-        return this->autosavedUndo;
-    }
-    return this->autosavedUndo != stack.prev(stack.head)->get();
-}
+auto UndoRedoHandler::isChanged() -> bool { return this->savedState != currentState(); }
 
-void UndoRedoHandler::documentAutosaved() { this->autosavedUndo = stack.prev(stack.head)->get(); }
+auto UndoRedoHandler::isChangedAutosave() -> bool { return this->autosavedState != currentState(); }
 
-void UndoRedoHandler::documentSaved() { this->savedUndo = stack.prev(stack.head)->get(); }
+void UndoRedoHandler::documentAutosaved(uint64_t state) { this->autosavedState = state; }
+
+void UndoRedoHandler::documentSaved(uint64_t state) { this->savedState = state; }

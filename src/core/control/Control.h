@@ -12,6 +12,8 @@
 #pragma once
 
 #include <cstddef>   // for size_t
+#include <cstdint>   // for uint64_t
+#include <functional>  // for function
 #include <memory>    // for unique_ptr
 #include <optional>  // for optional
 #include <string>    // for string, allocator
@@ -132,9 +134,16 @@ public:
     void saveAs(std::function<void(bool)> callback = [](bool) {});
 
     /**
-     * Marks the current document as saved if it is currently marked as unsaved.
+     * To be called when the document has been written to its file
+     * @param undoState What was written, see UndoRedoHandler::currentState()
      */
-    void resetSavedStatus();
+    void documentSaved(uint64_t undoState);
+
+    /// Whether the document is being written to its file. It can be edited in the meantime.
+    bool isSavingDocument() const { return isSaving; }
+
+    /// Changes whenever the current document is replaced by another one
+    size_t getDocumentSession() const { return documentSession; }
 
     /**
      * Close the current document, prompting to save unsaved changes.
@@ -406,6 +415,8 @@ protected:
     static bool loadMetadataCallback(MetadataCallbackData* data);
 
     void saveImpl(bool saveAs, std::function<void(bool)> callback);
+    void askWhereToSave(std::function<void(bool)> callback);
+    void startSaving(fs::path target, std::function<void(bool)> callback);
 
 private:
     /**
@@ -541,6 +552,13 @@ private:
      */
     guint autosaveTimeout = 0;
     fs::path lastAutosaveFilename;
+    bool isAutosaving = false;
+    bool autosaveFailed = false;
+
+    bool isSaving = false;
+    /// To be called once the running save is finished. The parameter tells whether it worked.
+    std::vector<std::function<void(bool)>> afterSave;
+    size_t documentSession = 0;
 
     XournalScheduler* scheduler;
 
