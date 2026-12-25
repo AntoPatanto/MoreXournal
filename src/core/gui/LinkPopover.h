@@ -34,6 +34,7 @@ public:
 
     void linkTo(Link* link);
     inline Link* getLink() const { return this->link; }
+    inline GtkLabel* getLabel() const { return this->label; }
 
 private:
     void positionPopover();
