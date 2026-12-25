@@ -117,6 +117,12 @@ void LoadHandler::finalizePage() {
 }
 
 void LoadHandler::addAudioAttachment(const fs::path& filename) {
+    if (!this->zipFp) {
+        logError(FS(_F("Could not open attachment: {1}. Error message: {2}") % filename.u8string() %
+                    _("File is not a zip archive")));
+        return;
+    }
+
     // Verify if attachment exists and is valid
     zip_stat_t attachmentFileStat;
     const int statStatus = zip_stat(this->zipFp.get(), char_cast(filename.u8string().c_str()), 0, &attachmentFileStat);
@@ -744,6 +750,12 @@ void LoadHandler::fixNullPressureValues(std::vector<Point> pts) {
 }
 
 auto LoadHandler::readZipAttachment(fs::path const& filename) -> std::unique_ptr<std::string> {
+    if (!this->zipFp) {
+        logError(FS(_F("Could not open attachment: {1}. Error message: {2}") % filename.u8string() %
+                    _("File is not a zip archive")));
+        return {};
+    }
+
     zip_stat_t attachmentFileStat;
     const int statStatus = zip_stat(this->zipFp.get(), char_cast(filename.u8string().c_str()), 0, &attachmentFileStat);
     if (statStatus != 0) {
