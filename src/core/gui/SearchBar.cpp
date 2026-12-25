@@ -1,6 +1,7 @@
 #include "SearchBar.h"
 
-#include <string>  // for allocator, string
+#include <algorithm>  // for min
+#include <string>     // for allocator, string
 
 #include <gdk/gdk.h>         // for GdkEventKey, GDK_SHIFT_MASK
 #include <gdk/gdkkeysyms.h>  // for GDK_KEY_Return
@@ -126,12 +127,25 @@ void SearchBar::search(Fun next) {
     if (*text == 0) {
         return;
     }
-    const size_t originalPage = page;
+    const size_t pageCount = control->getDocument()->getPageCount();
+    if (pageCount == 0) {
+        return;
+    }
+    if (page >= pageCount) {
+        // The page of the last search has been deleted, or another document has been opened
+        page = control->getCurrentPageNo();
+        indexInPage = 0;
+    }
+    // The page may have been edited since the last search
+    occurrences = 0;
+    control->searchTextOnPage(text, page, 1, &occurrences, nullptr);
+    indexInPage = std::min(indexInPage, occurrences + 1);
 
     XojPdfRectangle matchRect = XojPdfRectangle();
-    // Search backwards through the pages, wrapping around if needed.
-    for (;;) {
-        next(text);
+    // Search through the pages, wrapping around if needed. If the first step stays on the page, it finds something.
+    // Otherwise the last step is back on this page.
+    for (size_t i = 0; i < pageCount; ++i) {
+        next(text, pageCount);
         const bool found = control->searchTextOnPage(text, page, indexInPage, &occurrences, &matchRect);
 
         if (found) {
@@ -146,16 +160,12 @@ void SearchBar::search(Fun next) {
                                                       occurrences % (page + 1) % indexInPage)));
             return;
         }
-        if (page == originalPage) {
-            gtk_label_set_text(GTK_LABEL(lbSearchState), _("Text not found, searched on all pages"));
-            return;
-        }
     }
+    gtk_label_set_text(GTK_LABEL(lbSearchState), _("Text not found, searched on all pages"));
 }
 
 void SearchBar::searchNext() {
-    size_t pageCount = control->getDocument()->getPageCount();
-    search([&](const char* text) {
+    search([&](const char* text, size_t pageCount) {
         indexInPage++;
         if (indexInPage > occurrences) {
             control->searchTextOnPage(text, page, 1, &occurrences, nullptr);  // clear the active marker
@@ -169,15 +179,11 @@ void SearchBar::searchNext() {
 }
 
 void SearchBar::searchPrevious() {
-    size_t pageCount = control->getDocument()->getPageCount();
-    search([&](const char* text) {
+    search([&](const char* text, size_t pageCount) {
         indexInPage--;
-        if (indexInPage == 0 || indexInPage >= occurrences) {
+        if (indexInPage == 0 || indexInPage > occurrences) {
             control->searchTextOnPage(text, page, 1, &occurrences, nullptr);  // clear the active marker
-            page--;
-            if (page > pageCount) {
-                page = pageCount - 1;
-            }
+            page = (page == 0 ? pageCount : page) - 1;
             control->searchTextOnPage(text, page, 1, &occurrences, nullptr);
             indexInPage = occurrences;
         }
