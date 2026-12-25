@@ -120,11 +120,16 @@ auto VerticalToolHandler::finalize() -> std::unique_ptr<MoveUndoAction> {
     }
 
     const double dY = this->endY - this->startY;
-    auto undo = std::make_unique<MoveUndoAction>(this->layer, this->page, this->refElements(), 0, dY, this->layer,
-                                                 this->page);
+    std::unique_ptr<MoveUndoAction> undo;
+    if (dY != 0.0) {
+        undo = std::make_unique<MoveUndoAction>(this->layer, this->page, this->refElements(), 0, dY, this->layer,
+                                                this->page);
+    }
 
     for (auto&& e: this->elements) {
-        e->move(0, dY);
+        if (dY != 0.0) {
+            e->move(0, dY);
+        }
         this->layer->addElement(std::move(e));
     }
     this->elements.clear();
