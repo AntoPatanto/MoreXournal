@@ -246,6 +246,32 @@ SELECTION_TEST(aRotatedSelectionDoesNotRepaintWhenIdle, 1) {
     g_signal_handler_disconnect(app.xournal()->getWidget(), id);
 }
 
+SELECTION_TEST(penSizeAfterAResizeIsWhatWasPickedAndCanBeUndone, 1) {
+    const Stroke* plain = app.addStroke(0, {{100, 100}, {200, 180}}, 3);
+    const Stroke* pressure = app.addStroke(0, {{100, 300, 2}, {150, 320, 4}, {200, 380, Point::NO_PRESSURE}}, 3);
+    app.control->selectTool(TOOL_SELECT_OBJECT);
+    for (const Stroke* s: {plain, pressure}) {
+        const double originalPressure = s->getPoint(0).z;
+        app.select(0, s);
+        app.dragBottomRight(-40, -40);
+        app.undoStack()->addUndoAction(app.sel()->setSize(5, 5, 5));
+        app.deselect();
+        EXPECT_NEAR(s->getWidth(), 5, 1e-6);
+        app.undo();
+        app.undo();
+        app.deselect();
+        EXPECT_NEAR(s->getWidth(), 3, 1e-6);
+        EXPECT_NEAR(s->getPoint(0).z, originalPressure, 1e-6);
+        app.redo();
+        app.redo();
+        app.deselect();
+        EXPECT_NEAR(s->getWidth(), 5, 1e-6);
+        app.undo();
+        app.undo();
+        app.deselect();
+    }
+}
+
 namespace {
 /// A pen that sends its events directly to the input handler of the application
 class Pen {

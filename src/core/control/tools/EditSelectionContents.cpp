@@ -115,6 +115,23 @@ auto EditSelectionContents::setSize(double thicknessPen, double thicknessHighlig
 
     bool found = false;
 
+    // The strokes still have the width from before a pending resize, which multiplies it by this factor once it is
+    // applied (see Stroke::scale()). The undo action has to store the widths from after the resize, because it runs
+    // when the resize has been applied.
+    const double pendingFactor = this->restoreLineWidth ?
+                                         1. :
+                                         std::sqrt(std::abs(this->lastBounds.width / this->originalBounds.width *
+                                                            this->lastBounds.height / this->originalBounds.height));
+    const auto effectivePressure = [pendingFactor](Stroke* s) {
+        vector<double> pressure = SizeUndoAction::getPressure(s);
+        for (double& p: pressure) {
+            if (p != Point::NO_PRESSURE) {
+                p *= pendingFactor;
+            }
+        }
+        return pressure;
+    };
+
     for (Element* e: this->selected) {
         if (e->getType() == ELEMENT_STROKE) {
             auto* s = dynamic_cast<Stroke*>(e);
@@ -123,14 +140,14 @@ auto EditSelectionContents::setSize(double thicknessPen, double thicknessHighlig
             double originalWidth = s->getWidth();
 
             size_t pointCount = s->getPointCount();
-            vector<double> originalPressure = SizeUndoAction::getPressure(s);
+            vector<double> originalPressure = effectivePressure(s);
 
             if (tool == StrokeTool::PEN) {
-                s->setWidth(thicknessPen);
+                s->setWidth(thicknessPen / pendingFactor);
             } else if (tool == StrokeTool::HIGHLIGHTER) {
-                s->setWidth(thicknessHighlighter);
+                s->setWidth(thicknessHighlighter / pendingFactor);
             } else if (tool == StrokeTool::ERASER) {
-                s->setWidth(thicknessEraser);
+                s->setWidth(thicknessEraser / pendingFactor);
             }
 
             // scale the stroke
@@ -138,9 +155,10 @@ auto EditSelectionContents::setSize(double thicknessPen, double thicknessHighlig
             s->scalePressure(factor);
 
             // save the new pressure
-            vector<double> newPressure = SizeUndoAction::getPressure(s);
+            vector<double> newPressure = effectivePressure(s);
 
-            undo->addStroke(s, originalWidth, s->getWidth(), originalPressure, newPressure, pointCount);
+            undo->addStroke(s, originalWidth * pendingFactor, s->getWidth() * pendingFactor, originalPressure,
+                            newPressure, pointCount);
             found = true;
         }
     }
