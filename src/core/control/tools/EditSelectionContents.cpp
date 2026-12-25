@@ -419,12 +419,12 @@ void EditSelectionContents::updateContent(Rectangle<double> bounds, Rectangle<do
 
     this->rotation = rotation;
 
-    double fx = snappedBounds.width / this->lastSnappedBounds.width;
-    double fy = snappedBounds.height / this->lastSnappedBounds.height;
+    // The snapped bounds have the same factors, but their size can be 0 (e.g. the height of a horizontal line)
+    double fx = bounds.width / this->lastBounds.width;
+    double fy = bounds.height / this->lastBounds.height;
 
     bool rotate = (std::abs(this->rotation - this->lastRotation) > std::numeric_limits<double>::epsilon());
-    bool scale = (snappedBounds.width != this->lastSnappedBounds.width ||
-                  snappedBounds.height != this->lastSnappedBounds.height);
+    bool scale = (bounds.width != this->lastBounds.width || bounds.height != this->lastBounds.height);
 
     if (type == CURSOR_SELECTION_MOVE && move) {
         undo->addUndoAction(std::make_unique<MoveUndoAction>(this->sourceLayer, this->sourcePage, this->selected, mx,

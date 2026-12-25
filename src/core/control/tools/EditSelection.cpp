@@ -1557,9 +1557,8 @@ void EditSelection::readSerialized(ObjectInputStream& in) {
 
     this->rotation = in.readDouble();
 
-    this->contents =
-            std::make_unique<EditSelectionContents>(xoj::util::Rectangle<double>(), xoj::util::Rectangle<double>(),
-                                                    this->sourcePage, this->sourceLayer, this->view);
+    this->contents = std::make_unique<EditSelectionContents>(this->getRect(), this->snappedBounds, this->sourcePage,
+                                                             this->sourceLayer, this->view);
     this->contents->readSerialized(in);
 
     in.endObject();

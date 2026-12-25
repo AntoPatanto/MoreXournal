@@ -272,6 +272,34 @@ SELECTION_TEST(penSizeAfterAResizeIsWhatWasPickedAndCanBeUndone, 1) {
     }
 }
 
+SELECTION_TEST(undoOfResizingAHorizontalLineRestoresItsWidth, 1) {
+    const Stroke* s = app.addStroke(0, {{100, 200}, {300, 200}}, 4);
+    app.select(0, s);
+    app.dragBottomRight(150, 30);
+    app.deselect();
+    ASSERT_GT(s->getWidth(), 4.1);
+    const double scaledWidth = s->getWidth();
+    app.undo();
+    app.deselect();
+    EXPECT_NEAR(s->getWidth(), 4, 1e-6);
+    expectPoint(s, 1, 300, 200);
+    app.redo();
+    app.deselect();
+    EXPECT_NEAR(s->getWidth(), scaledWidth, 1e-6);
+
+    // Only the padding of the frame is resized here, but that changes the width of the stroke too
+    app.undo();
+    app.deselect();
+    app.select(0, s);
+    const auto r = app.sel()->getRect();
+    app.drag(CURSOR_SELECTION_BOTTOM, {200, r.y + r.height}, {200, r.y + r.height + 20});
+    app.deselect();
+    ASSERT_GT(s->getWidth(), 4.1);
+    app.undo();
+    app.deselect();
+    EXPECT_NEAR(s->getWidth(), 4, 1e-6);
+}
+
 namespace {
 /// A pen that sends its events directly to the input handler of the application
 class Pen {
