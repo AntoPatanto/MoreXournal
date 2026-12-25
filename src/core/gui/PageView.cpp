@@ -1074,14 +1074,14 @@ bool XojPageView::displayLinkPopover(std::shared_ptr<XojPdfPage> page, double pa
 
         if (auto uriOpt = dest->getURI()) {
             const std::string& uri = uriOpt.value();
-            char* uriLabel = g_markup_escape_text(uri.c_str(), -1);
+            char* escapedUri = g_markup_escape_text(uri.c_str(), -1);
 
             auto labelMarkup = serdes_stream<std::stringstream>();
-            labelMarkup << "<a href=" << std::quoted(uri) << ">" << uriLabel << "</a>";
+            labelMarkup << "<a href=\"" << escapedUri << "\">" << escapedUri << "</a>";
 
             std::string linkMarkup = labelMarkup.str();
 
-            g_free(uriLabel);
+            g_free(escapedUri);
 
             GtkWidget* label = gtk_label_new(nullptr);
             gtk_label_set_markup(GTK_LABEL(label), linkMarkup.c_str());
