@@ -31,10 +31,13 @@ void LayerController::documentChanged(DocumentChangeType type) {
 }
 
 void LayerController::pageSelected(size_t page) {
-    if (selectedPage == page) {
+    // Inserting or deleting pages may put another page at the same index
+    PageRef pageRef = control->getDocument()->getPage(page);
+    if (selectedPage == page && selectedPageRef.lock() == pageRef) {
         return;
     }
     selectedPage = page;
+    selectedPageRef = pageRef;
 
     fireRebuildLayerMenu();
 }
@@ -375,6 +378,10 @@ void LayerController::switchToLay(Layer::Index layerId, bool hideShow, bool clea
     auto lock = std::shared_lock(*control->getDocument());
     PageRef p = getCurrentPage();
     if (!p) {
+        return;
+    }
+    if (layerId > p->getLayerCount()) {
+        g_warning("LayerController::switchToLay(): the page has no layer %zu", layerId);
         return;
     }
 
