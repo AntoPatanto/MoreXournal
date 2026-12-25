@@ -197,11 +197,14 @@ static bool isBmp(const Image& i) {
 }
 
 void SaveHandler::visitImage(XmlImageNode* image, const Image* i) {
-    if (i->hasData() && !isBmp(*i)) {
-        image->setImageData(std::string(i->getBinaryData()));
-    } else {
-        image->setImage(i->getImage());
+    if (isBmp(*i)) {
+        if (auto* surface = i->getImage(); surface) {
+            image->setImage(surface);
+            return;
+        }
     }
+    // Also if the image is damaged and cannot be decoded: nothing gets lost
+    image->setImageData(i->getBinaryData());
 }
 
 void SaveHandler::visitLayer(XmlNode* page, const Layer* l) {
@@ -253,6 +256,10 @@ void SaveHandler::visitLayer(XmlNode* page, const Layer* l) {
             writeAudio(text, *t);
         } else if (e->getType() == ELEMENT_IMAGE) {
             auto* i = dynamic_cast<const Image*>(e);
+            if (!i->hasData()) {
+                g_warning("Trying to save an Image without data. Discarding it!");
+                continue;
+            }
             auto* image = new XmlImageNode(TAG_NAMES[TagType::IMAGE]);
             layer->addChild(image);
 
