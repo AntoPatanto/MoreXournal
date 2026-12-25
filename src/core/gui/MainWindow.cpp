@@ -776,7 +776,8 @@ static ThemeProperties getThemeProperties(GtkWidget* w) {
     g_debug("Extracted theme info: Name = %s, rootname = %s, dark = %s", name.get(), props.rootname.c_str(),
             dark ? "true" : "false");
 
-    props.dark = props.darkSuffix || dark;  // Some themes handle their dark variant via this setting
+    // Some themes handle their dark variant via this setting, others are dark without telling it in the name's suffix
+    props.dark = props.darkSuffix || dark || xoj::chrome::hasDarkThemeColors(gtk_widget_get_style_context(w));
 
     return props;
 }
