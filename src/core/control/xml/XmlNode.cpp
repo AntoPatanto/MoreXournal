@@ -86,6 +86,20 @@ void XmlNode::writeOut(OutputStream* out, ProgressListener* listener) {
 
 void XmlNode::addChild(XmlNode* node) { children.emplace_back(node); }
 
+bool XmlNode::hasValidUtf8() const {
+    for (const auto& attrib: attributes) {
+        if (!attrib->hasValidUtf8()) {
+            return false;
+        }
+    }
+    for (const auto& child: children) {
+        if (!child->hasValidUtf8()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void XmlNode::putAttrib(XMLAttribute* a) {
     for (auto& attrib: attributes) {
         if (attrib->getName() == a->getName()) {

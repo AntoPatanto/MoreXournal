@@ -486,6 +486,77 @@ auto Util::normalizeAssetPath(const fs::path& asset, const fs::path& base, PathS
     }
 }
 
+auto Util::encodeNonUtf8Path(std::u8string_view path) -> std::u8string {
+    if (g_utf8_validate(char_cast(path.data()), static_cast<gssize>(path.size()), nullptr)) {
+        return std::u8string(path);
+    }
+
+    static constexpr char8_t HEX[] = u8"0123456789ABCDEF";
+    std::u8string encoded;
+    encoded.reserve(path.size() + 16);
+    for (char8_t ch: path) {
+        const auto byte = static_cast<unsigned char>(ch);
+        if (byte == '%' || byte < 0x20 || byte >= 0x7f) {
+            encoded.push_back(u8'%');
+            encoded.push_back(HEX[(byte >> 4U) & 0x0fU]);
+            encoded.push_back(HEX[byte & 0x0fU]);
+        } else {
+            encoded.push_back(ch);
+        }
+    }
+    return encoded;
+}
+
+auto Util::decodeNonUtf8Path(const fs::path& path) -> std::optional<fs::path> {
+#ifdef _WIN32
+    (void)path;
+    return std::nullopt;
+#else
+    const std::string raw = path.generic_string();
+    if (raw.find('%') == std::string::npos) {
+        return std::nullopt;
+    }
+
+    auto hexValue = [](char c) -> int {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'A' && c <= 'F') {
+            return 10 + (c - 'A');
+        }
+        if (c >= 'a' && c <= 'f') {
+            return 10 + (c - 'a');
+        }
+        return -1;
+    };
+
+    std::string decoded;
+    decoded.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '%') {
+            if (i + 2 >= raw.size()) {
+                return std::nullopt;
+            }
+            const int hi = hexValue(raw[i + 1]);
+            const int lo = hexValue(raw[i + 2]);
+            if (hi < 0 || lo < 0) {
+                return std::nullopt;
+            }
+            decoded.push_back(static_cast<char>((hi << 4) | lo));
+            i += 2;
+        } else {
+            decoded.push_back(raw[i]);
+        }
+    }
+
+    // Raw non-UTF-8 bytes cannot appear in valid XML, so only decode when the result is non-UTF-8.
+    if (g_utf8_validate(decoded.data(), static_cast<gssize>(decoded.size()), nullptr)) {
+        return std::nullopt;
+    }
+    return fs::path(decoded);
+#endif
+}
+
 auto Util::isChildOrEquivalent(fs::path const& path, fs::path const& base) -> bool {
     auto safeCanonical = [](fs::path const& p) {
         try {

@@ -22,6 +22,7 @@ public:
 
 public:
     virtual void writeOut(OutputStream* out) = 0;
+    virtual bool hasValidUtf8() const { return true; }
 
     std::u8string getName();
 

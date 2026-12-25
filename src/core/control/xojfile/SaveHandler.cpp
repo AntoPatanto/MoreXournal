@@ -102,7 +102,7 @@ void SaveHandler::writeAudio(XmlNode* node, const AudioContent& audio) {
     if (!audio.getAudioFilename().empty()) {
         /** set stroke timestamp value to the XmlPointNode */
         node->setAttrib(xoj::xml_attrs::TIMESTAMP_STR, audio.getTimestamp());
-        auto audioFilename = audio.getAudioFilename().generic_u8string();
+        auto audioFilename = Util::encodeNonUtf8Path(audio.getAudioFilename().generic_u8string());
         node->setAttrib(xoj::xml_attrs::AUDIO_FILENAME_STR, audioFilename);
     }
 }
@@ -355,8 +355,8 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
             } else {
                 // "absolute" just means path. For backward compatibility, it is hard to change the word
                 background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ABSOLUTE]);
-                auto normalizedPath = Util::normalizeAssetPath(doc->getPdfFilepath(), target.parent_path(),
-                                                               doc->getPathStorageMode());
+                auto normalizedPath = Util::encodeNonUtf8Path(Util::normalizeAssetPath(
+                        doc->getPdfFilepath(), target.parent_path(), doc->getPathStorageMode()));
                 background->setAttrib(xoj::xml_attrs::FILENAME_STR, normalizedPath.c_str());
             }
         }
@@ -389,8 +389,8 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
         } else {
             // "absolute" just means path. For backward compatibility, it is hard to change the word
             background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ABSOLUTE]);
-            auto normalizedPath =
-                    Util::normalizeAssetPath(bgImg.getFilepath(), target.parent_path(), doc->getPathStorageMode());
+            auto normalizedPath = Util::encodeNonUtf8Path(
+                    Util::normalizeAssetPath(bgImg.getFilepath(), target.parent_path(), doc->getPathStorageMode()));
             background->setAttrib(xoj::xml_attrs::FILENAME_STR, normalizedPath.c_str());
 
             // Store the changed info to update the document in updateDocumentInfo()
@@ -435,6 +435,14 @@ void SaveHandler::writeBackgroundName(XmlNode* background, ConstPageRef p) {
 }
 
 void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
+    if (!root || !root->hasValidUtf8()) {
+        if (!this->errorMessage.empty()) {
+            this->errorMessage += "\n";
+        }
+        this->errorMessage += _("Could not write document: invalid UTF-8 text.");
+        return;
+    }
+
     GzOutputStream out(filepath);
 
     if (!out.getLastError().empty()) {
@@ -452,6 +460,14 @@ void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
 }
 
 void SaveHandler::saveTo(OutputStream* out, const fs::path& filepath, ProgressListener* listener) {
+    if (!root || !root->hasValidUtf8()) {
+        if (!this->errorMessage.empty()) {
+            this->errorMessage += "\n";
+        }
+        this->errorMessage += _("Could not write document: invalid UTF-8 text.");
+        return;
+    }
+
     out->write("<?xml version=\"1.0\" standalone=\"no\"?>\n");
     root->writeOut(out, listener);
 

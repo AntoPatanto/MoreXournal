@@ -42,6 +42,8 @@ public:
 
     virtual void writeOut(OutputStream* out) { writeOut(out, nullptr); }
 
+    virtual bool hasValidUtf8() const;
+
     void addChild(XmlNode* node);
 
 protected:

@@ -785,6 +785,12 @@ auto LoadHandler::readZipAttachment(fs::path const& filename) -> std::unique_ptr
 void LoadHandler::setAudioAttributes(AudioContent& audio, fs::path filename, size_t timestamp) {
     if (!filename.empty()) {
         if (this->isGzFile) {
+            std::error_code ec;
+            if (!fs::exists(filename, ec)) {
+                if (auto decoded = Util::decodeNonUtf8Path(filename); decoded) {
+                    filename = std::move(*decoded);
+                }
+            }
             audio.setAudioFilename(std::move(filename));
         } else {
             auto tempFile = getTempFileForPath(filename);
@@ -812,28 +818,37 @@ auto LoadHandler::getTempFileForPath(fs::path const& filename) -> fs::path {
 }
 
 auto LoadHandler::getAbsoluteFilepath(const fs::path& filename, bool attach) const -> fs::path {
-    fs::path absolutePath;
-
-    if (attach) {
-        // For a file xyz.xopp, the PDF background is saved in the same
-        // directory as xyz.xopp.[filename]
-        absolutePath = (fs::path{this->xournalFilepath} += ".") += filename;
-    } else {
+    auto resolve = [this, attach](const fs::path& name) -> fs::path {
+        if (attach) {
+            // For a file xyz.xopp, the PDF background is saved in the same
+            // directory as xyz.xopp.[filename]
+            return (fs::path{this->xournalFilepath} += ".") += name;
+        }
         // domain = "absolute" doesn't forcefully mean an absolute path
-        if (filename.is_relative()) {
+        if (name.is_relative()) {
             // The path is relative to the .xopp file's location
             this->doc->setPathStorageMode(Util::PathStorageMode::AS_RELATIVE_PATH);
-            absolutePath = fs::path{this->xournalFilepath}.remove_filename() / filename;
+            fs::path path = fs::path{this->xournalFilepath}.remove_filename() / name;
             std::error_code ec;
-            if (!fs::exists(absolutePath, ec)) {
-                auto normalized = absolutePath.lexically_normal();
+            if (!fs::exists(path, ec)) {
+                auto normalized = path.lexically_normal();
                 if (fs::exists(normalized, ec)) {
-                    absolutePath = std::move(normalized);
+                    path = std::move(normalized);
                 }
             }
-        } else {
-            this->doc->setPathStorageMode(Util::PathStorageMode::AS_ABSOLUTE_PATH);
-            absolutePath = filename;
+            return path;
+        }
+        this->doc->setPathStorageMode(Util::PathStorageMode::AS_ABSOLUTE_PATH);
+        return name;
+    };
+
+    fs::path absolutePath = resolve(filename);
+    if (!attach) {
+        std::error_code ec;
+        if (!fs::exists(absolutePath, ec)) {
+            if (auto decoded = Util::decodeNonUtf8Path(filename); decoded) {
+                return resolve(*decoded);
+            }
         }
     }
     return absolutePath;
