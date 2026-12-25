@@ -264,25 +264,10 @@ void EditSelection::finalizeSelection() {
         return;
     }
 
-    XojPageView* v = getPageViewUnderCursor();
-    if (v == nullptr) {  // Not on any page - move back to original page and position
-        double ox = this->snappedBounds.x - this->x;
-        double oy = this->snappedBounds.y - this->y;
-        this->x = this->contents->getOriginalX();
-        this->y = this->contents->getOriginalY();
-        this->snappedBounds.x = this->x + ox;
-        this->snappedBounds.y = this->y + oy;
-        v = this->contents->getSourceView();
-
-        PageRef page = v->getPage();
-        Layer* layer = page->getSelectedLayer();
-        // Create an Undo action to compensate - avoids Segfault/Freeze if the user presses undo after this happened
-        this->contents->updateContent(this->getRect(), this->snappedBounds, this->rotation, layer, page, this->undo,
-                                      CURSOR_SELECTION_MOVE);
+    // The elements land on the page of this->view: every move keeps it up to date
+    if (!this->contents->getInsertionOrder().empty() && this->getRect() != this->contents->getOriginalBounds()) {
+        this->bringBackOntoPage();
     }
-
-
-    this->view = v;
 
     auto insertOrder = this->contents->makeMoveEffective(this->getRect(), this->snappedBounds);
 
@@ -313,6 +298,30 @@ void EditSelection::finalizeSelection() {
 
     // This is needed if the selection not was 100% on a page
     this->view->getXournal()->repaintSelection(true);
+}
+
+void EditSelection::bringBackOntoPage() {
+    const PageRef page = this->view->getPage();
+    const double sin = std::abs(std::sin(this->rotation));
+    const double cos = std::abs(std::cos(this->rotation));
+    const double w = std::abs(this->snappedBounds.width) * cos + std::abs(this->snappedBounds.height) * sin;
+    const double h = std::abs(this->snappedBounds.width) * sin + std::abs(this->snappedBounds.height) * cos;
+    const double left = this->snappedBounds.x + this->snappedBounds.width / 2 - w / 2;
+    const double top = this->snappedBounds.y + this->snappedBounds.height / 2 - h / 2;
+
+    if (left <= page->getWidth() && left + w >= 0 && top <= page->getHeight() && top + h >= 0) {
+        return;
+    }
+
+    const double dx = std::max(0.0, std::min(left, page->getWidth() - w)) - left;
+    const double dy = std::max(0.0, std::min(top, page->getHeight() - h)) - top;
+    this->x += dx;
+    this->y += dy;
+    this->snappedBounds.x += dx;
+    this->snappedBounds.y += dy;
+    // This move needs its own undo action: the undo stack only knows the position off the page
+    this->contents->updateContent(this->getRect(), this->snappedBounds, this->rotation, page->getSelectedLayer(), page,
+                                  this->undo, CURSOR_SELECTION_MOVE);
 }
 
 auto EditSelection::makeMoveEffective() -> InsertionOrder {
@@ -423,17 +432,6 @@ auto EditSelection::isTransient() const -> bool { return this->transient; }
 void EditSelection::setSourceLayer(Layer* layer) {
     this->sourceLayer = layer;
     this->contents->setSourceLayer(layer);
-}
-
-void EditSelection::setGrabPointToCenter() {
-    this->relMousePosX = this->snappedBounds.width / 2;
-    this->relMousePosY = this->snappedBounds.height / 2;
-}
-
-auto EditSelection::getDestinationView() -> XojPageView* {
-    // Same choice as in finalizeSelection()
-    XojPageView* v = getPageViewUnderCursor();
-    return v ? v : this->contents->getSourceView();
 }
 
 /**
@@ -943,6 +941,11 @@ void EditSelection::moveSelection(double dx, double dy, bool addMoveUndo) {
     updateMatrix();
 
     if (addMoveUndo) {
+        if (!this->isMoving()) {
+            // No pointer involved: the centre decides on which page the selection is, not the last press
+            this->relMousePosX = this->snappedBounds.width / 2;
+            this->relMousePosY = this->snappedBounds.height / 2;
+        }
         XojPageView* v = getPageViewUnderCursor();
 
         if (v && v != this->view) {
@@ -953,9 +956,10 @@ void EditSelection::moveSelection(double dx, double dy, bool addMoveUndo) {
 
             translateToView(v);
         }
-        this->contents->updateContent(this->getRect(), this->snappedBounds, this->rotation,
-                                      this->view->getPage()->getSelectedLayer(), this->view->getPage(), this->undo,
-                                      CURSOR_SELECTION_MOVE);
+        this->sourcePage = this->view->getPage();
+        this->sourceLayer = this->sourcePage->getSelectedLayer();
+        this->contents->updateContent(this->getRect(), this->snappedBounds, this->rotation, this->sourceLayer,
+                                      this->sourcePage, this->undo, CURSOR_SELECTION_MOVE);
     }
 
     this->view->getXournal()->repaintSelection();

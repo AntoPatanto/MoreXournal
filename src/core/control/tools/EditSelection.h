@@ -214,12 +214,6 @@ public:
     void setTransient(bool transient);
     bool isTransient() const;
 
-    /// Let the centre of the selection decide which page the elements land on when the selection is finalized
-    void setGrabPointToCenter();
-
-    /// The view whose page receives the elements when the selection is finalized
-    XojPageView* getDestinationView();
-
 public:
     /**
      * Add an element to the this selection
@@ -355,6 +349,9 @@ public:
 private:
     /// Put the frame of the unrotated selection around elements with the given bounds
     void setFrame(const Range& bounds, const Range& snappingBounds);
+
+    /// If the selection lies completely outside of its page, move it to the closest position inside
+    void bringBackOntoPage();
 
     /// Whether the underlying page is dark (e.g. dark-recoloured or dark paper colour)
     bool isPaperDark() const;

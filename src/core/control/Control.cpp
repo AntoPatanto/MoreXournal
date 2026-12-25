@@ -2625,8 +2625,7 @@ void Control::duplicateSelection() {
         return;
     }
 
-    sel->setGrabPointToCenter();
-    XojPageView* view = sel->getDestinationView();
+    XojPageView* view = sel->getView();
     const bool transient = sel->isTransient();
     const std::vector<const Element*> originals = sel->getElementsView().clone();
     if (originals.empty()) {

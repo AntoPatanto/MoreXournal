@@ -269,6 +269,68 @@ SELECTION_TEST(deletingAScaledAndRotatedSelectionCanBeUndone, 1) {
     EXPECT_NEAR(s->getWidth(), 2, 1e-9);
 }
 
+SELECTION_TEST(deselectingDoesNotMoveElements, 2) {
+    // Sticks out of the top of the second page, over the first one
+    const Stroke* tall = app.addRect(1, 100, -80, 100, 300);
+    app.select(1, tall);
+    app.deselect();
+    EXPECT_TRUE(app.elements(0).empty());
+    EXPECT_EQ(app.elements(1), Elements{tall});
+    EXPECT_FALSE(app.undoStack()->canUndo());
+
+    // The last press was on a handle that lies outside of the page
+    const double pageWidth = app.page(0)->getWidth();
+    const Stroke* s = app.addRect(0, pageWidth - 52, 100);
+    app.select(0, s);
+    app.drag(CURSOR_SELECTION_MOVE, {pageWidth - 40, 120}, {pageWidth - 40, 420});
+    const auto r = app.sel()->getRect();
+    ASSERT_GT(r.x + r.width, pageWidth);
+    const P handle(r.x + r.width + 2, r.y + r.height / 2);
+    app.drag(CURSOR_SELECTION_RIGHT, handle, handle - P(20, 0));
+    app.deselect();
+    EXPECT_NEAR(s->getPoint(0).y, 400, 1e-6);
+}
+
+SELECTION_TEST(arrowKeysCanMoveTheTopOffThePage, 1) {
+    const Stroke* s = app.addRect(0, 100, 20, 100, 300);
+    app.select(0, s);
+    for (int i = 0; i < 40; i++) {
+        app.sel()->moveSelection(0, -1, true);
+    }
+    app.deselect();
+    expectPoint(s, 0, 100, -20);
+}
+
+SELECTION_TEST(arrowKeysAcrossPagesKeepUndoAndDeleteConsistent, 2) {
+    const double pageHeight = app.page(0)->getHeight();
+    const Stroke* s = app.addRect(0, 100, pageHeight - 50);
+    app.select(0, s);
+    app.sel()->moveSelection(0, 100, true);
+    EXPECT_EQ(app.sel()->getSourcePage(), app.page(1));
+    app.control->deleteSelection();
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(1), Elements{s});
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0), Elements{s});
+    EXPECT_TRUE(app.elements(1).empty());
+    expectPoint(s, 0, 100, pageHeight - 50);
+}
+
+SELECTION_TEST(selectionsDroppedOffThePageComeBackInside, 1) {
+    const Stroke* s = app.addRect(0, 100, 100);
+    app.select(0, s);
+    app.drag(CURSOR_SELECTION_MOVE, {110, 110}, {-390, 210});
+    app.deselect();
+    EXPECT_EQ(app.elements(0), Elements{s});
+    expectPoint(s, 0, 0, 200);
+    app.undo();
+    app.undo();
+    app.deselect();
+    expectPoint(s, 0, 100, 100);
+}
+
 SELECTION_TEST(undoRestoresTheFill, 1) {
     const Stroke* filled = app.addRect(0, 100, 100, 50, 40, 128);
     const Stroke* empty = app.addRect(0, 200, 100);
