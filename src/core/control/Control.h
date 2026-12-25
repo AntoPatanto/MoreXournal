@@ -469,6 +469,12 @@ private:
      */
     void closeDocument();
 
+    /**
+     * To be used if a dialog was open after a successful call to close(). Asks about the changes made in the meantime.
+     * @param state The undo state right after close()
+     */
+    void closeIfChangedSince(uint64_t state, std::function<void()> callback);
+
     void deleteRecoveryFile();
 
     /**

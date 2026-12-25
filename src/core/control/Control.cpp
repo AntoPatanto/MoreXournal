@@ -1559,10 +1559,25 @@ void Control::askToOpenFile() {
      */
     this->close([ctrl = this](bool closed) {
         if (closed) {
-            xoj::OpenDlg::showOpenFileDialog(ctrl->getGtkWindow(), ctrl->settings, [ctrl](fs::path path) {
+            const auto state = ctrl->undoRedo->currentState();
+            xoj::OpenDlg::showOpenFileDialog(ctrl->getGtkWindow(), ctrl->settings, [ctrl, state](fs::path path) {
                 g_message("%s", (_F("file: {1}") % path.string()).c_str());
-                ctrl->openFileWithoutSavingTheCurrentDocument(std::move(path), false, -1, [](bool) {});
+                ctrl->closeIfChangedSince(state, [ctrl, path = std::move(path)]() {
+                    ctrl->openFileWithoutSavingTheCurrentDocument(path, false, -1, [](bool) {});
+                });
             });
+        }
+    });
+}
+
+void Control::closeIfChangedSince(uint64_t state, std::function<void()> callback) {
+    if (this->undoRedo->currentState() == state) {
+        callback();
+        return;
+    }
+    this->close([callback = std::move(callback)](bool closed) {
+        if (closed) {
+            callback();
         }
     });
 }
@@ -1996,12 +2011,15 @@ void Control::loadMetadata(MetadataEntry md) {
 void Control::askToAnnotatePdf() {
     this->close([ctrl = this](bool closed) {
         if (closed) {
-            xoj::OpenDlg::showAnnotatePdfDialog(ctrl->getGtkWindow(), ctrl->settings,
-                                                [ctrl](fs::path path, bool attachPdf) {
-                                                    if (!path.empty()) {
-                                                        ctrl->openPdfFile(std::move(path), attachPdf, -1);
-                                                    }
-                                                });
+            const auto state = ctrl->undoRedo->currentState();
+            xoj::OpenDlg::showAnnotatePdfDialog(
+                    ctrl->getGtkWindow(), ctrl->settings, [ctrl, state](fs::path path, bool attachPdf) {
+                        if (!path.empty()) {
+                            ctrl->closeIfChangedSince(state, [ctrl, path = std::move(path), attachPdf]() {
+                                ctrl->openPdfFile(path, attachPdf, -1);
+                            });
+                        }
+                    });
         }
     });
 }
