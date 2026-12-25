@@ -721,7 +721,7 @@ void Control::deletePage() {
         return;
     }
 
-    if (pNr == npos || pNr > this->doc->getPageCount()) {
+    if (pNr == npos || pNr >= this->doc->getPageCount()) {
         // something went wrong...
         return;
     }
@@ -932,6 +932,13 @@ void Control::insertPage(const PageRef& page, size_t position, bool shouldScroll
     if (shouldScrollToPage) {
         scrollHandler->scrollToPage(position);
         firePageSelected(position);
+    } else {
+        // The current page stays the same, but its number may have changed and the page count did. The listeners were
+        // not told: Control::firePageSelected() and XournalView::pageSelected() do nothing for the current page.
+        DocumentHandler::firePageSelected(getCurrentPageNo());
+        if (auto current = getCurrentPage()) {
+            updatePageNumbers(getCurrentPageNo(), current->getPdfPageNr());
+        }
     }
 
     updatePageActions();
