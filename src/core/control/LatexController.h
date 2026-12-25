@@ -24,6 +24,7 @@
 #include "control/latex/LatexGenerator.h"  // for LatexGenerator
 #include "gui/dialog/AbstractLatexDialog.h"
 #include "model/PageRef.h"  // for PageRef
+#include "util/raii/GObjectSPtr.h"  // for GObjectSPtr
 
 #include "filesystem.h"  // for path
 
@@ -98,6 +99,11 @@ private:
     void updateStatus();
     bool isUpdating();
 
+    /// Ends the TeX command if it is still running after the given time. Replaces the last limit.
+    void limitRenderTime(guint seconds);
+    void clearRenderTimeout();
+    void killRenderProcess();
+
     /**
      * Load the preview PDF from disk and create a TexImage object.
      */
@@ -148,6 +154,16 @@ private:
      * Whether a preview is currently being generated.
      */
     GCancellable* updating_cancellable = nullptr;
+
+    /// The TeX command that is currently running
+    xoj::util::GObjectSPtr<GSubprocess> renderProcess;
+    guint renderTimeout = 0;
+    /// The dialog and this controller are not destroyed if the application quits: end the TeX command then
+    xoj::util::GObjectSPtr<GApplication> application;
+    gulong shutdownHandler = 0;
+    bool renderTimedOut = false;
+    /// The TeX string was changed after renderProcess was started
+    bool renderOutdated = false;
 
     /**
      * The output of the last run of the
