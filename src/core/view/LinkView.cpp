@@ -1,11 +1,28 @@
 #include "LinkView.h"
 
+#include <string>
+#include <string_view>
+
 #include "model/Link.h"               // for Link
 #include "util/Color.h"               // for cairo_set_source_rgbi
 #include "util/Matrix.h"              // for Matrix
 #include "util/raii/CairoWrappers.h"  // for CairoSaveGuard
 
 using namespace xoj::view;
+
+namespace {
+std::string escapeCairoTagAttr(std::string_view value) {
+    std::string escaped;
+    escaped.reserve(value.size());
+    for (char c: value) {
+        if (c == '\\' || c == '\'') {
+            escaped.push_back('\\');
+        }
+        escaped.push_back(c);
+    }
+    return escaped;
+}
+}  // namespace
 
 LinkView::LinkView(const Link* link): link(link) {}
 
@@ -23,7 +40,8 @@ void LinkView::draw(const Context& ctx) const {
     cairo_set_operator(ctx.cr, CAIRO_OPERATOR_SOURCE);
     Util::cairo_set_source_rgbi(ctx.cr, link->getColor());
 
-    cairo_tag_begin(ctx.cr, CAIRO_TAG_LINK, ("uri='" + link->getUrl() + "'").c_str());
+    const std::string attrs = "uri='" + escapeCairoTagAttr(link->getUrl()) + "'";
+    cairo_tag_begin(ctx.cr, CAIRO_TAG_LINK, attrs.c_str());
 
     link->getTransformation().transformCairo(ctx.cr);
 
