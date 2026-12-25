@@ -37,6 +37,7 @@ jobs:
           sparse-checkout: |
             ${{ env.build-targets-json }}
             CMakeLists.txt
+            rpm/fedora/morexournal.spec
           sparse-checkout-cone-mode: false
       - name: 'Parse targets list and setup version string'
         id: parse
@@ -77,6 +78,20 @@ jobs:
               return
             }
             const cmakeVersion = match[1]
+
+            const rpmSpec = fs.readFileSync('rpm/fedora/morexournal.spec', 'utf8')
+            const specMatch = rpmSpec.match(/^Version:\s+([0-9]+\.[0-9]+\.[0-9]+)/m)
+            if (!specMatch) {
+              core.setFailed('Could not parse Version from rpm/fedora/morexournal.spec')
+              return
+            }
+            const specVersion = specMatch[1]
+            if (specVersion !== cmakeVersion) {
+              core.setFailed(
+                `rpm/fedora/morexournal.spec Version (${specVersion}) does not match CMakeLists.txt project VERSION (${cmakeVersion}). Update both before releasing.`
+              )
+              return
+            }
 
             if (context.eventName === 'push' && process.env.GITHUB_REF_TYPE === 'tag') {
               const tag = process.env.GITHUB_REF_NAME

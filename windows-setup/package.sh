@@ -1,19 +1,21 @@
 #!/bin/bash
 
+set -euo pipefail
+
 # Windows packaging script. This does the following:
 # 1. Run "install" target from CMake into setup folder
 # 2. Copy runtime dependencies into setup folder
 # 3. Create version file and execute NSIS to create installer
 
-if [ -z $1 ]; then
+if [ -z "${1:-}" ]; then
     build_dir="$(pwd)"
 else
-    build_dir="$(cd $1; pwd)"
+    build_dir="$(cd "$1" && pwd)"
 fi
 setup_dir_name="dist"  # Same as in morexournal.nsi
 installer_name="morexournal-setup.exe"  # Same as in morexournal.nsi
 setup_dir="$build_dir/$setup_dir_name"
-script_dir=$(dirname $(readlink -f "$0"))
+script_dir=$(dirname "$(readlink -f "$0")")
 echo "Installing to $setup_dir and making installer $build_dir/$installer_name"
 
 prefix=${MSYSTEM_PREFIX:-/ucrt64}
@@ -22,34 +24,37 @@ echo "Set prefix to ${prefix}"
 # delete old setup, if there
 echo "clean dist folder"
 rm -rf "$setup_dir"
-rm -rf "$build_dir/$installer_name"
+rm -rf "${build_dir:?}/$installer_name"
 
 mkdir "$setup_dir"
 mkdir "$setup_dir"/lib
 
 echo "copy installed files"
-(cd $build_dir && cmake --install . --prefix "$setup_dir")
+(cd "$build_dir" && cmake --install . --prefix "$setup_dir")
 
 echo "copy libraries"
 ldd "$build_dir/morexournal.exe" "$build_dir/morexournal-mcp.exe" | grep "${prefix}.*\.dll" -o | sort -u | xargs -I{} cp "{}" "$setup_dir"/bin/
 # CI workaround: copy libcrypto and libssl in case they are not already copied.
-ldd "$build_dir/morexournal.exe" | grep -E 'lib(ssl|crypto)[^\.]*\.dll' -o | sort -u | xargs -I{} cp "${prefix}/bin/{}" "$setup_dir"/bin/
+if ssl_dlls=$(ldd "$build_dir/morexournal.exe" | grep -E 'lib(ssl|crypto)[^\.]*\.dll' -o | sort -u); then
+    printf '%s\n' "$ssl_dlls" | xargs -I{} cp "${prefix}/bin/{}" "$setup_dir"/bin/
+fi
 
 echo "Installing GTK/Glib translations"
 # Copy system locale files
 for trans in "$build_dir"/po/*.gmo; do
     # Bail if there are no translations at all
-    [ -f "$trans" ] || break;
+    [ -f "$trans" ] || break
 
     # Retrieve locale from name of translation file
-    locale=$(basename -s .gmo $trans)
-    locale_no_country=$(echo $locale | sed 's/_.*//')
+    locale=$(basename -s .gmo "$trans")
+    locale_no_country=${locale%%_*}
 
-    # GTK / GLib Translation
+    # GTK / GLib Translation (not every language has every .mo file)
     for f in "glib20.mo" "gdk-pixbuf.mo" "gtk30.mo" "gtk30-properties.mo"; do
         install -Dvm644 "$prefix/share/locale/$locale/LC_MESSAGES/$f" "$setup_dir/share/locale/$locale/LC_MESSAGES/$f" \
-          || ([ "$locale" != "$locale_no_country" ] \
-              && install -Dvm644 "$prefix/share/locale/$locale_no_country/LC_MESSAGES/$f" "$setup_dir/share/locale/$locale_no_country/LC_MESSAGES/$f")
+          || { [ "$locale" != "$locale_no_country" ] \
+              && install -Dvm644 "$prefix/share/locale/$locale_no_country/LC_MESSAGES/$f" "$setup_dir/share/locale/$locale_no_country/LC_MESSAGES/$f"; } \
+          || true
     done
 done
 
@@ -101,7 +106,6 @@ echo "copy lua-gobject and dependencies"
 cp "$prefix"/bin/libgirepository-2.0-0.dll "$setup_dir"/bin
 mkdir -p "$setup_dir"/lib/lua/5.5/LuaGObject
 cp "$prefix"/lib/lua/5.5/LuaGObject/lua_gobject_core.dll "$setup_dir"/lib/lua/5.5/LuaGObject
-cp "$prefix"/lib/libgirepository-2.0.dll.a "$setup_dir"/lib
 mkdir "$setup_dir"/lib/girepository-1.0
 cp "$prefix"/lib/girepository-1.0/*.typelib "$setup_dir"/lib/girepository-1.0
 mkdir -p "$setup_dir"/share/lua/5.5
@@ -110,10 +114,9 @@ cp -r "$prefix"/share/lua/5.5/LuaGObject/ "$setup_dir"/share/lua/5.5
 
 echo "copy qpdf"
 cp "$prefix"/bin/libqpdf*.dll "$setup_dir"/bin
-cp "$prefix"/lib/libqpdf* "$setup_dir"/lib
 
 echo "create installer"
-version=$(cat "$build_dir/VERSION" | sed '1!d')
+version=$(sed '1!d' "$build_dir/VERSION")
 "/c/Program Files (x86)/NSIS/Bin/makensis.exe" -NOCD       \
     -DMOREXOURNAL_VERSION="$version"                       \
     -DSETUP_DIR="$setup_dir"                               \

@@ -392,7 +392,7 @@ auto findResourcePath(const fs::path& searchFile) -> fs::path {
 }
 
 auto defaultLatexTemplatePath() -> fs::path {
-    fs::path resourcesDir = findResourcePath("resources/");
+    fs::path resourcesDir = findResourcePath("resources/default_template.tex");
     if (resourcesDir.empty()) {
         resourcesDir = Util::getDataPath() / "resources";
     }

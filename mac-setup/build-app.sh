@@ -33,8 +33,16 @@ if [ ! -f "$GTK_MAC_BUNDLER" ]; then
   echo "Existing gtk-mac-bundler not found, installing a new one in $GTK_MAC_BUNDLER_VENV"
   python3 -m venv "$GTK_MAC_BUNDLER_VENV"
 
+  GTK_MAC_BUNDLER_COMMIT="fbc6ffd1590cec6fef6e17ec19b6aa00ce01ca6d"
   if [ ! -d gtk-mac-bundler ]; then
-    git clone --depth=1 https://gitlab.gnome.org/GNOME/gtk-mac-bundler.git
+    mkdir -p gtk-mac-bundler
+    (
+      cd gtk-mac-bundler
+      git init -b main
+      git remote add origin https://gitlab.gnome.org/GNOME/gtk-mac-bundler.git
+      git fetch --depth 1 origin "$GTK_MAC_BUNDLER_COMMIT"
+      git checkout FETCH_HEAD
+    )
   fi
   pushd gtk-mac-bundler
   # The install script assumes it will install to some global path

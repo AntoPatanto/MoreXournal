@@ -26,34 +26,11 @@ target_compile_features (morexournal-thumbnailer PRIVATE cxx_std_20)
 target_link_libraries (morexournal-thumbnailer
   util
   ${ZLIB_LIBRARIES}
-  ${librsvg_LDFLAGS}
-  ${Glib_LDFLAGS}
-  ${ZIP_LDFLAGS}
   )
-
-target_include_directories (morexournal-thumbnailer PRIVATE ${librsvg_INCLUDE_DIRS})
 
 ## Install ##
 
 install (TARGETS morexournal-thumbnailer
   RUNTIME DESTINATION bin
   COMPONENT morexournal-thumbnailer
-)
-
-## Desktop install targets ##
-
-configure_file (xournalpp-thumbnailer-xoj.schemas xournalpp-thumbnailer-xoj.schemas COPYONLY)
-
-add_custom_target (desktop-install-thumbnailer
-  COMMAND "${PROJECT_SOURCE_DIR}/src/xoj-preview-extractor/desktop-install.sh" install
-
-  COMMENT "Install morexournal-thumbnailer as xoj file thumbnail generator"
-  SOURCES xournalpp-thumbnailer xournalpp-thumbnailer-xoj.schemas desktop-install.sh
-)
-
-add_custom_target (desktop-uninstall-thumbnailer
-  COMMAND "${PROJECT_SOURCE_DIR}/src/xoj-preview-extractor/desktop-install.sh" uninstall
-
-  COMMENT "Uninstall morexournal-thumbnailer as xoj file thumbnail generator"
-  SOURCES xournalpp-thumbnailer xournalpp-thumbnailer-xoj.schemas desktop-install.sh
 )

@@ -97,6 +97,17 @@ if [[ ! -d "$APPDIR" ]]; then
     tar xf "$TAR_NAME" --one-top-level="$APPDIR"/usr --strip-components=1
 fi
 
+# Bundle GtkSourceView language specs and style schemes so the LaTeX editor
+# and Preferences dialog work on systems without libgtksourceview-4-common.
+GTKSOURCEVIEW_DIR="${GTKSOURCEVIEW_DIR:-/usr/share/gtksourceview-4}"
+if [[ ! -d "$GTKSOURCEVIEW_DIR" ]]; then
+    echo "Error: GtkSourceView data directory not found at $GTKSOURCEVIEW_DIR" >&2
+    exit 1
+fi
+mkdir -p "$APPDIR/usr/share"
+rm -rf "$APPDIR/usr/share/gtksourceview-4"
+cp -r "$GTKSOURCEVIEW_DIR" "$APPDIR/usr/share/gtksourceview-4"
+
 ICON_FILE="$APPDIR"/usr/share/icons/hicolor/scalable/apps/io.github.antopatanto.morexournal.svg
 DESKTOP_FILE="$APPDIR"/usr/share/applications/io.github.antopatanto.morexournal.desktop
 echo "Use the icon file $ICON_FILE and the desktop file $DESKTOP_FILE"

@@ -13,7 +13,7 @@ runs:
     uses: actions/cache/restore@v6
     with:
       path: "${{github.workspace}}/blob"
-      key: ${{ runner.os }}-${{ runner.arch }}-blob-${{ hashFiles('mac-setup/CI_jhbuild.sh', 'mac-setup/jhbuild-version.lock', 'mac-setup/xournalpp.modules', 'mac-setup/gtk-osx.patch') }}
+      key: ${{ runner.os }}-${{ runner.arch }}-blob-${{ hashFiles('mac-setup/CI_jhbuild.sh', 'mac-setup/jhbuild-version.lock', 'mac-setup/xournalpp.modules') }}
   - name: 'Install Perl XML::Parser' # Needed for compilation of Intltool in the blob
     if: steps.restore-blob.outputs.cache-hit != 'true'
     uses: perl-actions/install-with-cpm@v2
@@ -45,7 +45,8 @@ runs:
   - name: 'Install ninja'
     shell: bash
     run: |
-      curl -L -o ninja-mac.zip https://github.com/ninja-build/ninja/releases/download/v1.11.1/ninja-mac.zip
+      curl -fsSL -o ninja-mac.zip https://github.com/ninja-build/ninja/releases/download/v1.11.1/ninja-mac.zip
+      printf '482ecb23c59ae3d4f158029112de172dd96bb0e97549c4b1ca32d8fad11f873e  ninja-mac.zip\n' | shasum -a 256 -c -
       unzip ninja-mac.zip -d "${{inputs.install_path}}/gtk/inst/bin"
       rm ninja-mac.zip
   - name: 'Setup ENV for future steps'
