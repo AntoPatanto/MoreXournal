@@ -3,6 +3,7 @@
 #ifdef ENABLE_QPDF
 
 #include <algorithm>
+#include <memory>  // for make_unique, unique_ptr
 #include <sstream>  // for ostringstream
 #include <vector>   // for vector
 
@@ -11,6 +12,7 @@
 #define POINTERHOLDER_TRANSITION 4  // Only used for QPDF 11
 #endif
 #include <qpdf/QPDF.hh>
+#include <qpdf/QPDFAcroFormDocumentHelper.hh>
 #include <qpdf/QPDFPageDocumentHelper.hh>
 #include <qpdf/QPDFPageObjectHelper.hh>
 #include <qpdf/QPDFWriter.hh>
@@ -105,6 +107,9 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
             xobj.getDict().getKey("/Group").removeKey("/I");
         }
 
+        std::unique_ptr<QPDFAcroFormDocumentHelper> bgAcroForm;
+        std::unique_ptr<QPDFAcroFormDocumentHelper> overlayAcroForm;
+
         auto outputPages = QPDFPageDocumentHelper(background).getAllPages();
         for (size_t n = 0, overlayPagesConsumed = 0; n < outputPageInfos.size(); n++) {
             auto [hasOverlay, bgIndex] = outputPageInfos[n];
@@ -146,6 +151,15 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
                         page.addPageContents(QPDFObjectHandle::newStream(&background, "q\n"), true);
                         page.addPageContents(QPDFObjectHandle::newStream(&background, "\nQ\n" + content), false);
 #endif
+                        if (overlayPages[overlayPagesConsumed].getObjectHandle().hasKey("/Annots")) {
+                            if (!bgAcroForm) {
+                                bgAcroForm = std::make_unique<QPDFAcroFormDocumentHelper>(background);
+                                overlayAcroForm = std::make_unique<QPDFAcroFormDocumentHelper>(overlay);
+                            }
+                            // Form XObjects carry drawing commands only, not /Annots such as Cairo link tags.
+                            page.copyAnnotations(overlayPages[overlayPagesConsumed], m, bgAcroForm.get(),
+                                                 overlayAcroForm.get());
+                        }
                     }
                 } else {
                     // Simply insert the overlay as a page
