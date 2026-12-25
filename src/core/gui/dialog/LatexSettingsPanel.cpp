@@ -35,6 +35,13 @@ class GladeSearchpath;
 constexpr auto UI_FILE = "latexSettings.glade";
 constexpr auto UI_PANEL_NAME = "latexSettingsPanel";
 
+struct LatexSettingsPanel::TestRunState {
+    LatexSettingsPanel* panel = nullptr;
+    fs::path tmpDir;
+};
+
+LatexSettingsPanel::~LatexSettingsPanel() { cancelPendingTest(); }
+
 LatexSettingsPanel::LatexSettingsPanel(GladeSearchpath* gladeSearchPath):
         builder(gladeSearchPath, UI_FILE),
         panel(builder.get(UI_PANEL_NAME)),
@@ -151,7 +158,85 @@ void LatexSettingsPanel::save(LatexSettings& settings) {
     settings.temporaryFileExt = gtk_editable_get_text(GTK_EDITABLE(builder.get("latexTemporaryFileExt")));
 }
 
+void LatexSettingsPanel::cancelPendingTest() {
+    if (this->activeTest) {
+        this->activeTest->panel = nullptr;
+        this->activeTest.reset();
+    }
+    if (this->testCancellable) {
+        g_cancellable_cancel(this->testCancellable.get());
+        this->testCancellable.reset();
+    }
+    if (this->testProcess) {
+        g_subprocess_force_exit(this->testProcess.get());
+        this->testProcess.reset();
+    }
+}
+
+void LatexSettingsPanel::onCheckDepsFinished(GObject* sourceObj, GAsyncResult* res, gpointer userData) {
+    std::unique_ptr<std::shared_ptr<TestRunState>> holder(static_cast<std::shared_ptr<TestRunState>*>(userData));
+    auto state = *holder;
+    auto* proc = G_SUBPROCESS(sourceObj);
+
+    GError* err = nullptr;
+    GBytes* stdoutBytes = nullptr;
+    const gboolean ok = g_subprocess_communicate_finish(proc, res, &stdoutBytes, nullptr, &err);
+    if (stdoutBytes) {
+        g_bytes_unref(stdoutBytes);
+    }
+
+    if (!state->panel) {
+        if (err) {
+            g_error_free(err);
+        }
+        return;
+    }
+
+    LatexSettingsPanel* self = state->panel;
+    if (self->activeTest == state) {
+        self->activeTest.reset();
+        self->testCancellable.reset();
+        self->testProcess.reset();
+        gtk_widget_set_sensitive(self->builder.get("latexSettingsTestBtn"), TRUE);
+    }
+
+    if (err && g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+        g_error_free(err);
+        return;
+    }
+
+    std::string msg;
+    bool fail = false;
+    if (!ok) {
+        msg = FS(_F("Error: {1}. Please check the contents of {2}") % (err ? err->message : "") %
+                 state->tmpDir.u8string());
+        fail = true;
+    } else if (!g_subprocess_get_successful(proc)) {
+        std::string detail;
+        if (g_subprocess_get_if_exited(proc)) {
+            detail = FS(_F("Child process exited with code {1}") % g_subprocess_get_exit_status(proc));
+        } else if (g_subprocess_get_if_signaled(proc)) {
+            detail = FS(_F("Child process killed by signal {1}") % g_subprocess_get_term_sig(proc));
+        } else {
+            detail = _("Child process failed");
+        }
+        msg = FS(_F("Error: {1}. Please check the contents of {2}") % detail % state->tmpDir.u8string());
+        fail = true;
+    } else {
+        msg = _("Sample LaTeX file generated successfully.");
+    }
+
+    if (err) {
+        g_error_free(err);
+    }
+
+    XojMsgBox::showMessageToUser(GTK_WINDOW(gtk_widget_get_ancestor(GTK_WIDGET(self->panel), GTK_TYPE_WINDOW)), msg,
+                                 fail ? GTK_MESSAGE_ERROR : GTK_MESSAGE_INFO);
+}
+
 void LatexSettingsPanel::checkDeps() {
+    cancelPendingTest();
+
     LatexSettings settings;
     this->save(settings);
     std::string msg;
@@ -170,15 +255,15 @@ void LatexSettingsPanel::checkDeps() {
             auto const& tmpDir = Util::getTmpDirSubfolder("tex");
             auto result = LatexGenerator(settings).asyncRun(tmpDir, sample);
             if (auto* proc = std::get_if<GSubprocess*>(&result)) {
-                GError* err = nullptr;
-                if (g_subprocess_wait_check(*proc, nullptr, &err)) {
-                    msg = _("Sample LaTeX file generated successfully.");
-                } else {
-                    msg = FS(_F("Error: {1}. Please check the contents of {2}") % err->message % tmpDir.u8string());
-                    g_error_free(err);
-                    fail = true;
-                }
-                g_object_unref(*proc);
+                this->testProcess = xoj::util::GObjectSPtr<GSubprocess>(*proc, xoj::util::adopt);
+                this->testCancellable = xoj::util::GObjectSPtr<GCancellable>(g_cancellable_new(), xoj::util::adopt);
+                auto state = std::make_shared<TestRunState>(TestRunState{this, tmpDir});
+                this->activeTest = state;
+                gtk_widget_set_sensitive(builder.get("latexSettingsTestBtn"), FALSE);
+                g_subprocess_communicate_async(this->testProcess.get(), nullptr, this->testCancellable.get(),
+                                               onCheckDepsFinished,
+                                               new std::shared_ptr<TestRunState>(std::move(state)));
+                return;
             } else if (auto* err = std::get_if<LatexGenerator::GenError>(&result)) {
                 msg = err->message;
                 fail = true;
