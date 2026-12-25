@@ -134,7 +134,7 @@
     ${prefix}/share/morexournal/plugins
   </data>
 
-  <data dest="${bundle}/Contents/Resources">
+  <data dest="${bundle}/Contents/Resources/resources">
     ${prefix}/share/morexournal/resources
   </data>
 
