@@ -1217,3 +1217,42 @@ TEST(SettingsTest, testResolveMovedPalettePath) {
 
     fs::remove_all(baseDir, ec);
 }
+
+TEST(SettingsTest, testEmptyDeviceClassEntryIsIgnoredAndCleanedUp) {
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_emptyDeviceClass.xml"};
+    {
+        std::ofstream out(tmp.path, std::ios::binary);
+        out << R"(<?xml version="1.0" encoding="UTF-8"?>
+<settings>
+  <property name="uiLayoutVersion" value="3"/>
+  <data name="deviceClasses">
+    <data name="">
+      <attribute name="deviceClass" type="int" value="0"/>
+      <attribute name="deviceSource" type="int" value="0"/>
+    </data>
+    <data name="Real Stylus">
+      <attribute name="deviceClass" type="int" value="2"/>
+      <attribute name="deviceSource" type="int" value="1"/>
+    </data>
+  </data>
+</settings>
+)";
+    }
+
+    Settings s(tmp.path);
+    ASSERT_TRUE(s.load());
+
+    const auto devices = s.getKnownInputDevices();
+    ASSERT_EQ(devices.size(), 1U);
+    EXPECT_EQ(devices[0].getName(), "Real Stylus");
+
+    // Attempting to store an empty device name must be ignored
+    s.setDeviceClassForDevice("", GDK_SOURCE_MOUSE, InputDeviceTypeOption::Disabled);
+    EXPECT_EQ(s.getKnownInputDevices().size(), 1U);
+
+    // Next real save must not write back the empty device entry
+    s.setSidebarWidth(230);
+    std::ifstream in(tmp.path, std::ios::binary);
+    const std::string savedXml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(savedXml.find("<data name=\"\">"), std::string::npos);
+}

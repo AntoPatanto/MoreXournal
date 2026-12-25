@@ -1347,7 +1347,11 @@ void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
 
 void Settings::loadDeviceClasses() {
     SElement& s = getCustomElement("deviceClasses");
+    s.children().erase("");
     for (auto device: s.children()) {
+        if (device.first.empty()) {
+            continue;
+        }
         SElement& deviceNode = device.second;
         int deviceClass = 0;
         int deviceSource = 0;
@@ -3358,6 +3362,9 @@ void Settings::setDeviceClassForDevice(GdkDevice* device, InputDeviceTypeOption 
 
 void Settings::setDeviceClassForDevice(const string& deviceName, GdkInputSource deviceSource,
                                        InputDeviceTypeOption deviceClass) {
+    if (deviceName.empty()) {
+        return;
+    }
     auto it = inputDeviceClasses.find(deviceName);
     if (it != inputDeviceClasses.end()) {
         it->second.first = deviceClass;
