@@ -195,6 +195,39 @@ void expectPoint(const Stroke* s, size_t n, double x, double y) {
     TEST_F(SelectionTest_##NAME, works) {}              \
     void SelectionTest_##NAME::body(App& app)
 
+SELECTION_TEST(undoAfterScrollingAwayKeepsThePage, 3) {
+    const Stroke* s = app.addRect(0, 100, 100);
+    app.select(0, s);
+    app.sel()->moveSelection(5, 0, true);
+    app.control->getScrollHandler()->scrollToPage(2);
+    pump(50);
+    ASSERT_EQ(app.control->getCurrentPageNo(), 2U);
+
+    app.undo();
+    ASSERT_TRUE(app.sel());
+    EXPECT_EQ(app.sel()->getSourcePage(), app.page(0));
+    app.deselect();
+    EXPECT_EQ(app.elements(0), Elements{s});
+    EXPECT_TRUE(app.elements(2).empty());
+    expectPoint(s, 0, 100, 100);
+}
+
+SELECTION_TEST(undoingALayerChangeLeavesTheSelectedElementsOnTheirLayer, 1) {
+    const Stroke* bottom = app.addRect(0, 100, 100);
+    const auto top = [&] {
+        app.control->getLayerController()->addNewLayer(false);
+        return app.addRect(0, 200, 100);
+    }();
+    app.control->getLayerController()->addNewLayer(false);
+    app.control->getLayerController()->switchToLay(1);
+    app.select(0, bottom);
+
+    app.undo();  // removes the third layer and selects the second one
+    app.deselect();
+    EXPECT_EQ(app.elements(0, 0), Elements{bottom});
+    EXPECT_EQ(app.elements(0, 1), Elements{top});
+}
+
 SELECTION_TEST(undoRestoresTheFill, 1) {
     const Stroke* filled = app.addRect(0, 100, 100, 50, 40, 128);
     const Stroke* empty = app.addRect(0, 200, 100);
