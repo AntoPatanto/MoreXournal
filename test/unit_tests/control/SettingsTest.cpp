@@ -1121,3 +1121,47 @@ TEST(SettingsTest, testTwoWindowsDoNotOverwriteEachOthersChanges) {
     EXPECT_EQ(finalLoaded.getSidebarWidth(), 260);
     EXPECT_EQ(finalLoaded.getAutosaveTimeout(), 7);
 }
+
+TEST(SettingsTest, testResolveMovedPalettePath) {
+    const fs::path baseDir = fs::temp_directory_path() / "morexournal-test-palette-resolve";
+    std::error_code ec;
+    fs::remove_all(baseDir, ec);
+
+    const fs::path builtInDir = baseDir / "builtin" / "palettes";
+    const fs::path customDir = baseDir / "custom" / "palettes";
+    const fs::path otherDir = baseDir / "other";
+    fs::create_directories(builtInDir);
+    fs::create_directories(customDir);
+    fs::create_directories(otherDir);
+
+    const fs::path builtInPal = builtInDir / "xournalpp.gpl";
+    const fs::path customPal = customDir / "mine.gpl";
+    const fs::path existingOther = otherDir / "direct.gpl";
+    {
+        std::ofstream(builtInPal) << "GIMP Palette\n";
+        std::ofstream(customPal) << "GIMP Palette\n";
+        std::ofstream(existingOther) << "GIMP Palette\n";
+    }
+
+    // Stale AppImage mount path resolves to the current built-in palette directory
+    const fs::path staleAppImage =
+            baseDir / "old_mount" / "usr" / "share" / "morexournal" / "palettes" / "xournalpp.gpl";
+    EXPECT_EQ(Settings::resolvePalettePath(staleAppImage, builtInDir, customDir), builtInPal);
+
+    // Migrated Xournal++ path resolves to the current built-in palette directory
+    const fs::path staleXopp = baseDir / "removed" / "share" / "xournalpp" / "palettes" / "xournalpp.gpl";
+    EXPECT_EQ(Settings::resolvePalettePath(staleXopp, builtInDir, customDir), builtInPal);
+
+    // Custom palette in moved palettes folder falls back to customDir
+    const fs::path staleCustom = baseDir / "old_home" / "palettes" / "mine.gpl";
+    EXPECT_EQ(Settings::resolvePalettePath(staleCustom, builtInDir, customDir), customPal);
+
+    // Existing file stays untouched
+    EXPECT_EQ(Settings::resolvePalettePath(existingOther, builtInDir, customDir), existingOther);
+
+    // Missing file outside a "palettes" folder is left as-is
+    const fs::path missingOther = baseDir / "missing_dir" / "xournalpp.gpl";
+    EXPECT_EQ(Settings::resolvePalettePath(missingOther, builtInDir, customDir), missingOther);
+
+    fs::remove_all(baseDir, ec);
+}

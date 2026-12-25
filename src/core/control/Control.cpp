@@ -2842,12 +2842,14 @@ void Control::recordUsedColor(const Element& e) {
 }
 
 auto Control::loadPaletteFromSettings() -> void {
-    const auto palettePath = this->settings->getColorPaletteSetting();
-    if (palettePath.empty()) {
+    const auto storedPath = this->settings->getColorPaletteSetting();
+    if (storedPath.empty()) {
         this->palette->load_default();
         return;
     }
 
+    const auto palettePath = Settings::resolvePalettePath(storedPath, Util::getBuiltInPaletteDirectoryPath(),
+                                                          Util::getCustomPaletteDirectoryPath());
     auto newPalette = std::make_unique<Palette>(palettePath);
     this->palette = std::move(newPalette);
 

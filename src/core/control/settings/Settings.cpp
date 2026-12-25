@@ -1535,6 +1535,9 @@ auto Settings::load() -> bool {
     loadButtonConfig();
     loadDeviceClasses();
 
+    this->colorPaletteSetting = Settings::resolvePalettePath(
+            this->colorPaletteSetting, Util::getBuiltInPaletteDirectoryPath(), Util::getCustomPaletteDirectoryPath());
+
     // Must come after the loads above: migrating saves the file, and saving writes the current button
     // configuration and device classes
     if (this->uiLayoutVersion < UI_LAYOUT_VERSION) {
@@ -3653,6 +3656,29 @@ void Settings::setStabilizerPreprocessor(StrokeStabilizer::Preprocessor preproce
 auto Settings::getColorPaletteSetting() -> fs::path const& { return this->colorPaletteSetting; }
 
 void Settings::setColorPaletteSetting(fs::path palettePath) { this->colorPaletteSetting = palettePath; }
+
+auto Settings::resolvePalettePath(const fs::path& storedPath, const fs::path& builtInDir, const fs::path& customDir)
+        -> fs::path {
+    if (storedPath.empty()) {
+        return storedPath;
+    }
+    std::error_code ec;
+    if (fs::is_regular_file(storedPath, ec) && !ec) {
+        return storedPath;
+    }
+    if (storedPath.parent_path().filename() == "palettes" && !storedPath.filename().empty()) {
+        const fs::path fileName = storedPath.filename();
+        const fs::path builtInCandidate = builtInDir / fileName;
+        if (fs::is_regular_file(builtInCandidate, ec) && !ec) {
+            return builtInCandidate;
+        }
+        const fs::path customCandidate = customDir / fileName;
+        if (fs::is_regular_file(customCandidate, ec) && !ec) {
+            return customCandidate;
+        }
+    }
+    return storedPath;
+}
 
 
 void Settings::setUseSpacesAsTab(bool useSpaces) { this->useSpacesForTab = useSpaces; }

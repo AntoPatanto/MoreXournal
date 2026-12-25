@@ -666,6 +666,9 @@ public:
 
     fs::path const& getColorPaletteSetting();
     void setColorPaletteSetting(fs::path palettePath);
+    /// Resolves a missing palette path whose parent folder is "palettes" against built-in and custom palette folders.
+    static fs::path resolvePalettePath(const fs::path& storedPath, const fs::path& builtInDir,
+                                       const fs::path& customDir);
 
     void setNumberOfSpacesForTab(unsigned int numberSpaces);
     unsigned int getNumberOfSpacesForTab() const;
