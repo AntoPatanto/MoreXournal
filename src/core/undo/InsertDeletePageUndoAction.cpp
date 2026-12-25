@@ -2,6 +2,8 @@
 
 #include "control/Control.h"        // for Control
 #include "control/ScrollHandler.h"  // for ScrollHandler
+#include "gui/MainWindow.h"         // for MainWindow
+#include "gui/XournalView.h"        // for XournalView
 #include "gui/XournalppCursor.h"    // for XournalppCursor
 #include "model/Document.h"         // for Document
 #include "model/PageRef.h"          // for PageRef
@@ -75,6 +77,9 @@ auto InsertDeletePageUndoAction::deletePage(Control* control) -> bool {
     doc->lock();
     doc->deletePage(pNr);
     doc->unlock();
+
+    // Another page may have taken the place of the current one
+    control->getWindow()->getXournal()->forceUpdatePagenumbers();
     return true;
 }
 

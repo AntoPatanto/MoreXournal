@@ -13,6 +13,7 @@
 
 #include <cstddef>  // for size_t
 #include <list>     // for list
+#include <memory>   // for weak_ptr
 #include <string>   // for string
 
 #include "model/DocumentChangeType.h"  // for DocumentChangeType
@@ -118,6 +119,8 @@ private:
     std::list<LayerCtrlListener*> listener;
 
     size_t selectedPage;
+    /// The page that was at the index selectedPage when it was selected
+    std::weak_ptr<XojPage> selectedPageRef;
 
     friend class LayerRenameUndoAction;
 };

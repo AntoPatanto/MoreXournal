@@ -1195,6 +1195,8 @@ void TextEditor::finalizeEdition() {
             auto [orig, elementIndex] = layer->removeElement(originalTextElement);
             doc->unlock();
             if (elementIndex != Element::InvalidIndex) [[likely]] {
+                // Otherwise the text stays hidden when undo brings it back
+                originalTextElement->setInEditing(false);
                 eraseDeleteUndoAction->addElement(layer, std::move(orig), elementIndex);
                 undo->addUndoAction(std::move(eraseDeleteUndoAction));
             }  // A warning has already been issued otherwise

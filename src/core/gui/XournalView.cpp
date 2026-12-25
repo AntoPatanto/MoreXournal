@@ -638,17 +638,26 @@ void XournalView::pageChanged(size_t page) {
 }
 
 void XournalView::pageDeleted(size_t page) {
-    const size_t currentPageNo = control->getCurrentPageNo();
+    control->resetGeometryToolOn(viewPages[page].get());
 
     viewPages.erase(begin(viewPages) + static_cast<long>(page));
 
+    // Keep the same page current, or the one that follows a deleted current page. The number must stay in range even
+    // when the last page goes, otherwise there is no current page until the user scrolls.
+    if (currentPage != npos) {
+        if (currentPage > page || (currentPage == viewPages.size() && currentPage > 0)) {
+            currentPage--;
+        }
+    }
+    if (lastSelectedPage == page) {
+        lastSelectedPage = npos;
+    } else if (lastSelectedPage != npos && lastSelectedPage > page) {
+        lastSelectedPage--;
+    }
+
     layoutPages();
 
-    if (currentPageNo > page) {
-        control->getScrollHandler()->scrollToPage(currentPageNo - 1);
-    } else {
-        control->getScrollHandler()->scrollToPage(currentPageNo);
-    }
+    control->getScrollHandler()->scrollToPage(currentPage);
 }
 
 auto XournalView::getTextEditor() const -> TextEditor* {
@@ -670,6 +679,14 @@ void XournalView::pageInserted(size_t page) {
     doc->unlock_shared();
 
     viewPages.insert(begin(viewPages) + as_signed(page), std::move(pageView));
+
+    // The pages from the insertion point on have a new number
+    if (currentPage != npos && currentPage >= page && currentPage + 1 < viewPages.size()) {
+        currentPage++;
+    }
+    if (lastSelectedPage != npos && lastSelectedPage >= page) {
+        lastSelectedPage++;
+    }
 
     layoutPages();
     // check which pages are visible and select the most visible page
@@ -847,6 +864,7 @@ void XournalView::documentChanged(DocumentChangeType type) {
     scheduler->removeAllJobs();
 
     clearSelection();
+    control->resetGeometryTool();
 
     recreatePdfCache();
 

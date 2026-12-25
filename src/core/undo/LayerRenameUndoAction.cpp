@@ -4,35 +4,42 @@
 #include "control/layer/LayerController.h"  // for LayerController
 #include "model/Document.h"
 #include "model/Layer.h"                    // for Layer
+#include "model/XojPage.h"                  // for XojPage
 #include "undo/UndoAction.h"                // for UndoAction
 #include "util/i18n.h"                      // for _
 
-LayerRenameUndoAction::LayerRenameUndoAction(LayerController* layerController, Layer* layer, const std::string& newName,
-                                             const std::string& oldName):
+LayerRenameUndoAction::LayerRenameUndoAction(LayerController* layerController, const PageRef& page, Layer* layer,
+                                             const std::string& newName, const std::string& oldName):
         UndoAction("LayerUndoAction"),
         layer(layer),
         layerController(layerController),
         newName(newName),
-        oldName(oldName) {}
+        oldName(oldName) {
+    this->page = page;
+}
 
 LayerRenameUndoAction::~LayerRenameUndoAction() = default;
 
 auto LayerRenameUndoAction::getText() -> std::string { return _("Rename layer"); };
 
-auto LayerRenameUndoAction::undo(Control* control) -> bool {
+void LayerRenameUndoAction::setName(Control* control, const std::string& name) {
     Document* doc = control->getDocument();
     doc->lock();
-    layer->setName(oldName);
+    if (layer) {
+        layer->setName(name);
+    } else {
+        page->setBackgroundName(name);
+    }
     doc->unlock();
     layerController->fireRebuildLayerMenu();
+}
+
+auto LayerRenameUndoAction::undo(Control* control) -> bool {
+    setName(control, oldName);
     return true;
 }
 
 auto LayerRenameUndoAction::redo(Control* control) -> bool {
-    Document* doc = control->getDocument();
-    doc->lock();
-    layer->setName(newName);
-    doc->unlock();
-    layerController->fireRebuildLayerMenu();
+    setName(control, newName);
     return true;
 }

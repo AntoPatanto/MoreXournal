@@ -94,6 +94,7 @@
 #include "undo/InsertDeletePageUndoAction.h"            // for Inse...
 #include "undo/InsertUndoAction.h"                      // for Inse...
 #include "undo/MoveSelectionToLayerUndoAction.h"        // for Move...
+#include "undo/PageBackgroundChangedUndoAction.h"       // for PageBackgroundChangedUndoAction
 #include "undo/PageSizeChangeUndoAction.h"              // for PageSizeChangeUndoAction
 #include "undo/SwapUndoAction.h"                        // for SwapUndoAction
 #include "undo/UndoAction.h"                            // for Undo...
@@ -452,10 +453,21 @@ bool Control::toggleGeometryTool() {
 }
 
 void Control::resetGeometryTool() {
+    if (!this->geometryToolController) {
+        return;
+    }
     this->geometryToolController.reset();
     this->geometryTool.reset();
     auto* xournal = GTK_XOURNAL(this->win->getXournal()->getWidget());
     xournal->input->resetGeometryToolInputHandler();
+    this->actionDB->setActionState(Action::COMPASS, false);
+    this->actionDB->setActionState(Action::SETSQUARE, false);
+}
+
+void Control::resetGeometryToolOn(const XojPageView* view) {
+    if (this->geometryToolController && this->geometryToolController->getView() == view) {
+        resetGeometryTool();
+    }
 }
 
 void Control::showFloatingToolbox(int x, int y) {
@@ -703,23 +715,14 @@ void Control::updatePageActions() {
 void Control::deletePage() {
     clearSelectionEndText();
 
-    // if the current page contains the geometry tool, reset it
     size_t pNr = getCurrentPageNo();
-    if (geometryToolController) {
-        doc->lock_shared();
-        auto page = doc->indexOf(geometryToolController->getPage());
-        doc->unlock_shared();
-        if (page == pNr) {
-            resetGeometryTool();
-        }
-    }
     // don't allow delete pages if we have less than 2 pages,
     // so we can be (more or less) sure there is at least one page.
     if (this->doc->getPageCount() < 2) {
         return;
     }
 
-    if (pNr == npos || pNr > this->doc->getPageCount()) {
+    if (pNr == npos || pNr >= this->doc->getPageCount()) {
         // something went wrong...
         return;
     }
@@ -769,6 +772,9 @@ void Control::movePageTowardsBeginning() {
         return;
     }
 
+    // Moving the page destroys its view, which the selection and the text editor point to
+    clearSelectionEndText();
+
     auto lock = std::unique_lock(*this->doc);
     PageRef page = this->doc->getPage(currentPageNo);
     PageRef otherPage = doc->getPage(currentPageNo - 1);
@@ -799,6 +805,9 @@ void Control::movePageTowardsEnd() {
         g_warning("Control::movePageTowardsEnd() called with current page selected");
         return;
     }
+
+    // Moving the page destroys its view, which the selection and the text editor point to
+    clearSelectionEndText();
 
     auto lock = std::unique_lock(*this->doc);
     auto nbPage = this->doc->getPageCount();
@@ -873,23 +882,22 @@ void Control::insertNewPage(size_t position, bool automatedInsertion) {
 
 void Control::appendNewPdfPages() {
     auto pageCount = this->doc->getPageCount();
-    // find last page with pdf background and get its pdf page number
-    auto currentPdfPageCount = [&]() {
-        for (size_t i = pageCount; i != 0; --i) {
-            if (auto page = doc->getPage(i - 1); page && page->getBackgroundType().isPdfPage()) {
-                return page->getPdfPageNr() + 1;
-            }
+    // find the highest pdf page number in use: the pages may have been reordered
+    size_t currentPdfPageCount = 0;
+    for (size_t i = 0; i < pageCount; ++i) {
+        if (auto page = doc->getPage(i); page && page->getBackgroundType().isPdfPage()) {
+            currentPdfPageCount = std::max(currentPdfPageCount, page->getPdfPageNr() + 1);
         }
-        return size_t{0U};
-    }();
+    }
 
+    // The pdf may be missing, or have fewer pages than when the document was written
     auto pdfPageCount = this->doc->getPdfPageCount();
-    auto insertCount = pdfPageCount - currentPdfPageCount;
-
-    if (insertCount == 0) {
+    if (pdfPageCount <= currentPdfPageCount) {
         string msg = FS(_F("No pdf pages available to append. You may need to reopen the document first."));
         XojMsgBox::showErrorToUser(getGtkWindow(), msg);
+        return;
     }
+    const auto insertCount = pdfPageCount - currentPdfPageCount;
     for (size_t i = 0; i != insertCount; ++i) {
 
         doc->lock_shared();
@@ -903,6 +911,7 @@ void Control::appendNewPdfPages() {
         } else {
             string msg = FS(_F("Unable to retrieve pdf page."));  // should not happen
             XojMsgBox::showErrorToUser(getGtkWindow(), msg);
+            return;  // the insertion positions below assume that no page is missing
         }
     }
 }
@@ -924,6 +933,13 @@ void Control::insertPage(const PageRef& page, size_t position, bool shouldScroll
     if (shouldScrollToPage) {
         scrollHandler->scrollToPage(position);
         firePageSelected(position);
+    } else {
+        // The current page stays the same, but its number may have changed and the page count did. The listeners were
+        // not told: Control::firePageSelected() and XournalView::pageSelected() do nothing for the current page.
+        DocumentHandler::firePageSelected(getCurrentPageNo());
+        if (auto current = getCurrentPage()) {
+            updatePageNumbers(getCurrentPageNo(), current->getPdfPageNr());
+        }
     }
 
     updatePageActions();
@@ -1004,9 +1020,22 @@ void Control::changePageBackgroundColor() {
         return;
     }
 
-    xoj::popup::PopupWindowWrapper<SelectBackgroundColorDialog> dlg(this, [p, pNr, ctrl = this](Color color) {
+    xoj::popup::PopupWindowWrapper<SelectBackgroundColorDialog> dlg(this, [p, ctrl = this](Color color) {
+        Document* doc = ctrl->doc;
+        doc->lock();
+        const Color origColor = p->getBackgroundColor();
+        const size_t pageNr = doc->indexOf(p);
+        if (pageNr == npos || origColor == color) {
+            doc->unlock();
+            return;
+        }
         p->setBackgroundColor(color);
-        ctrl->firePageChanged(pNr);
+        auto undoAction = std::make_unique<PageBackgroundChangedUndoAction>(p, p->getBackgroundType(),
+                                                                            p->getPdfPageNr(), p->getBackgroundImage(),
+                                                                            p->getWidth(), p->getHeight(), origColor);
+        doc->unlock();
+        ctrl->undoRedo->addUndoAction(std::move(undoAction));
+        ctrl->firePageChanged(pageNr);
     });
     dlg.show(GTK_WINDOW(this->win->getWindow()));
 }
@@ -1743,6 +1772,8 @@ bool Control::openPngFile(fs::path filepath, bool attachToDocument, int scrollTo
     }
 
     this->doc->unlock();
+    // The document was laid out with the size of the default page
+    this->firePageSizeChanged(pageNr);
     this->getCursor()->setCursorBusy(false);
     return true;
 }

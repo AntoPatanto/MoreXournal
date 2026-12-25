@@ -11,8 +11,9 @@
 
 #pragma once
 
-#include <string>  // for string
-#include <vector>  // for vector
+#include <cstdint>  // for uint64_t
+#include <string>   // for string
+#include <vector>   // for vector
 
 #include "model/PageRef.h"  // for PageRef
 
@@ -79,8 +80,16 @@ private:
     };
     UndoStack stack;
 
-    UndoAction* savedUndo = nullptr;
-    UndoAction* autosavedUndo = nullptr;
+    /**
+     * A state of the document is identified by the id of the last action that led to it, or by 0 if there was none.
+     * Ids and not pointers: a new action may get the address of a deleted one.
+     */
+    uint64_t currentState();
+
+    uint64_t savedState = 0;
+    uint64_t autosavedState = 0;
+    /// State of the document when everything that can be undone is undone: the last action dropped by a full stack
+    uint64_t oldestState = 0;
 
     std::vector<UndoRedoListener*> listener;
 

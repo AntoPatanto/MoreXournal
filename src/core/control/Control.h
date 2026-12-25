@@ -275,6 +275,11 @@ public:
 
     void clearSelectionEndText();
 
+    /// Remove the compass or setsquare, if there is one
+    void resetGeometryTool();
+    /// Remove the compass or setsquare if it is on the given view, which is about to be destroyed
+    void resetGeometryToolOn(const XojPageView* view);
+
     void selectAllOnPage();
 
     void reorderSelection(EditSelection::OrderChange change);
@@ -416,7 +421,6 @@ private:
     template <class ToolClass, class ViewClass, class ControllerClass, class InputHandlerClass,
               GeometryToolType toolType>
     bool toggleGeometryTool();
-    void resetGeometryTool();
 
     /**
      * @brief Creates a compass if it's not on the current page yet. Deletes it if it already exists.

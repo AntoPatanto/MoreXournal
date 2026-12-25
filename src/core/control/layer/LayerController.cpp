@@ -31,10 +31,13 @@ void LayerController::documentChanged(DocumentChangeType type) {
 }
 
 void LayerController::pageSelected(size_t page) {
-    if (selectedPage == page) {
+    // Inserting or deleting pages may put another page at the same index
+    PageRef pageRef = control->getDocument()->getPage(page);
+    if (selectedPage == page && selectedPageRef.lock() == pageRef) {
         return;
     }
     selectedPage = page;
+    selectedPageRef = pageRef;
 
     fireRebuildLayerMenu();
 }
@@ -184,8 +187,9 @@ void LayerController::addNewLayer(bool belowCurrentLayer) {
     }
 
     auto* l = new Layer();
-    xoj_assert(p->getSelectedLayerId() > 0);
-    auto layerPos = belowCurrentLayer ? p->getSelectedLayerId() - 1 : p->getSelectedLayerId();
+    // The id is 0 for the background: nothing goes below it, so the new layer becomes the lowest one
+    const auto currentId = p->getSelectedLayerId();
+    const auto layerPos = belowCurrentLayer && currentId > 0 ? currentId - 1 : currentId;
     p->insertLayer(l, layerPos);
     lock.unlock();
 
@@ -211,7 +215,10 @@ void LayerController::deleteCurrentLayer() {
     }
     Layer* l = p->getSelectedLayer();
 
+    const bool onlyLayer = p->getLayerCount() == 1;
     p->removeLayer(l);
+    // A page always has a layer: removing the only one creates an empty one
+    Layer* replacement = onlyLayer ? p->getSelectedLayer() : nullptr;
     lock.unlock();
 
     MainWindow* win = control->getWindow();
@@ -219,7 +226,8 @@ void LayerController::deleteCurrentLayer() {
         win->getXournal()->layerChanged(pId);
     }
 
-    control->getUndoRedoHandler()->addUndoAction(std::make_unique<RemoveLayerUndoAction>(this, p, l, lId - 1));
+    control->getUndoRedoHandler()->addUndoAction(
+            std::make_unique<RemoveLayerUndoAction>(this, p, l, lId - 1, replacement));
 
     fireRebuildLayerMenu();
 }
@@ -372,6 +380,10 @@ void LayerController::switchToLay(Layer::Index layerId, bool hideShow) {
     auto lock = std::shared_lock(*control->getDocument());
     PageRef p = getCurrentPage();
     if (!p) {
+        return;
+    }
+    if (layerId > p->getLayerCount()) {
+        g_warning("LayerController::switchToLay(): the page has no layer %zu", layerId);
         return;
     }
 

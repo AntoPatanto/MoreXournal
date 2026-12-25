@@ -23,7 +23,8 @@ class Control;
 
 class RemoveLayerUndoAction: public UndoAction {
 public:
-    RemoveLayerUndoAction(LayerController* layerController, const PageRef& page, Layer* layer, Layer::Index layerPos);
+    RemoveLayerUndoAction(LayerController* layerController, const PageRef& page, Layer* layer, Layer::Index layerPos,
+                          Layer* replacement = nullptr);
     ~RemoveLayerUndoAction() override;
 
 public:
@@ -36,4 +37,7 @@ private:
     LayerController* layerController;
     Layer* layer;
     Layer::Index layerPos;
+    /// The empty layer the page got when its only layer was removed, if any. Owned by this action while undone:
+    /// actions in the redo list may refer to it, so the same object must come back on redo.
+    Layer* replacement;
 };

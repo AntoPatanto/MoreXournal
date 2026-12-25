@@ -57,6 +57,7 @@ void PageBackgroundChangeController::applyBackgroundToAllPages(const PageType& p
                 groupUndoAction->addAction(std::move(undoAction));
             }
         }
+        doc->updateIndexPageNumbers();
         doc->unlock();
 
         control->getUndoRedoHandler()->addUndoAction(std::move(groupUndoAction));
@@ -130,6 +131,7 @@ void PageBackgroundChangeController::changeCurrentPageBackground(const PageType&
         Document* doc = control->getDocument();
         doc->lock();
         auto undoAction = commitPageTypeChange(pageNr, pt, std::move(param));
+        doc->updateIndexPageNumbers();
         doc->unlock();
         if (undoAction) {
             control->getUndoRedoHandler()->addUndoAction(std::move(undoAction));
@@ -227,7 +229,7 @@ auto PageBackgroundChangeController::commitPageTypeChange(size_t pageNum, const 
     }
 
     return std::make_unique<PageBackgroundChangedUndoAction>(page, origType, origPdfPage, origBackgroundImage, origW,
-                                                             origH);
+                                                             origH, page->getBackgroundColor());
 }
 auto PageBackgroundChangeController::commitPageSizeChange(const size_t pageNum, const PaperSize& pageSize)
         -> std::unique_ptr<UndoAction> {
@@ -254,7 +256,7 @@ auto PageBackgroundChangeController::commitPageSizeChange(const size_t pageNum, 
 
     control->firePageSizeChanged(pageNr);
     return std::make_unique<PageBackgroundChangedUndoAction>(page, origType, origPdfPage, origBackgroundImage, origW,
-                                                             origH);
+                                                             origH, page->getBackgroundColor());
 }
 
 void PageBackgroundChangeController::askForImageBackground(std::function<void(BackgroundImage)> callback) {
