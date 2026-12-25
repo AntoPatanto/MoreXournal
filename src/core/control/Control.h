@@ -553,6 +553,7 @@ private:
     size_t maxState = 0;
     bool isBlocking;
     bool isPrinting = false;
+    bool quitAfterPrinting = false;  ///< The user asked to quit while printing
 
     GladeSearchpath* gladeSearchPath;
 

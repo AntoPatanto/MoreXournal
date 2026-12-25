@@ -1997,10 +1997,25 @@ void Control::print() {
         bool& flag;
         explicit PrintGuard(bool& f): flag(f) { flag = true; }
         ~PrintGuard() { flag = false; }
-    } guard{this->isPrinting};
+    };
 
-    std::shared_lock<Document> lock(*this->doc);
-    PrintHandler::print(this->doc, getCurrentPageNo(), this->getGtkWindow());
+    // The pages are drawn from a nested main loop, in which the main window still receives events. Hence:
+    //  * the document can't be locked here: whatever needs the exclusive lock in that loop would wait forever.
+    //  * the application gets blocked, so that the pages don't change between the first one and the last one.
+    const bool wasBlocked = this->isBlocking;
+    block(_("Print"));
+    {
+        PrintGuard guard{this->isPrinting};
+        PrintHandler::print(this->doc, getCurrentPageNo(), this->getGtkWindow());
+    }
+    if (!wasBlocked) {
+        unblock();
+        this->win->getXournal()->requestFocus();
+    }
+
+    if (std::exchange(this->quitAfterPrinting, false)) {
+        quit();
+    }
 }
 
 auto Control::isBusy() const -> bool { return this->isBlocking || this->isPrinting; }
@@ -2244,6 +2259,12 @@ void Control::resetSavedStatus() {
 }
 
 void Control::quit(bool allowCancel) {
+    if (this->isPrinting && allowCancel) {
+        // The pages being printed are read from the document
+        this->quitAfterPrinting = true;
+        return;
+    }
+
     g_message("Quitting");
     auto afterClosed = [this, allowCancel](bool closed) {
         if (!closed) {
