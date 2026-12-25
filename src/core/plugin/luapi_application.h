@@ -219,22 +219,29 @@ static void pushLuaErrorMessage(lua_State* L, std::string_view message) {
  * Returns 1 on success, and (nil, message) on failure.
  */
 static int applib_glib_rename(lua_State* L) {
-    GError* err = nullptr;
-    xoj::util::GObjectSPtr<GFile> to(g_file_new_for_path(lua_tostring(L, -1)), xoj::util::adopt);
-    xoj::util::GObjectSPtr<GFile> from(g_file_new_for_path(lua_tostring(L, -2)), xoj::util::adopt);
+    const char* fromPath = luaL_checkstring(L, 1);
+    const char* toPath = luaL_checkstring(L, 2);
 
-    g_file_move(from.get(), to.get(), G_FILE_COPY_OVERWRITE, nullptr, nullptr, nullptr, &err);
-    if (err) {
+    GError* err = nullptr;
+    xoj::util::GObjectSPtr<GFile> from(g_file_new_for_path(fromPath), xoj::util::adopt);
+    xoj::util::GObjectSPtr<GFile> to(g_file_new_for_path(toPath), xoj::util::adopt);
+
+    const gboolean ok = g_file_move(from.get(), to.get(), G_FILE_COPY_OVERWRITE, nullptr, nullptr, nullptr, &err);
+    if (!ok || err) {
         // return nil, error message
         lua_pushnil(L);
-        lua_pushfstring(L, "%s (error code: %d)", err->message, err->code);
-        g_error_free(err);
+        if (err) {
+            lua_pushfstring(L, "%s (error code: %d)", err->message, err->code);
+            g_error_free(err);
+        } else {
+            lua_pushliteral(L, "Failed to move file");
+        }
         return 2;
-    } else {
-        // return 1
-        lua_pushinteger(L, 1);
-        return 1;
     }
+
+    // return 1
+    lua_pushinteger(L, 1);
+    return 1;
 }
 
 
