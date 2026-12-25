@@ -78,6 +78,7 @@ public:
     static void showErrorToUser(GtkWindow* win, const std::string& msg);
 
     /// @brief This should be used for fatal errors, typically in early GUI startup (missing UI main file or so).
+    /// @param msg Pango markup: escape any text that is not under our control
     [[noreturn]] static void showErrorAndQuit(std::string& msg, int exitCode);
 
     static void showPluginMessage(const std::string& pluginName, const std::string& msg, bool error = false);
