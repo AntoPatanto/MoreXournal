@@ -36,7 +36,18 @@ T ObjectInputStream::readType() {
     return output;
 }
 
-size_t ObjectInputStream::pos() { return static_cast<size_t>(istream.tellg()); }
+size_t ObjectInputStream::pos() {
+    const auto p = istream.tellg();
+    if (p == std::stringstream::pos_type(-1)) {
+        return this->len;
+    }
+    return static_cast<size_t>(p);
+}
+
+size_t ObjectInputStream::remaining() {
+    const size_t currentPos = pos();
+    return currentPos < this->len ? this->len - currentPos : 0;
+}
 
 auto ObjectInputStream::read(const char* data, size_t data_len) -> bool {
     if (data && data_len > 0) {
@@ -128,9 +139,9 @@ auto ObjectInputStream::readString() -> std::string {
 
     size_t lenString = readType<size_t>();
 
-    if (getSize(istream) < lenString) {
+    if (const size_t avail = getSize(istream); avail < lenString) {
         std::ostringstream oss;
-        oss << "End reached: trying to read a string of " << lenString << " bytes while only " << istream.str().size()
+        oss << "End reached: trying to read a string of " << lenString << " bytes while only " << avail
             << " bytes are available";
         throw InputStreamException(oss.str(), __FILE__, __LINE__);
     }
@@ -151,9 +162,9 @@ auto ObjectInputStream::readImage() -> std::string {
     }
 
     const size_t lenString = readType<size_t>();
-    if (getSize(istream) < lenString) {
+    if (const size_t avail = getSize(istream); avail < lenString) {
         std::ostringstream oss;
-        oss << "End reached: trying to read an image of " << lenString << " bytes while only " << istream.str().size()
+        oss << "End reached: trying to read an image of " << lenString << " bytes while only " << avail
             << " bytes are available";
         throw InputStreamException(oss.str(), __FILE__, __LINE__);
     }
