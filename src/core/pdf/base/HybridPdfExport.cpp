@@ -42,7 +42,7 @@ auto HybridPdfExport::createPdf(fs::path const& file, const PageRangeVector& ran
         // For progressive mode or without any background, cairo export seems enough.
         return XojCairoPdfExport::createPdf(file, range, progressiveMode);
     }
-    if (range.empty()) {
+    if (range.empty() || doc->getPageCount() == 0) {
         this->lastError = _("No pages to export!");
         return false;
     }
@@ -77,7 +77,12 @@ auto HybridPdfExport::createPdf(fs::path const& file, const PageRangeVector& ran
             PageRef p = doc->getPage(i);
             if (p->isAnnotated() || p->getPdfPageNr() == npos) {
                 // Pages with only a PDF background and no annotations will be copied directly
-                exportPage(i, false /* omit background if PDF */);
+                if (!exportPage(i, false /* omit background if PDF */)) {
+                    std::string err = this->lastError;
+                    endPdf();
+                    this->lastError = std::move(err);
+                    return false;
+                }
                 overlayToBackgroundIndex.push_back({true, doc->getPage(i)->getPdfPageNr()});
             } else {
                 overlayToBackgroundIndex.push_back({false, doc->getPage(i)->getPdfPageNr()});
@@ -97,6 +102,10 @@ auto HybridPdfExport::createPdf(fs::path const& file, const PageRangeVector& ran
 }
 
 auto HybridPdfExport::createPdf(fs::path const& file, bool progressiveMode) -> bool {
+    if (doc->getPageCount() < 1) {
+        this->lastError = _("No pages to export!");
+        return false;
+    }
     PageRangeVector range = {{0, doc->getPageCount() - 1}};
     return createPdf(file, range, progressiveMode);
 }
