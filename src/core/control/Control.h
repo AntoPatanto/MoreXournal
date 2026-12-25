@@ -72,6 +72,7 @@ class XojFont;
 class XojPdfRectangle;
 class ActionDatabase;
 class NavigationHistory;
+struct FloatingElements;
 
 namespace xoj::mcp {
 class McpServer;
@@ -144,6 +145,9 @@ public:
 
     /// Changes whenever the current document is replaced by another one
     size_t getDocumentSession() const { return documentSession; }
+
+    /// Copies of the elements that are not on their layer at the moment, as they would be put back
+    FloatingElements getFloatingElements() const;
 
     /**
      * Close the current document, prompting to save unsaved changes.

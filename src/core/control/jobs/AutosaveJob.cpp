@@ -19,6 +19,7 @@ AutosaveJob::AutosaveJob(Control* control, std::function<void(const std::string&
         undoState(control->getUndoRedoHandler()->currentState()),
         documentSession(control->getDocumentSession()) {
     const Document* doc = control->getDocument();
+    const auto floating = control->getFloatingElements();
 
     std::shared_lock lock(*control->getDocument());
     this->filepath = doc->getFilepath();
@@ -30,7 +31,7 @@ AutosaveJob::AutosaveJob(Control* control, std::function<void(const std::string&
     Util::clearExtensions(this->filepath);
     this->filepath += ".autosave.xopp";
 
-    this->handler.prepareSave(doc, this->filepath);
+    this->handler.prepareSave(doc, this->filepath, floating);
 }
 
 AutosaveJob::~AutosaveJob() = default;

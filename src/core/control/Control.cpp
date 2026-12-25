@@ -41,6 +41,7 @@
 #include "control/settings/SettingsEnums.h"             // for Button
 #include "control/settings/ViewModes.h"                 // for ViewM..
 #include "control/tools/TextEditor.h"                   // for Text...
+#include "control/tools/VerticalToolHandler.h"          // for Vert...
 #include "control/xojfile/LoadHandler.h"                // for Load...
 #include "control/xojfile/SaveHandler.h"                // for Save...
 #include "control/zoom/ZoomControl.h"                   // for Zoom...
@@ -363,15 +364,7 @@ auto Control::autosaveCallback(Control* control) -> bool {
         return true;
     }
 
-    if (control->win) {
-        if (const EditSelection* sel = control->win->getXournal()->getSelection();
-            sel && sel->isTransient() && sel->isMoving()) {
-            // Defer autosave while the user is actively dragging a transient selection
-            return true;
-        }
-    }
-    control->dismissTransientSelection();
-
+    // This must not disturb what the user is doing: selections stay open, and are written along
     control->isAutosaving = true;
     auto* job = new AutosaveJob(control, [control](const std::string& error) {
         control->isAutosaving = false;
@@ -2274,6 +2267,29 @@ void Control::documentSaved(uint64_t undoState) {
 
     this->undoRedo->documentSaved(undoState);
     RecentManager::addRecentFileFilename(filepath);
+}
+
+auto Control::getFloatingElements() const -> FloatingElements {
+    if (!this->win) {
+        return {};
+    }
+    const auto* xournal = this->win->getXournal();
+    for (const auto& view: xournal->getViewPages()) {
+        if (const auto* handler = view->getVerticalToolHandler(); handler) {
+            return {handler->getLayer(), handler->cloneMovedElements()};
+        }
+    }
+    const EditSelection* selection = xournal->getSelection();
+    if (!selection) {
+        return {};
+    }
+    FloatingElements res{selection->getView()->getPage()->getSelectedLayer(), {}};
+    auto elements = selection->cloneTransformedElements();
+    const auto& order = selection->getInsertionOrder();
+    for (size_t i = 0; i < elements.size(); ++i) {
+        res.elements.emplace_back(std::move(elements[i]), order[i].pos);
+    }
+    return res;
 }
 
 void Control::quit(bool allowCancel) {

@@ -60,9 +60,9 @@ protected:
     }
 
     /// Like Control does it. Returns the error message.
-    static std::string save(Document& doc, const fs::path& path) {
+    static std::string save(Document& doc, const fs::path& path, const FloatingElements& floating = {}) {
         SaveHandler handler;
-        handler.prepareSave(&doc, path);
+        handler.prepareSave(&doc, path, floating);
         handler.saveTo(path);
         if (handler.getErrorMessage().empty()) {
             handler.updateDocumentInfo(&doc);
@@ -191,4 +191,28 @@ TEST_F(SaveHandlerTest, damagedImageDoesNotStopSavingAndIsKept) {
     exporter.prepareSave(&doc, dir / "notes.xoj");
     exporter.saveTo(dir / "notes.xoj");
     EXPECT_EQ(exporter.getErrorMessage(), "");
+}
+
+TEST_F(SaveHandlerTest, selectedElementsAreSavedInTheirPlace) {
+    Document doc(&documentHandler);
+    auto page = std::make_shared<XojPage>(200, 200);
+    Layer* layer = page->getSelectedLayer();
+    layer->addElement(makeStroke(1));
+    layer->addElement(makeStroke(3));
+    doc.addPage(page);
+
+    FloatingElements floating{layer, {}};
+    floating.elements.emplace_back(makeStroke(2), 1);
+    floating.elements.emplace_back(makeStroke(4), 3);
+
+    const auto target = dir / "notes.xopp";
+    EXPECT_EQ(save(doc, target, floating), "");
+    auto loaded = LoadHandler{}.loadDocument(target);
+    const auto elements = loaded->getPage(0)->getSelectedLayer()->getElementsView();
+    ASSERT_EQ(elements.size(), 4U);
+    for (size_t i = 0; i < 4; ++i) {
+        EXPECT_EQ(static_cast<const Stroke*>(elements[i])->getPoint(0).x, static_cast<double>(i + 1));
+    }
+    // The document itself is untouched
+    EXPECT_EQ(layer->getElementsView().size(), 2U);
 }

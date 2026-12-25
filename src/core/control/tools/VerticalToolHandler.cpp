@@ -135,6 +135,15 @@ auto VerticalToolHandler::finalize() -> std::unique_ptr<MoveUndoAction> {
     return undo;
 }
 
+auto VerticalToolHandler::cloneMovedElements() const -> InsertionOrder {
+    InsertionOrder copies;
+    copies.reserve(this->elements.size());
+    for (auto const& e: this->elements) {
+        copies.emplace_back(e->clone()).e->move(0, this->endY - this->startY);
+    }
+    return copies;
+}
+
 double VerticalToolHandler::getPageWidth() const { return page->getWidth(); }
 
 auto VerticalToolHandler::createView(xoj::view::Repaintable* parent, ZoomControl* zoomControl,

@@ -311,6 +311,10 @@ auto EditSelection::makeMoveEffective() -> InsertionOrder {
     return contents->makeMoveEffective(this->getRect(), this->snappedBounds);
 }
 
+auto EditSelection::cloneTransformedElements() const -> std::vector<ElementPtr> {
+    return contents->cloneTransformedElements(this->getRect(), this->snappedBounds);
+}
+
 
 /**
  * get the X coordinate relative to the provided view (getView())

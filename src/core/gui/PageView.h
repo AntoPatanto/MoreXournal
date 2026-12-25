@@ -114,6 +114,9 @@ public:
     /// operation. If the drag goes on, erasing continues into a new undo action.
     void finalizeErasing();
 
+    /// @return nullptr if there is no such drag
+    const VerticalToolHandler* getVerticalToolHandler() const { return verticalSpace.get(); }
+
     bool searchTextOnPage(const std::string& text, size_t index, size_t* occurrences, XojPdfRectangle* matchRect);
 
     bool onKeyPressEvent(const KeyEvent& event);

@@ -352,8 +352,8 @@ void EditSelectionContents::deleteViewBuffer() {
     }
 }
 
-InsertionOrder EditSelectionContents::makeMoveEffective(const xoj::util::Rectangle<double>& bounds,
-                                                        const xoj::util::Rectangle<double>& snappedBounds) {
+void EditSelectionContents::applyTransformation(Element* e, const xoj::util::Rectangle<double>& bounds,
+                                                const xoj::util::Rectangle<double>& snappedBounds) const {
     double fx = bounds.width / this->originalBounds.width;
     double fy = bounds.height / this->originalBounds.height;
 
@@ -365,20 +365,36 @@ InsertionOrder EditSelectionContents::makeMoveEffective(const xoj::util::Rectang
 
     bool move = mx != 0 || my != 0;
 
+    if (move) {
+        e->move(mx, my);
+    }
+    if (scale) {
+        e->scale(bounds.x, bounds.y, fx, fy, 0, this->restoreLineWidth);
+    }
+    if (rotate) {
+        e->rotate(snappedBounds.x + this->lastSnappedBounds.width / 2,
+                  snappedBounds.y + this->lastSnappedBounds.height / 2, this->rotation);
+    }
+}
+
+InsertionOrder EditSelectionContents::makeMoveEffective(const xoj::util::Rectangle<double>& bounds,
+                                                        const xoj::util::Rectangle<double>& snappedBounds) {
     for (auto&& [e, _]: this->insertionOrder) {
-        if (move) {
-            e->move(mx, my);
-        }
-        if (scale) {
-            e->scale(bounds.x, bounds.y, fx, fy, 0, this->restoreLineWidth);
-        }
-        if (rotate) {
-            e->rotate(snappedBounds.x + this->lastSnappedBounds.width / 2,
-                      snappedBounds.y + this->lastSnappedBounds.height / 2, this->rotation);
-        }
+        this->applyTransformation(e.get(), bounds, snappedBounds);
     }
     this->selected.clear();
-    return std::move(this->insertionOrder);
+    return std::exchange(this->insertionOrder, {});
+}
+
+auto EditSelectionContents::cloneTransformedElements(const xoj::util::Rectangle<double>& bounds,
+                                                     const xoj::util::Rectangle<double>& snappedBounds) const
+        -> std::vector<ElementPtr> {
+    std::vector<ElementPtr> copies;
+    copies.reserve(this->insertionOrder.size());
+    for (auto&& [e, _]: this->insertionOrder) {
+        this->applyTransformation(copies.emplace_back(e->clone()).get(), bounds, snappedBounds);
+    }
+    return copies;
 }
 
 auto EditSelectionContents::getOriginalX() const -> double { return this->originalBounds.x; }

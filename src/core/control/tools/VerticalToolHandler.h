@@ -16,7 +16,8 @@
 
 #include <cairo.h>  // for cairo_surface_t, cairo_t
 
-#include "model/ElementContainer.h"  // for ElementContainer
+#include "model/ElementContainer.h"          // for ElementContainer
+#include "model/ElementInsertionPosition.h"  // for InsertionOrder
 #include "model/OverlayBase.h"
 #include "model/PageRef.h"  // for PageRef
 #include "util/Range.h"
@@ -66,6 +67,10 @@ public:
     bool onKeyReleaseEvent(const KeyEvent& event);
 
     std::unique_ptr<MoveUndoAction> finalize();
+
+    Layer* getLayer() const { return layer; }
+    /// Copies of the elements as finalize() would put them back
+    InsertionOrder cloneMovedElements() const;
 
     void forEachElement(std::function<void(const Element*)> f) const override;
 

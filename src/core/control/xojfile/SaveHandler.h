@@ -19,6 +19,7 @@
 
 #include "control/xml/XmlNode.h"             // for XmlNode
 #include "model/BackgroundImage.h"           // for BackgroundImage
+#include "model/ElementInsertionPosition.h"  // for InsertionOrder
 #include "model/PageRef.h"                   // for PageRef
 #include "pdf/base/XojPdfDocument.h"         // for XojPdfDocument
 #include "util/AtomicFile.h"                 // for AtomicFile, FileStamp
@@ -36,6 +37,12 @@ class Layer;
 class OutputStream;
 class Stroke;
 
+/// Elements of a layer that are not in the layer at the moment, because they are selected
+struct FloatingElements {
+    const Layer* layer = nullptr;
+    InsertionOrder elements;
+};
+
 class SaveHandler {
 public:
     SaveHandler();
@@ -44,8 +51,9 @@ public:
 public:
     /**
      * Prepare an XML tree corresponding to the document - Needs read-only access to the Document
+     * @param floating Elements to write as if they were in their layer
      */
-    void prepareSave(const Document* doc, const fs::path& target);
+    void prepareSave(const Document* doc, const fs::path& target, const FloatingElements& floating = {});
     /// Replaces the preview that prepareSave() took from the document
     void setPreview(cairo_surface_t* preview);
     /**
@@ -93,6 +101,7 @@ private:
     void writeAttachments(const fs::path& document, std::list<xoj::util::AtomicFile>& files);
     void writeAttachedPdf(const fs::path& path);
 
+    const FloatingElements* floating = nullptr;  ///< only valid within prepareSave()
     XmlImageNode* previewNode = nullptr;         ///< owned by the root
 
     /// The attached background PDF, unless its file is already in place

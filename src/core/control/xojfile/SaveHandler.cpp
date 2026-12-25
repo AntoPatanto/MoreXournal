@@ -35,6 +35,7 @@
 #include "model/TexImage.h"                    // for TexImage
 #include "model/Text.h"                        // for Text
 #include "model/XojPage.h"                     // for XojPage
+#include "plugin/LayerElementsWithSelection.h"  // for layerElementsWithSelection
 #include "util/OutputStream.h"                 // for GzOutputStream, Output...
 #include "util/PathUtil.h"                     // for normalizeAssetPath, toGFilename
 #include "util/PlaceholderString.h"            // for PlaceholderString
@@ -58,7 +59,7 @@ SaveHandler::SaveHandler() {
     this->attachBgId = 1;
 }
 
-void SaveHandler::prepareSave(const Document* doc, const fs::path& target) {
+void SaveHandler::prepareSave(const Document* doc, const fs::path& target, const FloatingElements& floating) {
     if (this->root) {
         // cleanup old data
         backgroundImages.clear();
@@ -77,6 +78,8 @@ void SaveHandler::prepareSave(const Document* doc, const fs::path& target) {
         setPreview(preview.get());
     }
 
+    this->floating = &floating;
+
     for (size_t i = 0; i < doc->getPageCount(); i++) {
         PageRef p = doc->getPage(i);
         p->getBackgroundImage().clearSaveState();
@@ -86,6 +89,7 @@ void SaveHandler::prepareSave(const Document* doc, const fs::path& target) {
         PageRef p = doc->getPage(i);
         visitPage(root.get(), p, doc, static_cast<int>(i), target);
     }
+    this->floating = nullptr;
 }
 
 void SaveHandler::setPreview(cairo_surface_t* preview) {
@@ -227,7 +231,9 @@ void SaveHandler::visitLayer(XmlNode* page, const Layer* l) {
         layer->setAttrib(xoj::xml_attrs::NAME_STR, l->getName().c_str());
     }
 
-    for (const Element* e: l->getElementsView()) {
+    static const InsertionOrder NONE;
+    const auto& selected = this->floating && this->floating->layer == l ? this->floating->elements : NONE;
+    for (const Element* e: xoj::plugin::layerElementsWithSelection(l, selected)) {
         if (e->getType() == ELEMENT_STROKE) {
             auto* s = dynamic_cast<const Stroke*>(e);
             auto* stroke = new XmlPointNode(TAG_NAMES[TagType::STROKE]);

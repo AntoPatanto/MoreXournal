@@ -17,6 +17,7 @@
 #include "control/RecentManager.h"
 #include "control/ToolHandler.h"
 #include "control/jobs/XournalScheduler.h"
+#include "control/tools/EditSelection.h"
 #include "control/xojfile/LoadHandler.h"
 #include "control/xojfile/SaveHandler.h"
 #include "dialog/GtkTest.h"
@@ -285,6 +286,33 @@ SAVE_TEST(failedSaveAsLeavesTheDocumentWhereItWas) {
     EXPECT_EQ(strokesIn(path), (Xs{10, 20}));
 }
 
+SAVE_TEST(autosaveKeepsTheSelectionAndWritesIt) {
+    app.setPath(app.dir / "a.xopp");
+    app.draw(10);
+    const Stroke* selected = app.draw(20);
+    app.draw(30);
+    auto sel = SelectionFactory::createFromElementOnActiveLayer(app.control.get(), app.doc()->getPage(0), app.view(),
+                                                                selected);
+    sel->setTransient(true);
+    app.window->getXournal()->setSelection(sel.release());
+    const EditSelection* before = app.window->getXournal()->getSelection();
+    ASSERT_TRUE(before);
+    app.window->getXournal()->getSelection()->moveSelection(5, 0);
+
+    app.control->autosave();
+    const auto autosave = app.dir / ".a.autosave.xopp";
+    ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
+    EXPECT_EQ(app.window->getXournal()->getSelection(), before);
+    EXPECT_EQ(strokesIn(autosave), (Xs{10, 25, 30}));
+    EXPECT_TRUE(app.changed());
+    EXPECT_FALSE(fs::exists(app.dir / "a.xopp"));
+
+    // It is deleted when the application ends
+    app.window->getXournal()->clearSelection();
+    app.control->deleteLastAutosaveFile();
+    EXPECT_FALSE(fs::exists(autosave));
+}
+
 SAVE_TEST(failedAutosaveIsTriedAgain) {
     app.setPath(app.dir / "missing" / "a.xopp");
     app.draw(10);
@@ -301,4 +329,22 @@ SAVE_TEST(failedAutosaveIsTriedAgain) {
     app.control->autosave();
     ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
     EXPECT_EQ(strokesIn(app.dir / "missing" / ".a.autosave.xopp"), Xs{10});
+}
+
+SAVE_TEST(elementsMovedByTheVerticalSpaceToolAreAutosaved) {
+    app.setPath(app.dir / "a.xopp");
+    app.draw(10);
+    app.control->getToolHandler()->selectTool(TOOL_VERTICAL_SPACE);
+    ASSERT_FALSE(app.view()->getVisiblePart().empty());
+    app.view()->onButtonPressEvent(app.position(200, 50));
+    app.view()->onMotionNotifyEvent(app.position(200, 80));
+    ASSERT_FALSE(app.layer()->isAnnotated());
+
+    app.control->autosave();
+    ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
+    EXPECT_FALSE(app.layer()->isAnnotated());  // the drag goes on
+    EXPECT_EQ(strokesIn(app.dir / ".a.autosave.xopp"), Xs{10});
+
+    app.view()->onButtonReleaseEvent(app.position(200, 80));
+    EXPECT_EQ(app.layer()->getElementsView().size(), 1U);
 }
