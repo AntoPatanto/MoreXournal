@@ -331,6 +331,7 @@ public:
     PluginController* getPluginController() const;
     xoj::mcp::McpServer* getMcpServer() const;
     void applyMcpSettings();
+    void stopMcpServer();
     bool isBusy() const;
     const Palette& getPalette() const;
 

@@ -69,6 +69,9 @@ private:
     static gboolean onIncomingConnection(GThreadedSocketService* service, GSocketConnection* connection,
                                          GObject* sourceObject, gpointer userData);
     static void handleConnection(const std::shared_ptr<SharedState>& state, GSocketConnection* connection);
+    /// Reads and answers one request. Calls authorize once the client has shown the token; false means no free place.
+    static void handleRequest(const std::shared_ptr<SharedState>& state, GSocketConnection* connection,
+                              GCancellable* cancellable, const std::function<bool()>& authorize);
 
     std::shared_ptr<SharedState> state;
     GSocketService* service = nullptr;

@@ -8,18 +8,27 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
 
+#include <gio/gio.h>
+
 namespace xoj::mcp {
 
 constexpr size_t MAX_HTTP_HEADER_BYTES = 16 * 1024;
 constexpr size_t MAX_HTTP_BODY_BYTES = 8 * 1024 * 1024;
-constexpr unsigned int HTTP_READ_TIMEOUT_SECONDS = 30;
-constexpr int MAX_CONCURRENT_CONNECTIONS = 8;
+/// For all the headers of a connection. Local clients send them at once.
+constexpr unsigned int HTTP_HEADER_TIMEOUT_SECONDS = 5;
+/// For the whole body, and for each write of the answer
+constexpr unsigned int HTTP_BODY_TIMEOUT_SECONDS = 30;
+/// Connections that have not shown the token yet. One more closes the oldest of them.
+constexpr size_t MAX_UNAUTHORIZED_CONNECTIONS = 8;
+/// Requests with the token at the same time. More than an assistant makes in parallel, as they wait for each other.
+constexpr size_t MAX_AUTHORIZED_CONNECTIONS = 32;
 
 struct HttpRequest {
     std::string method;
@@ -76,5 +85,11 @@ auto serializeHttpResponse(const HttpResponse& resp) -> std::string;
 /// Helper to build a JSON error HTTP response.
 auto makeJsonErrorResponse(int status, std::string_view reason, std::string_view message,
                            std::map<std::string, std::string> extraHeaders = {}) -> HttpResponse;
+
+using Deadline = std::chrono::steady_clock::time_point;
+
+/// Read what is available, waiting for it until the deadline. Returns 0 at the end of the stream, -1 on errors.
+auto readUntilDeadline(GSocketConnection* connection, char* buffer, size_t size, Deadline deadline,
+                       GCancellable* cancellable = nullptr) -> gssize;
 
 }  // namespace xoj::mcp

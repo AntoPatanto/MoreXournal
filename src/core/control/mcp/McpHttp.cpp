@@ -417,4 +417,18 @@ auto serializeHttpResponse(const HttpResponse& resp) -> std::string {
     return out.str();
 }
 
+auto readUntilDeadline(GSocketConnection* connection, char* buffer, size_t size, Deadline deadline,
+                       GCancellable* cancellable) -> gssize {
+    const auto remaining =
+            std::chrono::duration_cast<std::chrono::microseconds>(deadline - std::chrono::steady_clock::now());
+    if (remaining.count() <= 0) {
+        return -1;
+    }
+    GSocket* sock = g_socket_connection_get_socket(connection);
+    if (!g_socket_condition_timed_wait(sock, G_IO_IN, remaining.count(), cancellable, nullptr)) {
+        return -1;
+    }
+    return g_socket_receive(sock, buffer, size, cancellable, nullptr);
+}
+
 }  // namespace xoj::mcp

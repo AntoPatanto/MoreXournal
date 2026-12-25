@@ -179,10 +179,8 @@ Control::Control(GApplication* gtkApp, GladeSearchpath* gladeSearchPath): gtkApp
 }
 
 Control::~Control() {
-    if (this->mcpServer) {
-        this->mcpServer->stop();
-        this->mcpServer.reset();
-    }
+    stopMcpServer();
+    this->mcpServer.reset();
     g_source_remove(this->changeTimout);
     this->enableAutosave(false);
 
@@ -2819,6 +2817,12 @@ void Control::applyMcpSettings() {
         if (this->settings->isMcpEnabled() && this->mcpServer->isBindAddressInUse() && this->win) {
             this->win->showMcpAddressInUseNoticeOnce();
         }
+    }
+}
+
+void Control::stopMcpServer() {
+    if (this->mcpServer) {
+        this->mcpServer->stop();
     }
 }
 

@@ -31,6 +31,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "control/Control.h"
 #include "control/mcp/McpHttp.h"
 #include "control/mcp/McpProtocol.h"
 #include "control/mcp/McpServer.h"
@@ -95,6 +96,59 @@ auto sendRawHttp(uint16_t port, const std::string& rawRequest) -> std::string {
     }
     while (g_main_context_iteration(nullptr, FALSE)) {}
     return fut.get();
+}
+
+/// Run the main loop, which accepts the connections of the server, while a worker does its job
+template <class T>
+auto pumpUntilReady(std::future<T> fut) -> T {
+    while (fut.wait_for(std::chrono::milliseconds(2)) != std::future_status::ready) {
+        while (g_main_context_iteration(nullptr, FALSE)) {}
+    }
+    return fut.get();
+}
+
+void pumpFor(std::chrono::milliseconds duration) {
+    pumpUntilReady(std::async(std::launch::async, [duration] { std::this_thread::sleep_for(duration); }));
+}
+
+/// A connection whose requests can be sent in parts
+class RawClient {
+public:
+    explicit RawClient(uint16_t port) {
+        GSocketClient* client = g_socket_client_new();
+        g_socket_client_set_timeout(client, 20);
+        connection = g_socket_client_connect_to_host(client, "127.0.0.1", port, nullptr, nullptr);
+        g_object_unref(client);
+    }
+    RawClient(const RawClient&) = delete;
+    RawClient& operator=(const RawClient&) = delete;
+    ~RawClient() { g_clear_object(&connection); }
+
+    auto send(const std::string& data) -> bool {
+        return g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(connection)), data.data(),
+                                         data.size(), nullptr, nullptr, nullptr);
+    }
+    /// Everything until the server closes the connection
+    auto readAll() -> std::string {
+        return pumpUntilReady(std::async(std::launch::async, [this] {
+            std::string res;
+            char buf[4096];
+            gssize n = 0;
+            while ((n = g_input_stream_read(g_io_stream_get_input_stream(G_IO_STREAM(connection)), buf, sizeof(buf),
+                                            nullptr, nullptr)) > 0) {
+                res.append(buf, static_cast<size_t>(n));
+            }
+            return res;
+        }));
+    }
+
+    GSocketConnection* connection = nullptr;
+};
+
+auto readSome(GSocketConnection* c) -> std::string {
+    char buf[4096];
+    const gssize n = readUntilDeadline(c, buf, sizeof(buf), std::chrono::steady_clock::now() + std::chrono::seconds(5));
+    return n > 0 ? std::string(buf, static_cast<size_t>(n)) : std::string();
 }
 
 auto deeplyNested(const std::string& before, const std::string& after) -> std::string {
@@ -823,3 +877,138 @@ TEST(McpToolsValidationTest, hugeNumbersAreRefused) {
             validateAddTextArgs({{"page", 1}, {"x", 1e308}, {"y", 1}, {"text", "a"}}, 1, fixedPageSize())));
 }
 
+TEST(McpServerLiveTest, stoppingWithSilentConnectionsLeavesTheMainLoopIdle) {
+    McpServer server([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
+    ASSERT_TRUE(server.start(0, generateToken(), false)) << server.getLastError();
+    std::vector<std::unique_ptr<RawClient>> silent;
+    for (int i = 0; i < 8; ++i) {
+        ASSERT_TRUE(silent.emplace_back(std::make_unique<RawClient>(server.getBoundPort()))->connection);
+    }
+    pumpFor(std::chrono::milliseconds(200));
+    server.stop();
+
+    // The service used to be started again on its closed socket, and then failed to accept in an endless loop
+    size_t dispatched = 0;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+    while (std::chrono::steady_clock::now() < end) {
+        dispatched += g_main_context_iteration(nullptr, FALSE) ? 1 : 0;
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+    EXPECT_LT(dispatched, 50U);
+}
+
+TEST(McpServerLiveTest, silentConnectionsDoNotKeepOthersOut) {
+    const std::string token = generateToken();
+    McpServer server([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
+    ASSERT_TRUE(server.start(0, token, false)) << server.getLastError();
+    std::vector<std::unique_ptr<RawClient>> silent;
+    for (int i = 0; i < 20; ++i) {
+        ASSERT_TRUE(silent.emplace_back(std::make_unique<RawClient>(server.getBoundPort()))->connection);
+        pumpFor(std::chrono::milliseconds(5));  // The queue for connections that are not accepted yet is short
+    }
+    pumpFor(std::chrono::milliseconds(200));
+
+    const auto start = std::chrono::steady_clock::now();
+    const std::string resp =
+            sendRawHttp(server.getBoundPort(), makeRawPost("/mcp", R"({"jsonrpc":"2.0","id":1,"method":"ping"})",
+                                                           "Authorization: Bearer " + token + "\r\n"));
+    EXPECT_EQ(extractHttpStatus(resp), 200);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+    // The oldest ones had to go
+    EXPECT_EQ(silent.front()->readAll(), "");
+}
+
+TEST(McpServerLiveTest, slowHeadersAreCutOff) {
+    McpServer server([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
+    ASSERT_TRUE(server.start(0, generateToken(), false)) << server.getLastError();
+    RawClient client(server.getBoundPort());
+    ASSERT_TRUE(client.connection);
+
+    std::atomic<bool> done = false;
+    std::thread drip([&] {
+        // A byte now and then keeps a limit per read from running out
+        while (!done && client.send("X")) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
+    });
+    const auto start = std::chrono::steady_clock::now();
+    client.readAll();
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    done = true;
+    drip.join();
+    EXPECT_LT(elapsed, std::chrono::seconds(HTTP_HEADER_TIMEOUT_SECONDS + 3));
+}
+
+TEST(McpServerLiveTest, requestsWithTheTokenAreLimited) {
+    const std::string token = generateToken();
+    McpServer server([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
+    ASSERT_TRUE(server.start(0, token, false)) << server.getLastError();
+    const std::string request = makeRawPost("/mcp", R"({"jsonrpc":"2.0","id":1,"method":"ping"})",
+                                            "Authorization: Bearer " + token + "\r\n");
+    const std::string headers = request.substr(0, request.find("\r\n\r\n") + 4);
+
+    std::vector<std::unique_ptr<RawClient>> busy;
+    for (size_t i = 0; i < MAX_AUTHORIZED_CONNECTIONS; ++i) {
+        ASSERT_TRUE(busy.emplace_back(std::make_unique<RawClient>(server.getBoundPort()))->connection);
+        ASSERT_TRUE(busy.back()->send(headers));
+        pumpFor(std::chrono::milliseconds(10));
+    }
+    pumpFor(std::chrono::milliseconds(200));
+    EXPECT_EQ(extractHttpStatus(sendRawHttp(server.getBoundPort(), headers)), 503);
+
+    // They have shown the token, so newcomers don't push them out
+    ASSERT_TRUE(busy.front()->send(request.substr(headers.size())));
+    EXPECT_EQ(extractHttpStatus(busy.front()->readAll()), 200);
+    EXPECT_EQ(extractHttpStatus(sendRawHttp(server.getBoundPort(), request)), 200);
+}
+
+TEST(McpServerLiveTest, aNewTokenAlsoAppliesToRequestsThatHaveStarted) {
+    const std::string token = generateToken();
+    std::atomic<int> calls = 0;
+    McpServer server(
+            [&](const std::string&, const nlohmann::json&) {
+                ++calls;
+                return ToolCallResult::text("ok");
+            },
+            "1");
+    ASSERT_TRUE(server.start(0, token, true)) << server.getLastError();
+    const std::string request =
+            makeRawPost("/mcp", R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_text"}})",
+                        "Authorization: Bearer " + token + "\r\n");
+    const size_t bodyStart = request.find("\r\n\r\n") + 4;
+
+    RawClient client(server.getBoundPort());
+    ASSERT_TRUE(client.connection);
+    ASSERT_TRUE(client.send(request.substr(0, bodyStart)));
+    pumpFor(std::chrono::milliseconds(200));
+    server.updateRuntimeConfig(generateToken(), true);
+    ASSERT_TRUE(client.send(request.substr(bodyStart)));
+    EXPECT_EQ(extractHttpStatus(client.readAll()), 401);
+    EXPECT_EQ(calls, 0);
+}
+
+TEST(McpServerLiveTest, toolsNeverRunOnAWorkerThread) {
+    // While the application closes, nobody owns the main context. An empty Control is enough: it must not be used.
+    alignas(Control) static std::byte noControl[sizeof(Control)]{};
+    const std::string token = generateToken();
+    McpServer server(reinterpret_cast<Control*>(noControl));
+    ASSERT_TRUE(server.start(0, token, true)) << server.getLastError();
+    const std::string request = makeRawPost(
+            "/mcp", R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_document_info"}})",
+            "Authorization: Bearer " + token + "\r\n");
+    const size_t bodyStart = request.find("\r\n\r\n") + 4;
+
+    RawClient client(server.getBoundPort());
+    ASSERT_TRUE(client.connection);
+    ASSERT_TRUE(client.send(request.substr(0, bodyStart)));
+    pumpFor(std::chrono::milliseconds(200));
+
+    // From here on the main loop does not run
+    auto reply = std::async(std::launch::async, [&] {
+        client.send(request.substr(bodyStart));
+        return readSome(client.connection);
+    });
+    EXPECT_EQ(reply.wait_for(std::chrono::milliseconds(500)), std::future_status::timeout);
+    server.stop();
+    EXPECT_EQ(reply.get().find("No document"), std::string::npos);
+}
