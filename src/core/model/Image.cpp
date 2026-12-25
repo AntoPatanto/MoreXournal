@@ -125,11 +125,11 @@ auto Image::renderBuffer() const -> std::optional<std::string> {
                          }
                          if (static_cast<uint64_t>(width) * static_cast<uint64_t>(height) > MAX_SIZE) {
                              double ratio = static_cast<double>(width) / static_cast<double>(height);
-                             gint maxHeight = floor_cast<gint>(std::sqrt(MAX_SIZE / ratio));
-                             gint maxWidth = floor_cast<gint>(maxHeight * ratio);
+                             gint maxHeight = std::max<gint>(1, floor_cast<gint>(std::sqrt(MAX_SIZE / ratio)));
+                             gint maxWidth = std::max<gint>(1, floor_cast<gint>(maxHeight * ratio));
                              g_warning("Trying to open an image too big %d x %d. Resizing it to %d x %d", width, height,
                                        maxWidth, maxHeight);
-                             gdk_pixbuf_loader_set_size(self, maxHeight, maxWidth);
+                             gdk_pixbuf_loader_set_size(self, maxWidth, maxHeight);
                          }
                      }),
                      nullptr);
