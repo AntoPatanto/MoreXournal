@@ -340,6 +340,15 @@ public:
     /// Applies the transformation to the selected elements, empties the selection and return the modified elements
     InsertionOrder makeMoveEffective();
 
+    /// Copies of the selected elements with the pending move, scaling and rotation applied
+    std::vector<ElementPtr> cloneTransformedElements() const;
+
+    /**
+     * Space between the elements and the frame, so that the handles do not collapse even for horizontal or vertical
+     * strokes
+     */
+    static constexpr double PADDING = 12.;
+
 private:
     /// Whether the underlying page is dark (e.g. dark-recoloured or dark paper colour)
     bool isPaperDark() const;

@@ -1,8 +1,9 @@
 #include "ClipboardHandler.h"
 
-#include <set>      // for multiset, operator!=
-#include <utility>  // for move
-#include <vector>   // for vector
+#include <functional>  // for function
+#include <set>         // for multiset, operator!=
+#include <utility>     // for move
+#include <vector>      // for vector
 
 #include <cairo-svg.h>      // for cairo_svg_surface_c...
 #include <cairo.h>          // for cairo_create, cairo...
@@ -11,7 +12,9 @@
 
 #include "control/tools/EditSelection.h"          // for EditSelection
 #include "model/Element.h"                        // for Element, ELEMENT_TEXT
+#include "model/ElementContainer.h"               // for ElementContainer
 #include "model/Text.h"                           // for Text
+#include "util/Range.h"                           // for Range
 #include "util/Util.h"                            // for DPI_NORMALIZATION_F...
 #include "util/gtk4_helper.h"                     // for gtk_widget_get_clipboard
 #include "util/safe_casts.h"                      // for as_unsigned
@@ -120,6 +123,22 @@ static auto svgWriteFunction(GString* string, const unsigned char* data, unsigne
     return CAIRO_STATUS_SUCCESS;
 }
 
+namespace {
+class TransformedElements final: public ElementContainer {
+public:
+    explicit TransformedElements(const EditSelection& selection): elements(selection.cloneTransformedElements()) {}
+
+    void forEachElement(std::function<void(const Element*)> f) const override {
+        for (const auto& e: this->elements) {
+            f(e.get());
+        }
+    }
+
+private:
+    std::vector<ElementPtr> elements;
+};
+}  // namespace
+
 auto ClipboardHandler::copy() -> bool {
     if (!this->selection) {
         return false;
@@ -159,17 +178,23 @@ auto ClipboardHandler::copy() -> bool {
     // prepare image contents: PNG
     /////////////////////////////////////////////////////////////////
 
+    // Other programs must get the elements as they are displayed, with the pending scaling and rotation
+    const TransformedElements elements(*this->selection);
+    Range bounds;
+    elements.forEachElement([&bounds](const Element* e) { bounds = bounds.unite(Range(e->getBoundingBox())); });
+    bounds.addPadding(EditSelection::PADDING);
+
     double dpiFactor = 1.0 / Util::DPI_NORMALIZATION_FACTOR * 300.0;
 
-    int width = static_cast<int>(selection->getWidth() * dpiFactor);
-    int height = static_cast<int>(selection->getHeight() * dpiFactor);
+    int width = static_cast<int>(bounds.getWidth() * dpiFactor);
+    int height = static_cast<int>(bounds.getHeight() * dpiFactor);
     cairo_surface_t* surfacePng = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
     cairo_t* crPng = cairo_create(surfacePng);
     cairo_scale(crPng, dpiFactor, dpiFactor);
 
-    cairo_translate(crPng, -selection->getOriginalXOnView(), -selection->getOriginalYOnView());
+    cairo_translate(crPng, -bounds.minX, -bounds.minY);
 
-    xoj::view::ElementContainerView view(this->selection);
+    xoj::view::ElementContainerView view(&elements);
     view.draw(xoj::view::Context::createDefault(crPng));
 
     cairo_destroy(crPng);
@@ -184,12 +209,11 @@ auto ClipboardHandler::copy() -> bool {
 
     GString* svgString = g_string_sized_new(1048576);  // 1MB
 
-    cairo_surface_t* surfaceSVG =
-            cairo_svg_surface_create_for_stream(reinterpret_cast<cairo_write_func_t>(svgWriteFunction), svgString,
-                                                selection->getWidth(), selection->getHeight());
+    cairo_surface_t* surfaceSVG = cairo_svg_surface_create_for_stream(
+            reinterpret_cast<cairo_write_func_t>(svgWriteFunction), svgString, bounds.getWidth(), bounds.getHeight());
     cairo_t* crSVG = cairo_create(surfaceSVG);
 
-    cairo_translate(crSVG, -selection->getOriginalXOnView(), -selection->getOriginalYOnView());
+    cairo_translate(crSVG, -bounds.minX, -bounds.minY);
     view.draw(xoj::view::Context::createDefault(crSVG));
 
     cairo_surface_destroy(surfaceSVG);

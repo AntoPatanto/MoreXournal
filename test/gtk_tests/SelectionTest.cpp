@@ -279,6 +279,46 @@ SELECTION_TEST(aRotatedSelectionDoesNotRepaintWhenIdle, 1) {
     g_signal_handler_disconnect(app.xournal()->getWidget(), id);
 }
 
+SELECTION_TEST(theCopiedImageShowsTheTransformedElements, 1) {
+    app.select(0, app.addRect(0, 200, 200, 50, 40, 255));
+    GtkClipboard* clipboard = gtk_widget_get_clipboard(app.xournal()->getWidget(), GDK_SELECTION_CLIPBOARD);
+
+    // The drawing is a filled rectangle with a margin of 12 pt
+    const auto expectFilledImage = [&](const char* what) {
+        ASSERT_TRUE(app.control->copy()) << what;
+        xoj::util::GObjectSPtr<GdkPixbuf> image(gtk_clipboard_wait_for_image(clipboard), xoj::util::adopt);
+        ASSERT_TRUE(image) << what;
+        const auto isInk = [&](double x, double y) {
+            const auto* p = gdk_pixbuf_get_pixels(image.get()) +
+                            static_cast<int>(y) * gdk_pixbuf_get_rowstride(image.get()) +
+                            static_cast<int>(x) * gdk_pixbuf_get_n_channels(image.get());
+            return gdk_pixbuf_get_has_alpha(image.get()) ? p[3] > 128 : p[0] < 128;
+        };
+        const double w = gdk_pixbuf_get_width(image.get());
+        const double h = gdk_pixbuf_get_height(image.get());
+        const double margin = 12 * 300. / 72;
+        // The corners of the outline are round
+        for (double x: {margin + 12, w - margin - 12}) {
+            for (double y: {margin + 12, h - margin - 12}) {
+                EXPECT_TRUE(isInk(x, y)) << what << " at " << x << "," << y << " of " << w << "x" << h;
+            }
+        }
+        EXPECT_FALSE(isInk(margin - 5, margin - 5)) << what;
+        EXPECT_FALSE(isInk(w - margin + 5, h - margin + 5)) << what;
+    };
+    expectFilledImage("plain");
+    app.dragBottomRight(100, 100);
+    expectFilledImage("scaled");
+    app.rotateTo(G_PI / 2);
+    expectFilledImage("rotated");
+    app.undo();
+    app.undo();
+    const auto r = app.sel()->getRect();
+    app.drag(CURSOR_SELECTION_LEFT, {r.x, r.y + r.height / 2}, {r.x + 3 * r.width, r.y + r.height / 2});
+    ASSERT_LT(app.sel()->getWidth(), 0);
+    expectFilledImage("mirrored");
+}
+
 SELECTION_TEST(penSizeAfterAResizeIsWhatWasPickedAndCanBeUndone, 1) {
     const Stroke* plain = app.addStroke(0, {{100, 100}, {200, 180}}, 3);
     const Stroke* pressure = app.addStroke(0, {{100, 300, 2}, {150, 320, 4}, {200, 380, Point::NO_PRESSURE}}, 3);
