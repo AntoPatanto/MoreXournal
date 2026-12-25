@@ -273,7 +273,7 @@ Section "MoreXournal" SecMoreXournal
 		CreateShortcut "$SMPROGRAMS\$StartMenuFolder\Uninstall.lnk" '"$INSTDIR\Uninstall.exe"' "/$MultiUser.InstallMode"
 	!insertmacro MUI_STARTMENU_WRITE_END
 
-	!insertmacro RefreshShellIcons
+	System::Call 'shell32::SHChangeNotify(i ${SHCNE_ASSOCCHANGED}, i ${SHCNF_IDLIST}, i 0, i 0)'
 SectionEnd
 
 ;--------------------------------
