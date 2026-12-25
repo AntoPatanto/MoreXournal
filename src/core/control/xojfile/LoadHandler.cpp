@@ -234,13 +234,14 @@ void LoadHandler::setBgPixmap(bool attach, const fs::path& filename) {
 }
 
 void LoadHandler::setBgPixmapCloned(size_t pageNr) {
-    if (pageNr >= this->doc->getPageCount()) {
+    // Pages stay in this->pages until finalizeDocument(), and the current page is already the last entry.
+    if (this->pages.empty() || pageNr >= this->pages.size() - 1) {
         logError(FS(_F("Cloned pixmap page background on page {1} references inexistent page {2}") %
-                    this->doc->getPageCount() % pageNr));
+                    (this->pages.empty() ? 0 : this->pages.size() - 1) % pageNr));
         return;
     }
 
-    auto p = this->doc->getPage(pageNr);
+    auto p = this->pages[pageNr];
     if (p) {
         this->page->setBackgroundImage(p->getBackgroundImage());
     }
