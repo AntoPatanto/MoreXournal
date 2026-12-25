@@ -102,6 +102,8 @@ private:
     /// Box of the color swatches, child of content (nullptr if the tool has no colors), and the colors it shows
     GtkWidget* swatchBox = nullptr;
     std::vector<Color> shownColors;
+    /// Color grid of the "more colors" popover (nullptr if the tool has no colors)
+    GtkWidget* paletteGrid = nullptr;
 
     /// notify::state handlers on the tool actions, disconnected in the destructor
     std::vector<std::pair<ActionRef, gulong>> watchedActions;
