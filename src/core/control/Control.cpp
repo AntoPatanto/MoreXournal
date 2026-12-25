@@ -1772,6 +1772,8 @@ bool Control::openPngFile(fs::path filepath, bool attachToDocument, int scrollTo
     }
 
     this->doc->unlock();
+    // The document was laid out with the size of the default page
+    this->firePageSizeChanged(pageNr);
     this->getCursor()->setCursorBusy(false);
     return true;
 }
