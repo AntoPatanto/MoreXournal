@@ -246,6 +246,13 @@ void XojPageView::finalizeErasing() {
     }
 }
 
+void XojPageView::finalizeVerticalSpace() {
+    if (this->verticalSpace) {
+        this->xournal->getControl()->getUndoRedoHandler()->addUndoAction(this->verticalSpace->finalize());
+        this->verticalSpace.reset();
+    }
+}
+
 void XojPageView::deleteLaserPointerHandler() {
     xoj_assert(hasNoViewOf(overlayViews, laserPointer.get()));
     laserPointer.reset();
@@ -343,10 +350,7 @@ auto XojPageView::onButtonPressEvent(const PositionInputData& pos) -> bool {
             this->laserPointer->onButtonPressEvent(pos, zoom);
         }
     } else if (h->getToolType() == TOOL_VERTICAL_SPACE) {
-        if (this->verticalSpace) {
-            control->getUndoRedoHandler()->addUndoAction(this->verticalSpace->finalize());
-            this->verticalSpace.reset();
-        }
+        finalizeVerticalSpace();
         auto* zoomControl = this->getXournal()->getControl()->getZoomControl();
         this->verticalSpace = std::make_unique<VerticalToolHandler>(this->page, this->getXournal()->getControl(), y,
                                                                     pos.isControlDown());
@@ -762,10 +766,7 @@ auto XojPageView::onButtonReleaseEvent(const PositionInputData& pos) -> bool {
         LatexController::insertLatex(this->page, this->xournal->getControl(), pos.x / zoom, pos.y / zoom);
     }
 
-    if (this->verticalSpace) {
-        control->getUndoRedoHandler()->addUndoAction(this->verticalSpace->finalize());
-        this->verticalSpace.reset();
-    }
+    finalizeVerticalSpace();
 
     auto* pdfToolbox = control->getWindow()->getPdfToolbox();
     if (auto* selection = pdfToolbox->getSelection()) {

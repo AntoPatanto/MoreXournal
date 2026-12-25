@@ -15,6 +15,7 @@
 
 #include <cstddef>        // for size_t
 #include <memory>         // for unique_ptr
+#include <optional>       // for optional
 #include <shared_mutex>   // for shared_mutex
 #include <string>         // for string
 #include <unordered_map>  // for unordered_map
@@ -26,6 +27,7 @@
 
 #include "pdf/base/XojPdfDocument.h"  // for XojPdfDocument
 #include "pdf/base/XojPdfPage.h"      // for XojPdfPageSPtr
+#include "util/AtomicFile.h"          // for FileStamp
 #include "util/PathUtil.h"            // for PathStorageMode
 #include "util/raii/GObjectSPtr.h"    // for GObjectSptr
 
@@ -86,8 +88,15 @@ public:
 
     GtkTreeModel* getContentsModel() const;
 
-    void setCreateBackupOnSave(bool backup);
-    bool shouldCreateBackupOnSave() const;
+    /// To be called after setFilepath(), with the version of the file that was loaded or saved
+    void setFileStamp(std::optional<xoj::util::FileStamp> stamp);
+    /// Whether another program or window has written the file since this document was loaded or saved
+    bool isFileChangedOnDisk() const;
+
+    /// Remember that a copy of the background PDF was written to this path
+    void addPdfCopy(fs::path path);
+    /// Whether this file is known to hold the background PDF
+    bool hasPdfCopyAt(const fs::path& path) const;
 
     void clearDocument(bool destroy = false);
 
@@ -163,10 +172,10 @@ private:
      */
     xoj::util::GObjectSPtr<GtkTreeModel> contentsModel;
 
-    /**
-     *  create a backup before save
-     */
-    bool createBackupOnSave = false;
+    /// Version of the file that this document corresponds to. No value if it was neither loaded nor saved.
+    std::optional<xoj::util::FileStamp> fileStamp;
+
+    std::vector<fs::path> pdfCopies;
 
     /**
      * The preview for the file

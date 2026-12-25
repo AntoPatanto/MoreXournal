@@ -1,96 +1,77 @@
 #include "SaveJob.h"
 
-#include <memory>  // for __shared_ptr_access
+#include <memory>        // for __shared_ptr_access
+#include <mutex>         // for lock_guard
+#include <shared_mutex>  // for shared_lock
+#include <utility>       // for move
 
 #include <cairo.h>  // for cairo_create, cairo_destroy
-#include <glib.h>   // for g_warning, g_error
 
-#include "control/Control.h"              // for Control
-#include "control/jobs/BlockingJob.h"     // for BlockingJob
-#include "control/xojfile/SaveHandler.h"  // for SaveHandler
-#include "model/Document.h"               // for Document
-#include "model/PageRef.h"                // for PageRef
-#include "model/PageType.h"               // for PageType
-#include "model/XojPage.h"                // for XojPage
-#include "pdf/base/XojPdfPage.h"          // for XojPdfPageSPtr, XojPdfPage
-#include "util/PathUtil.h"                // for clearExtensions, safeRename...
-#include "util/XojMsgBox.h"               // for XojMsgBox
-#include "util/i18n.h"                    // for FS, _, _F
-#include "view/DocumentView.h"            // for DocumentView
+#include "control/Control.h"       // for Control
+#include "model/Document.h"        // for Document
+#include "model/PageType.h"        // for PageType
+#include "model/XojPage.h"         // for XojPage
+#include "undo/UndoRedoHandler.h"  // for UndoRedoHandler
+#include "util/XojMsgBox.h"        // for XojMsgBox
+#include "util/i18n.h"             // for FS, _F
+#include "util/safe_casts.h"       // for ceil_cast
+#include "view/DocumentView.h"     // for DocumentView
 
-#include "filesystem.h"  // for path, filesystem_error, remove
+/// @param pdfPage The background of the page, if it is a PDF page
+static xoj::util::CairoSurfaceSPtr renderPreview(const PageRef& page, const XojPdfPageSPtr& pdfPage) {
+    const int previewSize = 128;
 
+    double width = page->getWidth();
+    double height = page->getHeight();
 
-SaveJob::SaveJob(Control* control, std::function<void(bool)> callback):
-        BlockingJob(control, _("Save")), callback(std::move(callback)) {}
+    double zoom = 1;
 
-SaveJob::~SaveJob() = default;
-
-void SaveJob::run() {
-    save();
-
-    if (this->control->getWindow()) {
-        callAfterRun();
+    if (width < height) {
+        zoom = previewSize / height;
+    } else {
+        zoom = previewSize / width;
     }
+    width *= zoom;
+    height *= zoom;
+
+    xoj::util::CairoSurfaceSPtr crBuffer(
+            cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ceil_cast<int>(width), ceil_cast<int>(height)),
+            xoj::util::adopt);
+
+    cairo_t* cr = cairo_create(crBuffer.get());
+    cairo_scale(cr, zoom, zoom);
+
+    xoj::view::BackgroundFlags flags = xoj::view::BACKGROUND_SHOW_ALL;
+
+    // We don't have access to a PdfCache on which DocumentView relies for PDF backgrounds.
+    // We thus print the PDF background by hand.
+    if (page->getBackgroundType().isPdfPage()) {
+        if (pdfPage) {
+            pdfPage->render(cr);
+        }
+        flags.showPDF = xoj::view::HIDE_PDF_BACKGROUND;  // Already printed (if any)
+    } else {
+        flags.forceBackgroundColor = xoj::view::FORCE_AT_LEAST_BACKGROUND_COLOR;
+    }
+
+    DocumentView view;
+    view.drawPage(page, cr, true /* don't render erasable */, flags);
+    cairo_destroy(cr);
+    return crBuffer;
 }
 
-void SaveJob::afterRun() {
-    if (!this->lastError.empty()) {
-        XojMsgBox::showErrorToUser(control->getGtkWindow(), this->lastError);
-        callback(false);
-    } else {
-        this->control->resetSavedStatus();
-        callback(true);
-    }
+static XojPdfPageSPtr getPdfBackground(const Document* doc, const PageRef& page) {
+    return page->getBackgroundType().isPdfPage() ? doc->getPdfPage(page->getPdfPageNr()) : nullptr;
 }
 
 void SaveJob::updatePreview(Control* control) {
-    const int previewSize = 128;
-
     Document* doc = control->getDocument();
     xoj::util::CairoSurfaceSPtr crBuffer;
 
     doc->lock_shared();
     if (doc->getPageCount() > 0) {
         PageRef page = doc->getPage(0);
-
-        double width = page->getWidth();
-        double height = page->getHeight();
-
-        double zoom = 1;
-
-        if (width < height) {
-            zoom = previewSize / height;
-        } else {
-            zoom = previewSize / width;
-        }
-        width *= zoom;
-        height *= zoom;
-
-        crBuffer.reset(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ceil_cast<int>(width), ceil_cast<int>(height)),
-                       xoj::util::adopt);
-
-        cairo_t* cr = cairo_create(crBuffer.get());
-        cairo_scale(cr, zoom, zoom);
-
-        xoj::view::BackgroundFlags flags = xoj::view::BACKGROUND_SHOW_ALL;
-
-        // We don't have access to a PdfCache on which DocumentView relies for PDF backgrounds.
-        // We thus print the PDF background by hand.
-        if (page->getBackgroundType().isPdfPage()) {
-            auto pgNo = page->getPdfPageNr();
-            XojPdfPageSPtr popplerPage = doc->getPdfPage(pgNo);
-            if (popplerPage) {
-                popplerPage->render(cr);
-            }
-            flags.showPDF = xoj::view::HIDE_PDF_BACKGROUND;  // Already printed (if any)
-        } else {
-            flags.forceBackgroundColor = xoj::view::FORCE_AT_LEAST_BACKGROUND_COLOR;
-        }
-
-        DocumentView view;
-        view.drawPage(page, cr, true /* don't render erasable */, flags);
-        cairo_destroy(cr);
+        crBuffer = renderPreview(page, getPdfBackground(doc, page));
     }
     doc->unlock_shared();
 
@@ -99,57 +80,54 @@ void SaveJob::updatePreview(Control* control) {
     doc->unlock();
 }
 
-auto SaveJob::save() -> bool {
-    updatePreview(control);
-    Document* doc = this->control->getDocument();
-    SaveHandler h;
-
-    doc->lock_shared();
-    fs::path target = doc->getFilepath();
-
-    h.prepareSave(doc, target);
-    doc->unlock_shared();
-
-    auto const createBackup = doc->shouldCreateBackupOnSave();
-
-    if (createBackup) {
-        try {
-            // Note: The backup must be created for the target as this is the filepath
-            // which will be written to. Do not use the `filepath` variable!
-            Util::safeRenameFile(target, fs::path{target} += "~");
-        } catch (const fs::filesystem_error& fe) {
-            g_warning("Could not create backup! Failed with %s", fe.what());
-            this->lastError = FS(_F("Save file error, can't backup: {1}") % std::string(fe.what()));
-            if (!control->getWindow()) {
-                g_error("%s", this->lastError.c_str());
-            }
-            return false;
-        }
+SaveJob::SaveJob(Control* control, fs::path target, std::function<void(bool)> callback):
+        control(control),
+        target(std::move(target)),
+        callback(std::move(callback)),
+        undoState(control->getUndoRedoHandler()->currentState()),
+        documentSession(control->getDocumentSession()) {
+    Document* doc = control->getDocument();
+    std::shared_lock lock(*doc);
+    this->handler.prepareSave(doc, this->target);
+    if (doc->getPageCount() > 0) {
+        this->firstPage = doc->getPage(0);
+        this->firstPdfPage = getPdfBackground(doc, this->firstPage);
     }
+}
 
-    h.saveTo(target, this->control);
+SaveJob::~SaveJob() = default;
 
-    doc->lock();
-    h.updateDocumentInfo(doc);
-    doc->setFilepath(target);
-    doc->unlock();
+auto SaveJob::getType() -> JobType { return JOB_TYPE_SAVE; }
 
-    if (!h.getErrorMessage().empty()) {
-        this->lastError = FS(_F("Save file error: {1}") % h.getErrorMessage());
-        if (!control->getWindow()) {
-            g_error("%s", this->lastError.c_str());
-        }
-        return false;
-    } else if (createBackup) {
-        try {
-            // If a backup was created it can be removed now since no error occured during the save
-            fs::remove(fs::path{target} += "~");
-        } catch (const fs::filesystem_error& fe) {
-            g_warning("Could not delete backup! Failed with %s", fe.what());
+void SaveJob::run() {
+    if (this->firstPage) {
+        std::shared_lock lock(*this->control->getDocument());
+        this->preview = renderPreview(this->firstPage, this->firstPdfPage);
+    }
+    if (this->preview) {
+        this->handler.setPreview(this->preview.get());
+    }
+    this->handler.saveTo(this->target);
+    callAfterRun();
+}
+
+void SaveJob::afterRun() {
+    const auto& error = this->handler.getErrorMessage();
+    if (error.empty()) {
+        // Otherwise another document was opened meanwhile
+        if (this->documentSession == this->control->getDocumentSession()) {
+            Document* doc = this->control->getDocument();
+            {
+                std::lock_guard lock(*doc);
+                this->handler.updateDocumentInfo(doc);
+                doc->setPreview(std::move(this->preview));
+                doc->setFilepath(this->target);
+                doc->setFileStamp(this->handler.getSavedStamp());
+            }
+            this->control->documentSaved(this->undoState);
         }
     } else {
-        doc->setCreateBackupOnSave(true);
+        XojMsgBox::showErrorToUser(this->control->getGtkWindow(), FS(_F("Save file error: {1}") % error));
     }
-
-    return true;
+    this->callback(error.empty());
 }

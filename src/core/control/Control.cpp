@@ -41,7 +41,9 @@
 #include "control/settings/SettingsEnums.h"             // for Button
 #include "control/settings/ViewModes.h"                 // for ViewM..
 #include "control/tools/TextEditor.h"                   // for Text...
+#include "control/tools/VerticalToolHandler.h"          // for Vert...
 #include "control/xojfile/LoadHandler.h"                // for Load...
+#include "control/xojfile/SaveHandler.h"                // for Save...
 #include "control/zoom/ZoomControl.h"                   // for Zoom...
 #include "gui/FloatingToolbox.h"                        // for Floa...
 #include "gui/MainWindow.h"                             // for Main...
@@ -155,9 +157,6 @@ Control::Control(GApplication* gtkApp, GladeSearchpath* gladeSearchPath): gtkApp
 
     this->doc = new Document(this);
 
-    // for crashhandling
-    setEmergencyDocument(this->doc);
-
 
     this->zoom = new ZoomControl();
 
@@ -177,9 +176,12 @@ Control::Control(GApplication* gtkApp, GladeSearchpath* gladeSearchPath): gtkApp
 
     this->pluginController = new PluginController(this);
     this->pluginController->registerToolbar();
+
+    setEmergencyControl(this);
 }
 
 Control::~Control() {
+    setEmergencyControl(nullptr);
     if (this->mcpServer) {
         this->mcpServer->stop();
         this->mcpServer.reset();
@@ -204,7 +206,6 @@ Control::~Control() {
     delete this->sidebar;
     this->sidebar = nullptr;
 
-    setEmergencyDocument(nullptr);
     delete this->doc;
     this->doc = nullptr;
     delete this->searchBar;
@@ -246,7 +247,7 @@ void Control::setLastAutosaveFile(fs::path newAutosaveFile) {
 void Control::deleteLastAutosaveFile() {
     try {
         if (fs::exists(this->lastAutosaveFilename)) {
-            fs::remove(this->lastAutosaveFilename);
+            SaveHandler::removeWithAttachments(this->lastAutosaveFilename);
         }
     } catch (const fs::filesystem_error& e) {
         auto fmtstr = FS(_F("Could not remove old autosave file \"{1}\": {2}") % this->lastAutosaveFilename.u8string() %
@@ -358,21 +359,21 @@ void Control::initWindow(MainWindow* win, bool disableAudio) {
 }
 
 auto Control::autosaveCallback(Control* control) -> bool {
-    if (!control->undoRedo->isChangedAutosave()) {
+    if (control->isAutosaving || !control->undoRedo->isChangedAutosave()) {
         // do nothing, nothing changed
         return true;
     }
 
-    if (control->win) {
-        if (const EditSelection* sel = control->win->getXournal()->getSelection();
-            sel && sel->isTransient() && sel->isMoving()) {
-            // Defer autosave while the user is actively dragging a transient selection
-            return true;
+    // This must not disturb what the user is doing: selections stay open, and are written along
+    control->isAutosaving = true;
+    auto* job = new AutosaveJob(control, [control](const std::string& error) {
+        control->isAutosaving = false;
+        // The next autosave tries again. If it keeps failing, saying so once is enough.
+        if (!error.empty() && !control->autosaveFailed) {
+            XojMsgBox::showErrorToUser(control->getGtkWindow(), FS(_F("Error while autosaving: {1}") % error));
         }
-    }
-    control->dismissTransientSelection();
-
-    auto* job = new AutosaveJob(control);
+        control->autosaveFailed = !error.empty();
+    });
     control->scheduler->addJob(job, JOB_PRIORITY_NONE);
     job->unref();
 
@@ -548,6 +549,14 @@ void Control::clearSelectionEndText() {
         // A running eraser drag has already put its undo action on the undo stack and still adds to it. Finish
         // that action before undo/redo or a layer/page operation changes the layer or the undo stack under it.
         win->getXournal()->finalizeErasingAllPages();
+    }
+}
+
+void Control::finishPendingInput() {
+    clearSelectionEndText();
+    if (win) {
+        win->getXournal()->endSplineAllPages();
+        win->getXournal()->finalizeVerticalSpaceAllPages();
     }
 }
 
@@ -1579,10 +1588,25 @@ void Control::askToOpenFile() {
      */
     this->close([ctrl = this](bool closed) {
         if (closed) {
-            xoj::OpenDlg::showOpenFileDialog(ctrl->getGtkWindow(), ctrl->settings, [ctrl](fs::path path) {
+            const auto state = ctrl->undoRedo->currentState();
+            xoj::OpenDlg::showOpenFileDialog(ctrl->getGtkWindow(), ctrl->settings, [ctrl, state](fs::path path) {
                 g_message("%s", (_F("file: {1}") % path.string()).c_str());
-                ctrl->openFileWithoutSavingTheCurrentDocument(std::move(path), false, -1, [](bool) {});
+                ctrl->closeIfChangedSince(state, [ctrl, path = std::move(path)]() {
+                    ctrl->openFileWithoutSavingTheCurrentDocument(path, false, -1, [](bool) {});
+                });
             });
+        }
+    });
+}
+
+void Control::closeIfChangedSince(uint64_t state, std::function<void()> callback) {
+    if (this->undoRedo->currentState() == state) {
+        callback();
+        return;
+    }
+    this->close([callback = std::move(callback)](bool closed) {
+        if (closed) {
+            callback();
         }
     });
 }
@@ -1595,8 +1619,6 @@ void Control::replaceDocument(std::unique_ptr<Document> doc, int scrollToPage) {
     this->doc->lock();
     *this->doc = *doc;  // This calls fireDocumentChanged(DOCUMENT_CHANGE_COMPLETE). No need to fire it again
     this->doc->unlock();
-
-    setEmergencyDocument(this->doc);
 
     // Set folder as last save path, so the next save will be at the current document location
     // This is important because of the new .xopp format, where Xournal .xoj handled as import,
@@ -1665,7 +1687,10 @@ void Control::openXoppFile(fs::path filepath, int scrollToPage, std::function<vo
 
     try {
         LoadHandler loadHandler(&errorMessages);
+        // Before reading: if the file changes in the meantime, this is not the version we have
+        const auto stamp = xoj::util::FileStamp::of(filepath);
         doc = loadHandler.loadDocument(filepath);
+        doc->setFileStamp(stamp);
 
         if (!loadHandler.getMissingPdfFilename().empty() || loadHandler.isAttachedPdfMissing()) {
             missingPdf = {loadHandler.isAttachedPdfMissing(), loadHandler.getMissingPdfFilename()};
@@ -1738,9 +1763,11 @@ bool Control::openPdfFile(fs::path filepath, bool attachToDocument, int scrollTo
 }
 
 bool Control::openPngFile(fs::path filepath, bool attachToDocument, int scrollToPage) {
-    fs::path imagePath(filepath);
+    const fs::path& imagePath = filepath;
     this->getCursor()->setCursorBusy(true);
-    this->replaceDocument(createNewDocument(this, std::move(filepath), std::nullopt), -1);
+    // The document must not get the path of the image: saving would overwrite it
+    this->replaceDocument(createNewDocument(this, fs::path{}, std::nullopt), -1);
+    this->settings->setLastSavePath(imagePath.parent_path());
 
     // Put a png file directly in the page
     this->doc->lock();
@@ -1775,6 +1802,7 @@ bool Control::openPngFile(fs::path filepath, bool attachToDocument, int scrollTo
     // The document was laid out with the size of the default page
     this->firePageSizeChanged(pageNr);
     this->getCursor()->setCursorBusy(false);
+    RecentManager::addRecentFileFilename(imagePath);
     return true;
 }
 
@@ -1793,7 +1821,10 @@ bool Control::openXoptFile(fs::path filepath) {
         return false;
     }
 
-    this->replaceDocument(createNewDocument(this, std::move(filepath), model), -1);
+    // The document must not get the path of the template: saving would overwrite it
+    this->replaceDocument(createNewDocument(this, fs::path{}, model), -1);
+    this->settings->setLastSavePath(filepath.parent_path());
+    RecentManager::addRecentFileFilename(filepath);
     return true;
 }
 
@@ -2011,18 +2042,21 @@ void Control::loadMetadata(MetadataEntry md) {
 void Control::askToAnnotatePdf() {
     this->close([ctrl = this](bool closed) {
         if (closed) {
-            xoj::OpenDlg::showAnnotatePdfDialog(ctrl->getGtkWindow(), ctrl->settings,
-                                                [ctrl](fs::path path, bool attachPdf) {
-                                                    if (!path.empty()) {
-                                                        ctrl->openPdfFile(std::move(path), attachPdf, -1);
-                                                    }
-                                                });
+            const auto state = ctrl->undoRedo->currentState();
+            xoj::OpenDlg::showAnnotatePdfDialog(
+                    ctrl->getGtkWindow(), ctrl->settings, [ctrl, state](fs::path path, bool attachPdf) {
+                        if (!path.empty()) {
+                            ctrl->closeIfChangedSince(state, [ctrl, path = std::move(path), attachPdf]() {
+                                ctrl->openPdfFile(path, attachPdf, -1);
+                            });
+                        }
+                    });
         }
     });
 }
 
 void Control::print() {
-    this->clearSelectionEndText();
+    this->finishPendingInput();
 
     struct PrintGuard {
         bool& flag;
@@ -2148,7 +2182,10 @@ void Control::updateWindowTitle() {
     }
     // Autosave writes a backup file, not the document: only a real save counts as saved
     const bool unsaved = undoRedo->isChanged();
-    std::string status = doc->getFilepath().empty() ? _("Not saved yet") : unsaved ? _("Unsaved changes") : _("Saved");
+    std::string status = this->isSaving             ? _("Saving...") :
+                         doc->getFilepath().empty() ? _("Not saved yet") :
+                         unsaved                    ? _("Unsaved changes") :
+                                                      _("Saved");
     this->doc->unlock_shared();
 
     title += " - MoreXournal";
@@ -2167,7 +2204,7 @@ static fs::path createExportFilePath(Document* doc, const Settings* settings) {
 }
 
 void Control::exportAsPdf() {
-    this->clearSelectionEndText();
+    this->finishPendingInput();
 
     auto suggestedPath = createExportFilePath(this->doc, this->settings);
 
@@ -2198,7 +2235,7 @@ static const xoj::FileType& getFileType(ExportFormat fmt) {
 }
 
 void Control::exportAs() {
-    this->clearSelectionEndText();
+    this->finishPendingInput();
 
     // First open the ExportDialog selecting the format and various parameters
     xoj::popup::PopupWindowWrapper<xoj::popup::ExportDialog> popup(
@@ -2226,52 +2263,135 @@ void Control::save(std::function<void(bool)> callback) { saveImpl(false, std::mo
 void Control::saveAs(std::function<void(bool)> callback) { saveImpl(true, std::move(callback)); }
 
 void Control::saveImpl(bool saveAs, std::function<void(bool)> callback) {
-    // clear selection before saving
-    clearSelectionEndText();
+    if (this->isSaving) {
+        this->afterSave.emplace_back([this, saveAs, callback = std::move(callback)](bool saved) {
+            if (!saveAs && (!saved || !this->undoRedo->isChanged())) {
+                // The save that was running also answers this request
+                callback(saved);
+            } else {
+                this->saveImpl(saveAs, callback);
+            }
+        });
+        return;
+    }
+
+    finishPendingInput();
 
     this->doc->lock_shared();
     fs::path filepath = this->doc->getFilepath();
+    const bool changedOnDisk = this->doc->isFileChangedOnDisk();
     this->doc->unlock_shared();
 
-    auto doSave = [ctrl = this, cb = std::move(callback)]() {
-        // clear selection before saving
-        ctrl->clearSelectionEndText();
-
-        auto* job = new SaveJob(ctrl, std::move(cb));
-        ctrl->scheduler->addJob(job, JOB_PRIORITY_URGENT);
-        job->unref();
-    };
-
     if (saveAs || filepath.empty()) {
-        // No need to backup the old saved file, as there is none
-        this->doc->lock_shared();
-        this->doc->setCreateBackupOnSave(false);
-        auto suggestedPath = this->doc->createSaveFoldername(this->settings->getLastSavePath());
-        suggestedPath /= this->doc->createSaveFilename(Document::XOPP, this->settings->getDefaultSaveName());
-        this->doc->unlock_shared();
-        xoj::SaveExportDialog::showSaveFileDialog(getGtkWindow(), settings, std::move(suggestedPath),
-                                                  [doSave = std::move(doSave), ctrl = this](std::optional<fs::path> p) {
-                                                      if (p && !p->empty()) {
-                                                          ctrl->settings->setLastSavePath(p->parent_path());
-                                                          ctrl->doc->lock();
-                                                          ctrl->doc->setFilepath(std::move(p.value()));
-                                                          ctrl->doc->unlock();
-                                                          doSave();
-                                                      }
-                                                  });
+        this->askWhereToSave(std::move(callback));
+    } else if (changedOnDisk) {
+        enum { OVERWRITE = 1, SAVE_AS, CANCEL };
+        std::vector<XojMsgBox::Button> buttons = {{_("Overwrite"), OVERWRITE, "destructive-action"},
+                                                  {_("Save As..."), SAVE_AS, "suggested-action"},
+                                                  {_("Cancel"), CANCEL}};
+        XojMsgBox::askQuestion(
+                getGtkWindow(), _("The file has been changed by another program or window."),
+                FS(_F("If you overwrite \"{1}\", the changes made there are lost.") % filepath.filename().u8string()),
+                std::move(buttons), [this, filepath, callback = std::move(callback)](int response) mutable {
+                    if (response == OVERWRITE) {
+                        this->startSaving(std::move(filepath), std::move(callback));
+                    } else if (response == SAVE_AS) {
+                        this->askWhereToSave(std::move(callback));
+                    } else {
+                        callback(false);
+                    }
+                });
     } else {
-        doSave();
+        this->startSaving(std::move(filepath), std::move(callback));
     }
 }
 
-void Control::resetSavedStatus() {
+void Control::askWhereToSave(std::function<void(bool)> callback) {
+    this->doc->lock_shared();
+    auto suggestedPath = this->doc->createSaveFoldername(this->settings->getLastSavePath());
+    suggestedPath /= this->doc->createSaveFilename(Document::XOPP, this->settings->getDefaultSaveName());
+    this->doc->unlock_shared();
+    xoj::SaveExportDialog::showSaveFileDialog(
+            getGtkWindow(), settings, std::move(suggestedPath),
+            [this, callback = std::move(callback)](std::optional<fs::path> p) mutable {
+                if (p && !p->empty()) {
+                    this->settings->setLastSavePath(p->parent_path());
+                    this->startSaving(std::move(*p), std::move(callback));
+                } else {
+                    callback(false);
+                }
+            });
+}
+
+void Control::startSaving(fs::path target, std::function<void(bool)> callback) {
+    // Again: a dialog may have been open since saveImpl() did it
+    finishPendingInput();
+
+    this->isSaving = true;
+    auto* job = new SaveJob(this, std::move(target), [this, callback = std::move(callback)](bool saved) {
+        this->isSaving = false;
+        this->updateWindowTitle();
+        callback(saved);
+        for (auto& f: std::exchange(this->afterSave, {})) {
+            f(saved);
+        }
+    });
+    this->scheduler->addJob(job, JOB_PRIORITY_URGENT);
+    job->unref();
+    this->updateWindowTitle();
+}
+
+void Control::documentSaved(uint64_t undoState) {
     this->doc->lock_shared();
     auto filepath = this->doc->getFilepath();
     this->doc->unlock_shared();
 
-    this->undoRedo->documentSaved();
+    this->undoRedo->documentSaved(undoState);
+    this->deleteRecoveryFile();
     RecentManager::addRecentFileFilename(filepath);
-    this->updateWindowTitle();
+}
+
+void Control::documentRecovered(fs::path file) {
+    this->doc->lock();
+    this->doc->setFilepath({});
+    this->doc->unlock();
+    this->recoveryFile = std::move(file);
+    this->undoRedo->documentRecovered();
+}
+
+void Control::deleteRecoveryFile() {
+    if (this->recoveryFile.empty()) {
+        return;
+    }
+    try {
+        SaveHandler::removeWithAttachments(this->recoveryFile);
+    } catch (const fs::filesystem_error& e) {
+        g_warning("Could not delete the recovery file: %s", e.what());
+    }
+    this->recoveryFile.clear();
+}
+
+auto Control::getFloatingElements() const -> FloatingElements {
+    if (!this->win) {
+        return {};
+    }
+    const auto* xournal = this->win->getXournal();
+    for (const auto& view: xournal->getViewPages()) {
+        if (const auto* handler = view->getVerticalToolHandler(); handler) {
+            return {handler->getLayer(), handler->cloneMovedElements()};
+        }
+    }
+    const EditSelection* selection = xournal->getSelection();
+    if (!selection) {
+        return {};
+    }
+    FloatingElements res{selection->getView()->getPage()->getSelectedLayer(), {}};
+    auto elements = selection->cloneTransformedElements();
+    const auto& order = selection->getInsertionOrder();
+    for (size_t i = 0; i < elements.size(); ++i) {
+        res.elements.emplace_back(std::move(elements[i]), order[i].pos);
+    }
+    return res;
 }
 
 void Control::quit(bool allowCancel) {
@@ -2303,7 +2423,14 @@ void Control::quit(bool allowCancel) {
 
 void Control::close(std::function<void(bool)> callback, const bool allowDestroy, const bool allowCancel,
                     const bool forceClose) {
-    clearSelectionEndText();
+    if (this->isSaving) {
+        // Whether something is unsaved is only known afterwards
+        this->afterSave.emplace_back([this, callback = std::move(callback), allowDestroy, allowCancel, forceClose](
+                                             bool) { this->close(callback, allowDestroy, allowCancel, forceClose); });
+        return;
+    }
+
+    finishPendingInput();
 
     doc->lock_shared();
     auto const& file = doc->getEvMetadataFilename();
@@ -2326,21 +2453,25 @@ void Control::close(std::function<void(bool)> callback, const bool allowDestroy,
         if (allowCancel) {
             buttons.emplace_back(_("Cancel"), CANCEL);
         }
-        XojMsgBox::askQuestion(getGtkWindow(), message, std::string(), std::move(buttons),
-                               [ctrl = this, saveAs, allowDestroy, callback = std::move(callback)](int response) {
-                                   auto execAfter = [allowDestroy, ctrl, cb = std::move(callback)](bool saved) {
-                                       if (saved && allowDestroy) {
-                                           ctrl->closeDocument();
-                                       }
-                                       cb(saved);
-                                   };
-                                   if (response == SAVE) {
-                                       ctrl->saveImpl(saveAs, std::move(execAfter));
-                                       return;
-                                   }
-                                   bool safeToClose = response == DISCARD;
-                                   execAfter(safeToClose);
-                               });
+        XojMsgBox::askQuestion(
+                getGtkWindow(), message, std::string(), std::move(buttons),
+                [ctrl = this, saveAs, allowDestroy, allowCancel, callback = std::move(callback)](int response) {
+                    if (response == SAVE) {
+                        ctrl->saveImpl(saveAs, [ctrl, allowDestroy, allowCancel, callback](bool saved) {
+                            if (saved) {
+                                // Asks again if the user went on drawing while the file was written
+                                ctrl->close(callback, allowDestroy, allowCancel);
+                            } else {
+                                callback(false);
+                            }
+                        });
+                        return;
+                    }
+                    if (response == DISCARD && allowDestroy) {
+                        ctrl->closeDocument();
+                    }
+                    callback(response == DISCARD);
+                });
     } else {
         if (allowDestroy) {
             this->closeDocument();
@@ -2353,6 +2484,9 @@ void Control::closeDocument() {
     // Finish pending edits (selection, opacity drag, text) while they can still land in this document's undo stack
     clearSelectionEndText();
     this->undoRedo->clearContents();
+    ++this->documentSession;
+    // The recovered document was saved or discarded
+    this->deleteRecoveryFile();
 
     this->scheduler->removeAllJobs();
     this->scheduler->finishTask();  // Finish current task. Must be called to finish pending saves.

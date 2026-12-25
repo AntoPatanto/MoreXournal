@@ -1,6 +1,7 @@
 #include "util/Util.h"
 
 #include <array>    // for array
+#include <charconv>  // for to_chars
 #include <cstdlib>  // for system
 #include <string>   // for allocator, string
 #include <utility>  // for move
@@ -52,13 +53,22 @@ void Util::cairo_set_dash_from_vector(cairo_t* cr, const std::vector<double>& da
     cairo_set_dash(cr, dashes.data(), static_cast<int>(dashes.size()), offset);
 }
 
+void Util::writeDouble(OutputStream* out, double value) {
+    std::array<char, G_ASCII_DTOSTR_BUF_SIZE> str{};
+#if defined(__cpp_lib_to_chars)
+    // By definition the same digits as printf("%.8g") in the C locale
+    const auto res = std::to_chars(str.data(), str.data() + str.size(), value, std::chars_format::general, 8);
+    out->write(str.data(), static_cast<size_t>(res.ptr - str.data()));
+#else
+    g_ascii_formatd(str.data(), G_ASCII_DTOSTR_BUF_SIZE, Util::PRECISION_FORMAT_STRING, value);
+    out->write(str.data());
+#endif
+}
+
 void Util::writeCoordinateString(OutputStream* out, double xVal, double yVal) {
-    std::array<char, G_ASCII_DTOSTR_BUF_SIZE> coordString{};
-    g_ascii_formatd(coordString.data(), G_ASCII_DTOSTR_BUF_SIZE, Util::PRECISION_FORMAT_STRING, xVal);
-    out->write(coordString.data());
+    writeDouble(out, xVal);
     out->write(" ");
-    g_ascii_formatd(coordString.data(), G_ASCII_DTOSTR_BUF_SIZE, Util::PRECISION_FORMAT_STRING, yVal);
-    out->write(coordString.data());
+    writeDouble(out, yVal);
 }
 
 void Util::systemWithMessage(const char* command) {

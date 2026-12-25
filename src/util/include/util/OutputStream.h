@@ -34,6 +34,8 @@ public:
 
 class GzOutputStream: public OutputStream {
 public:
+    using OutputStream::write;
+
     GzOutputStream(fs::path file);
     ~GzOutputStream() override;
 
@@ -45,7 +47,12 @@ public:
     const std::string& getLastError() const;
 
 private:
+    void flush();
+    void compress(const char* data, size_t len);
+
     gzFile fp = nullptr;
+
+    std::string buffer;  ///< not compressed yet
 
     std::string error;
     fs::path file;

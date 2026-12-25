@@ -64,7 +64,7 @@ TEST(UndoRedoHandler, savedStateFollowsUndoAndRedo) {
     EXPECT_FALSE(handler.isChanged());
     add(handler, 2);
     EXPECT_TRUE(handler.isChanged());
-    handler.documentSaved();
+    handler.documentSaved(handler.currentState());
     EXPECT_FALSE(handler.isChanged());
     EXPECT_TRUE(handler.isChangedAutosave());
     handler.undo();
@@ -73,15 +73,15 @@ TEST(UndoRedoHandler, savedStateFollowsUndoAndRedo) {
     EXPECT_FALSE(handler.isChanged());
     undoAll(handler);
     EXPECT_TRUE(handler.isChanged());
-    handler.documentSaved();
+    handler.documentSaved(handler.currentState());
     EXPECT_FALSE(handler.isChanged());
 }
 
 TEST(UndoRedoHandler, newActionAtTheAddressOfTheSavedOneIsAChange) {
     UndoRedoHandler handler(nullptr);
     add(handler);
-    handler.documentSaved();
-    handler.documentAutosaved();
+    handler.documentSaved(handler.currentState());
+    handler.documentAutosaved(handler.currentState());
     handler.undo();
     // The first new action deletes the undone one, the second one gets its address
     for (int i = 0; i < 3; i++) {
@@ -113,7 +113,7 @@ TEST(UndoRedoHandler, undoingEverythingInAFullStackIsNotTheEmptyDocument) {
 TEST(UndoRedoHandler, savedStateSurvivesDroppingItsAction) {
     UndoRedoHandler handler(nullptr);
     add(handler);
-    handler.documentSaved();
+    handler.documentSaved(handler.currentState());
     add(handler, MAX_UNDO);  // drops the action that led to the saved state
     EXPECT_TRUE(handler.isChanged());
     undoAll(handler);
@@ -122,6 +122,56 @@ TEST(UndoRedoHandler, savedStateSurvivesDroppingItsAction) {
     undoAll(handler);
     EXPECT_TRUE(handler.isChanged());  // the saved state is out of reach
 
+    handler.clearContents();
+    EXPECT_FALSE(handler.isChanged());
+}
+
+TEST(UndoRedoHandler, changesMadeWhileSavingStayUnsaved) {
+    UndoRedoHandler handler(nullptr);
+    EXPECT_FALSE(handler.isChanged());
+    add(handler);
+    const auto written = handler.currentState();
+    add(handler);  // while the file is written
+    handler.documentSaved(written);
+    handler.documentAutosaved(written);
+    EXPECT_TRUE(handler.isChanged());
+    EXPECT_TRUE(handler.isChangedAutosave());
+
+    handler.undo();
+    EXPECT_FALSE(handler.isChanged());
+    EXPECT_FALSE(handler.isChangedAutosave());
+    handler.undo();
+    EXPECT_TRUE(handler.isChanged());
+}
+
+TEST(UndoRedoHandler, undoingEverythingInANewDocumentLeavesItUnchanged) {
+    UndoRedoHandler handler(nullptr);
+    add(handler);
+    EXPECT_TRUE(handler.isChanged());
+    handler.undo();
+    EXPECT_FALSE(handler.isChanged());
+}
+
+TEST(UndoRedoHandler, recoveredDocumentIsUnsavedUntilItIsSaved) {
+    UndoRedoHandler handler(nullptr);
+    handler.documentRecovered();
+    EXPECT_TRUE(handler.isChanged());
+    EXPECT_TRUE(handler.isChangedAutosave());
+    EXPECT_FALSE(handler.canUndo());
+
+    add(handler);
+    handler.undo();
+    EXPECT_TRUE(handler.isChanged());
+
+    // An autosave is not a save
+    handler.documentAutosaved(handler.currentState());
+    EXPECT_FALSE(handler.isChangedAutosave());
+    EXPECT_TRUE(handler.isChanged());
+
+    handler.documentSaved(handler.currentState());
+    EXPECT_FALSE(handler.isChanged());
+
+    handler.documentRecovered();
     handler.clearContents();
     EXPECT_FALSE(handler.isChanged());
 }

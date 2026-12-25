@@ -1,5 +1,6 @@
 #include "XmlNode.h"
 
+#include <cstddef>  // for ptrdiff_t
 #include <utility>  // for move
 
 #include <glib.h>  // for g_free
@@ -85,6 +86,10 @@ void XmlNode::writeOut(OutputStream* out, ProgressListener* listener) {
 }
 
 void XmlNode::addChild(XmlNode* node) { children.emplace_back(node); }
+
+void XmlNode::insertChild(size_t index, XmlNode* node) {
+    children.emplace(children.begin() + static_cast<std::ptrdiff_t>(index), node);
+}
 
 void XmlNode::putAttrib(XMLAttribute* a) {
     for (auto& attrib: attributes) {

@@ -12,6 +12,8 @@
 #pragma once
 
 #include <cstddef>   // for size_t
+#include <cstdint>   // for uint64_t
+#include <functional>  // for function
 #include <memory>    // for unique_ptr
 #include <optional>  // for optional
 #include <string>    // for string, allocator
@@ -70,6 +72,7 @@ class XojFont;
 class XojPdfRectangle;
 class ActionDatabase;
 class NavigationHistory;
+struct FloatingElements;
 
 namespace xoj::mcp {
 class McpServer;
@@ -132,9 +135,27 @@ public:
     void saveAs(std::function<void(bool)> callback = [](bool) {});
 
     /**
-     * Marks the current document as saved if it is currently marked as unsaved.
+     * To be called when the document has been written to its file
+     * @param undoState What was written, see UndoRedoHandler::currentState()
      */
-    void resetSavedStatus();
+    void documentSaved(uint64_t undoState);
+
+    /**
+     * To be called when the current document was loaded from a recovery file: it counts as unsaved, and the file is
+     * kept until the document is saved or discarded.
+     */
+    void documentRecovered(fs::path file);
+    /// The recovery file of the current document, if any
+    const fs::path& getRecoveryFile() const { return recoveryFile; }
+
+    /// Whether the document is being written to its file. It can be edited in the meantime.
+    bool isSavingDocument() const { return isSaving; }
+
+    /// Changes whenever the current document is replaced by another one
+    size_t getDocumentSession() const { return documentSession; }
+
+    /// Copies of the elements that are not on their layer at the moment, as they would be put back
+    FloatingElements getFloatingElements() const;
 
     /**
      * Close the current document, prompting to save unsaved changes.
@@ -274,6 +295,8 @@ public:
     void enableAutosave(bool enable);
 
     void clearSelectionEndText();
+    /// Like clearSelectionEndText(), and also puts everything else the user has not finished yet into the document
+    void finishPendingInput();
 
     /// Remove the compass or setsquare, if there is one
     void resetGeometryTool();
@@ -412,6 +435,8 @@ protected:
     static bool loadMetadataCallback(MetadataCallbackData* data);
 
     void saveImpl(bool saveAs, std::function<void(bool)> callback);
+    void askWhereToSave(std::function<void(bool)> callback);
+    void startSaving(fs::path target, std::function<void(bool)> callback);
 
 private:
     /**
@@ -448,6 +473,14 @@ private:
      * "Closes" the document, preparing the editor for a new document.
      */
     void closeDocument();
+
+    /**
+     * To be used if a dialog was open after a successful call to close(). Asks about the changes made in the meantime.
+     * @param state The undo state right after close()
+     */
+    void closeIfChangedSince(uint64_t state, std::function<void()> callback);
+
+    void deleteRecoveryFile();
 
     /**
      * Forcibly replaces the opened document.
@@ -546,6 +579,15 @@ private:
      */
     guint autosaveTimeout = 0;
     fs::path lastAutosaveFilename;
+    bool isAutosaving = false;
+    bool autosaveFailed = false;
+
+    fs::path recoveryFile;
+
+    bool isSaving = false;
+    /// To be called once the running save is finished. The parameter tells whether it worked.
+    std::vector<std::function<void(bool)>> afterSave;
+    size_t documentSession = 0;
 
     XournalScheduler* scheduler;
 

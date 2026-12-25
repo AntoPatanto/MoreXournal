@@ -36,7 +36,6 @@
 #include "gui/MainWindow.h"                  // for MainWindow
 #include "gui/XournalView.h"                 // for XournalView
 #include "model/Document.h"                  // for Document
-#include "undo/EmergencySaveRestore.h"       // for EmergencySaveRestore
 #include "undo/UndoRedoHandler.h"            // for UndoRedoHandler
 #include "util/GtkUtil.h"                    // for installScrolledWindowLongPressCrashGuard
 #include "util/PathUtil.h"                   // for getConfigFolder, openFil...
@@ -48,6 +47,7 @@
 #include "util/i18n.h"                       // for _, FS, _F
 
 #include "Control.h"       // for Control
+#include "CrashHandler.h"  // for claimRecoveryFile, RECOVERY_FILE_PREFIX
 #include "ExportHelper.h"  // for exportImg, exportPdf
 #include "config-dev.h"    // for ERRORLOG_DIR
 #include "config-git.h"    // for GIT_BRANCH, GIT_ORIGIN_O...
@@ -125,43 +125,72 @@ auto migrateSettings() -> MigrateResult {
     return {MigrateStatus::NotNeeded, ""};
 }
 
-static void deleteFile(const fs::path& file, GtkWindow* win) {
-    std::error_code error;
-    if (!fs::remove(file, error)) {
+static void deleteRecoveryFile(const fs::path& file, GtkWindow* win) {
+    try {
+        SaveHandler::removeWithAttachments(file);
+    } catch (const fs::filesystem_error& e) {
         std::stringstream msg;
         msg << FS(_F("Failed to delete file: {1}") % file.u8string()) << std::endl;
-        msg << error << std::endl << error.message() << std::endl;
+        msg << e.code() << std::endl << e.code().message() << std::endl;
         msg << FS(_F("Please delete the file manually"));
         XojMsgBox::showErrorToUser(win, msg.str());
     }
 }
 
-void checkForEmergencySave(Control* control) {
-    auto file = Util::getConfigFile("emergencysave.xopp");
-
-    if (!fs::exists(file)) {
+static void askAboutRecoveryFiles(Control* control, std::vector<fs::path> files) {
+    // Some other window may have opened it since
+    while (!files.empty() && !claimRecoveryFile(files.back())) {
+        files.pop_back();
+    }
+    if (files.empty()) {
         return;
     }
 
-    const std::string msg = _("MoreXournal crashed last time. Would you like to restore the last edited file?");
+    std::string msg = _("MoreXournal crashed last time. Would you like to restore the last edited file?");
+    if (files.size() > 1) {
+        msg += "\n\n" +
+               FS(_F("There are {1} recovery files. This is the newest one, the others stay where they are until you "
+                     "open MoreXournal again.") %
+                  files.size());
+    }
     enum { DELETE_FILE = 1, RESTORE_FILE };
-    XojMsgBox::askQuestion(
-            control->getGtkWindow(), _("Recovery file detected"), msg,
-            {{_("Delete file"), DELETE_FILE, "destructive-action"},
-             {_("Restore file"), RESTORE_FILE, "suggested-action"}},
-            [file = std::move(file), ctrl = control](int response) mutable {
-                if (response == DELETE_FILE) {
-                    deleteFile(file, ctrl->getGtkWindow());
-                } else if (response == RESTORE_FILE) {
-                    ctrl->openFileWithoutSavingTheCurrentDocument(file, false, -1, [ctrl, file](bool) {
-                        ctrl->getDocument()->setFilepath("");
+    XojMsgBox::askQuestion(control->getGtkWindow(), _("Recovery file detected"), msg,
+                           {{_("Delete file"), DELETE_FILE, "destructive-action"},
+                            {_("Restore file"), RESTORE_FILE, "suggested-action"}},
+                           [files = std::move(files), ctrl = control](int response) mutable {
+                               const auto file = std::move(files.back());
+                               files.pop_back();
+                               if (response == DELETE_FILE) {
+                                   deleteRecoveryFile(file, ctrl->getGtkWindow());
+                                   askAboutRecoveryFiles(ctrl, std::move(files));
+                               } else if (response == RESTORE_FILE) {
+                                   ctrl->openFileWithoutSavingTheCurrentDocument(file, false, -1,
+                                                                                 [ctrl, file](bool success) {
+                                                                                     if (success) {
+                                                                                         ctrl->documentRecovered(file);
+                                                                                     }
+                                                                                 });
+                               }
+                           });
+}
 
-                        // Todo Make sure the document is changed + ask for saving
-                        ctrl->getUndoRedoHandler()->addUndoAction(std::make_unique<EmergencySaveRestore>());
-                        deleteFile(file, ctrl->getGtkWindow());
-                    });
-                }
-            });
+void checkForEmergencySave(Control* control) {
+    std::vector<fs::path> files;
+    std::error_code ec;
+    for (const auto& entry: fs::directory_iterator(Util::getConfigFolder(), ec)) {
+        const auto& path = entry.path();
+        if (StringUtils::startsWith(char_cast(path.filename().u8string()), RECOVERY_FILE_PREFIX) &&
+            path.extension() == ".xopp" && claimRecoveryFile(path)) {
+            files.emplace_back(path);
+        }
+    }
+
+    // The newest one comes last
+    std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) {
+        std::error_code ec;
+        return fs::last_write_time(a, ec) < fs::last_write_time(b, ec);
+    });
+    askAboutRecoveryFiles(control, std::move(files));
 }
 
 namespace {

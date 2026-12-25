@@ -1,18 +1,28 @@
 #include "CrashHandler.h"
 
 #include <atomic>
+#include <cerrno>
 #include <csignal>
 #include <iostream>
 #include <string>
 
+#ifndef _WIN32
+#include <fcntl.h>     // for open
+#include <sys/file.h>  // for flock
+#include <unistd.h>    // for close
+#endif
+
 #include "control/xojfile/SaveHandler.h"  // for SaveHandler
+#include "undo/UndoRedoHandler.h"         // for UndoRedoHandler
 #include "util/PathUtil.h"
 #include "util/Stacktrace.h"
+#include "util/Util.h"  // for getPid
 #include "util/VersionInfo.h"
 
+#include "Control.h"     // for Control
 #include "filesystem.h"  // for path
 
-static std::atomic<const Document*> document = nullptr;
+static std::atomic<const Control*> control = nullptr;
 static std::atomic<int> alreadyCrashed = 0;
 
 extern "C" void forceClose(int sig) {
@@ -21,24 +31,67 @@ extern "C" void forceClose(int sig) {
     exit(1);
 }
 
-void setEmergencyDocument(const Document* doc) { document = doc; }
+void setEmergencyControl(const Control* ctrl) { control = ctrl; }
+
+bool claimRecoveryFile(const fs::path& file) {
+#ifdef _WIN32
+    // shortcut: two windows may offer the same file here, use LockFileEx() if that turns out to be a problem
+    return true;
+#else
+    static int claimed = -1;
+    if (claimed != -1) {
+        close(claimed);
+    }
+    // The system releases the lock when this process ends, no matter how
+    claimed = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+    return claimed == -1 || flock(claimed, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK;
+#endif
+}
+
+/// Every window is a process of its own, and several may be closed at once: they must not share the file
+static fs::path makeRecoveryFilePath() {
+    // The process id alone is not enough: inside a Flatpak it is the same for all windows
+    static const auto NAME = std::string(RECOVERY_FILE_PREFIX) + "-" + std::to_string(Util::getPid()) + "-" +
+                             std::to_string(g_random_int()) + ".xopp";
+    return Util::getConfigFile(NAME);
+}
+
+static bool writeRecoveryFile(const Document* doc, const fs::path& filepath, const FloatingElements& floating) {
+    SaveHandler handler;
+    handler.prepareSave(doc, filepath, floating);
+    handler.saveTo(filepath);
+
+    if (!handler.getErrorMessage().empty()) {
+        std::cerr << "Error: " << handler.getErrorMessage() << std::endl;
+        return false;
+    }
+    return true;
+}
 
 void emergencySave() {
-    if (document == nullptr) {
+    const Control* ctrl = control;
+    if (ctrl == nullptr) {
+        return;
+    }
+
+    if (!ctrl->getUndoRedoHandler()->isChanged()) {
+        std::cerr << "There are no unsaved changes to recover" << std::endl;
         return;
     }
 
     std::cerr << "Trying to emergency save the current open document..." << std::endl;
 
-    auto const& filepath = Util::getConfigFile("emergencysave.xopp");
+    const Document* doc = ctrl->getDocument();
+    // If the document itself comes from a recovery file, that one can be replaced
+    const auto filepath = ctrl->getRecoveryFile().empty() ? makeRecoveryFilePath() : ctrl->getRecoveryFile();
 
-    SaveHandler handler;
-    handler.prepareSave(document, filepath);
-    handler.saveTo(filepath);
+    // The selection may be what crashed. So write the document without it first, and replace that file if all is well.
+    bool saved = writeRecoveryFile(doc, filepath, {});
+    if (const auto floating = ctrl->getFloatingElements(); !floating.elements.empty()) {
+        saved = writeRecoveryFile(doc, filepath, floating) || saved;
+    }
 
-    if (!handler.getErrorMessage().empty()) {
-        std::cerr << "Error: " << handler.getErrorMessage() << std::endl;
-    } else {
+    if (saved) {
         std::cerr << "Successfully saved document to \"" << char_cast(filepath.u8string()) << "\"" << std::endl;
     }
 }
