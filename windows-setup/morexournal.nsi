@@ -234,9 +234,9 @@ Section "MoreXournal" SecMoreXournal
 	WriteRegStr SHCTX "Software\MoreXournal" "" "$INSTDIR"
 
 	; Set program information
-	WriteRegStr SHCTX "Software\Classes\Applications\morexournal.exe" "" '"$INSTDIR\bin\morexournal-wrapper.exe"'
 	WriteRegStr SHCTX "Software\Classes\Applications\morexournal.exe" "FriendlyAppName" "MoreXournal"
-	WriteRegExpandStr SHCTX "Software\Classes\Applications\morexournal.exe" "DefaultIcon" '"$INSTDIR\bin\morexournal-wrapper.exe",0'
+	WriteRegStr SHCTX "Software\Classes\Applications\morexournal.exe\DefaultIcon" "" '"$INSTDIR\bin\morexournal-wrapper.exe",0'
+	WriteRegStr SHCTX "Software\Classes\Applications\morexournal.exe\shell\open\command" "" '"$INSTDIR\bin\morexournal-wrapper.exe" "%1"'
 	WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\App Paths\morexournal.exe" "" '"$INSTDIR\bin\morexournal-wrapper.exe"'
 
 	; Add file type information
