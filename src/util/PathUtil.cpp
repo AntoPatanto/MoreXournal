@@ -1,12 +1,14 @@
 #include "util/PathUtil.h"
 
 #include <algorithm>
+#include <cerrno>       // for errno
 #include <cstdlib>      // for system
 #include <fstream>      // for ifstream, char_traits, basic_ist...
 #include <iterator>     // for begin
 #include <sstream>      // for stringstream
 #include <stdexcept>    // for runtime_error
 #include <string_view>  // for basic_string_view, operator""sv
+#include <system_error>  // for error_code
 #include <type_traits>  // for remove_reference<>::type
 #include <utility>      // for move
 #include <variant>
@@ -27,7 +29,8 @@
 #ifdef _WIN32
 #include <Windows.h>
 #else
-#include <unistd.h>  // for readlink, ssize_t
+#include <sys/stat.h>  // for lstat
+#include <unistd.h>    // for geteuid, readlink, ssize_t
 #ifdef __APPLE__
 #include <glib.h>
 #include <mach-o/dyld.h>
@@ -444,11 +447,72 @@ auto Util::getCacheFile(const fs::path& relativeFileName) -> fs::path {
     return p;
 }
 
+namespace {
+/**
+ * Other users can write to the system's temporary folder, and TeX reads and overwrites files in the folder it runs in.
+ * So this one has a name nobody can guess, and on POSIX only this user can enter it. On Windows, the temporary folder
+ * is already private. Deleted when the process exits normally.
+ */
+class PrivateTmpDir final {
+public:
+    PrivateTmpDir() = default;
+    PrivateTmpDir(const PrivateTmpDir&) = delete;
+    PrivateTmpDir(PrivateTmpDir&&) = delete;
+    PrivateTmpDir& operator=(const PrivateTmpDir&) = delete;
+    PrivateTmpDir& operator=(PrivateTmpDir&&) = delete;
+    ~PrivateTmpDir() {
+        if (isOurs()) {
+            std::error_code ec;
+            fs::remove_all(this->path, ec);
+        }
+    }
+
+    const fs::path& get() {
+        // The system may clean up its temporary folder while we run, and then the name is up for grabs
+        if (!isOurs()) {
+            this->path = make(Util::fromGFilename(g_get_tmp_dir()));
+            if (this->path.empty()) {
+                this->path = make(Util::getCacheSubfolder());
+            }
+        }
+        return this->path;
+    }
+
+private:
+    bool isOurs() const {
+        if (this->path.empty()) {
+            return false;
+        }
+#ifdef _WIN32
+        std::error_code ec;
+        return fs::is_directory(this->path, ec);
+#else
+        struct stat st{};
+        return lstat(this->path.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid();
+#endif
+    }
+
+    /// @return an empty path upon failure
+    static fs::path make(const fs::path& parent) {
+        std::string name = Util::toGFilename(parent / "morexournal-XXXXXX").c_str();
+        if (!g_mkdtemp(name.data())) {
+            const int error = errno;
+            g_warning("Could not create a temporary folder in %s: %s", char_cast(parent.u8string().c_str()),
+                      g_strerror(error));
+            return {};
+        }
+        return Util::fromGFilename(name.c_str());
+    }
+
+    fs::path path;
+};
+}  // namespace
+
 auto Util::getTmpDirSubfolder(const fs::path& subfolder) -> fs::path {
-    auto p = GFilename(g_get_tmp_dir()).toPath().value_or(fs::path());
-    p /= FS(_F("morexournal-{1}") % Util::getPid());
-    p /= subfolder;
-    return Util::ensureFolderExists(p);
+    static PrivateTmpDir tmpDir;
+    const auto& p = tmpDir.get();
+    // The cache folder also belongs to this user only
+    return p.empty() ? Util::getCacheSubfolder(subfolder) : Util::ensureFolderExists(p / subfolder);
 }
 
 auto Util::ensureFolderExists(const fs::path& p) -> fs::path {
