@@ -412,7 +412,7 @@ if (${INSTALL_DESKTOP_FILES})
     # Install icons
     install(FILES ui/pixmaps/io.github.antopatanto.morexournal.svg
             DESTINATION share/icons/hicolor/scalable/apps)
-    if (INSTALL_MIME_ICONS AND NOT CPACK_GENERATOR MATCHES "DEB")
+    if (INSTALL_MIME_ICONS)
         install(FILES ui/pixmaps/application-x-xopp.svg
                 DESTINATION share/icons/hicolor/scalable/mimetypes/)
         install(FILES ui/pixmaps/application-x-xopt.svg
@@ -479,6 +479,7 @@ set(CPACK_STRIP_FILES ON) # Debian packages must be stripped from debug messages
 set(CPACK_DEBIAN_PACKAGE_RELEASE 2)
 set(CPACK_DEBIAN_PACKAGE_SECTION "graphics")
 set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA "${CMAKE_CURRENT_BINARY_DIR}/cmake/postinst")
+set(CPACK_PRE_BUILD_SCRIPTS "${PROJECT_SOURCE_DIR}/cmake/DropSharedMimeIcons.cmake")
 set(_LIBXML2_DEP "libxml2 (>= 2.0.0)")
 if (CPACK_GENERATOR MATCHES "DEB")
     pkg_check_modules(LIBXML2 libxml-2.0)
