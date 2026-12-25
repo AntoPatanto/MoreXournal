@@ -94,6 +94,7 @@
 #include "undo/InsertDeletePageUndoAction.h"            // for Inse...
 #include "undo/InsertUndoAction.h"                      // for Inse...
 #include "undo/MoveSelectionToLayerUndoAction.h"        // for Move...
+#include "undo/PageBackgroundChangedUndoAction.h"       // for PageBackgroundChangedUndoAction
 #include "undo/PageSizeChangeUndoAction.h"              // for PageSizeChangeUndoAction
 #include "undo/SwapUndoAction.h"                        // for SwapUndoAction
 #include "undo/UndoAction.h"                            // for Undo...
@@ -1019,9 +1020,22 @@ void Control::changePageBackgroundColor() {
         return;
     }
 
-    xoj::popup::PopupWindowWrapper<SelectBackgroundColorDialog> dlg(this, [p, pNr, ctrl = this](Color color) {
+    xoj::popup::PopupWindowWrapper<SelectBackgroundColorDialog> dlg(this, [p, ctrl = this](Color color) {
+        Document* doc = ctrl->doc;
+        doc->lock();
+        const Color origColor = p->getBackgroundColor();
+        const size_t pageNr = doc->indexOf(p);
+        if (pageNr == npos || origColor == color) {
+            doc->unlock();
+            return;
+        }
         p->setBackgroundColor(color);
-        ctrl->firePageChanged(pNr);
+        auto undoAction = std::make_unique<PageBackgroundChangedUndoAction>(p, p->getBackgroundType(),
+                                                                            p->getPdfPageNr(), p->getBackgroundImage(),
+                                                                            p->getWidth(), p->getHeight(), origColor);
+        doc->unlock();
+        ctrl->undoRedo->addUndoAction(std::move(undoAction));
+        ctrl->firePageChanged(pageNr);
     });
     dlg.show(GTK_WINDOW(this->win->getWindow()));
 }

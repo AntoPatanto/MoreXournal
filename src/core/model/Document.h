@@ -91,6 +91,10 @@ public:
 
     void clearDocument(bool destroy = false);
 
+    /// Refresh the index from pdf pages to document pages. Call it (with the document locked) after changing the
+    /// background type or the pdf page number of a page of the document.
+    void updateIndexPageNumbers();
+
     bool isAttachPdf() const;
 
     xoj::util::CairoSurfaceSPtr getPreview() const;
@@ -112,7 +116,6 @@ private:
     static bool freeTreeContentEntry(GtkTreeModel* treeModel, GtkTreePath* path, GtkTreeIter* iter, Document* doc);
 
     void buildTreeContentsModel(GtkTreeIter* parent, XojPdfBookmarkIterator* iter);
-    void updateIndexPageNumbers();
     static bool fillPageLabels(GtkTreeModel* treeModel, GtkTreePath* path, GtkTreeIter* iter, Document* doc);
 
 private:
