@@ -151,6 +151,9 @@ public:
      */
     Layer* getSourceLayer() const;
 
+    /// To be called when another layer of the page gets selected while this selection is kept
+    void setSourceLayer(Layer* layer);
+
     inline XojPageView* getView() const { return view; }
 
 public:

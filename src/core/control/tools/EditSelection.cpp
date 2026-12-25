@@ -420,6 +420,11 @@ void EditSelection::setTransient(bool transient) { this->transient = transient; 
 
 auto EditSelection::isTransient() const -> bool { return this->transient; }
 
+void EditSelection::setSourceLayer(Layer* layer) {
+    this->sourceLayer = layer;
+    this->contents->setSourceLayer(layer);
+}
+
 void EditSelection::setGrabPointToCenter() {
     this->relMousePosX = this->snappedBounds.width / 2;
     this->relMousePosY = this->snappedBounds.height / 2;

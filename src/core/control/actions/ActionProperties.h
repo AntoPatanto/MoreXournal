@@ -219,22 +219,12 @@ struct ActionProperties<Action::ARRANGE_SELECTION_ORDER> {
 
 template <>
 struct ActionProperties<Action::MOVE_SELECTION_LAYER_UP> {
-    static void callback(GSimpleAction*, GVariant*, Control* ctrl) {
-        // moveSelectionToLayer takes layer number (layerid - 1) not id
-        // therefore the new layer is "layerid - 1 + 1"
-        ctrl->moveSelectionToLayer(ctrl->getCurrentPage()->getSelectedLayerId());
-    }
+    static void callback(GSimpleAction*, GVariant*, Control* ctrl) { ctrl->moveSelectionToNextLayer(/*up=*/true); }
 };
 
 template <>
 struct ActionProperties<Action::MOVE_SELECTION_LAYER_DOWN> {
-    static void callback(GSimpleAction*, GVariant*, Control* ctrl) {
-        if (ctrl->getLayerController()->getCurrentLayerId() >= 2) {
-            // moveSelectionToLayer takes layer number (layerid - 1) not id
-            // therefore the new layer is "layerid - 1 - 1"
-            ctrl->moveSelectionToLayer(ctrl->getCurrentPage()->getSelectedLayerId() - 2);
-        }
-    }
+    static void callback(GSimpleAction*, GVariant*, Control* ctrl) { ctrl->moveSelectionToNextLayer(/*up=*/false); }
 };
 
 template <>

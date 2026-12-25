@@ -2582,26 +2582,31 @@ void Control::clipboardPasteXournal(ObjectInputStream& in) {
     }
 }
 
-void Control::moveSelectionToLayer(size_t layerNo) {
-    PageRef currentP = getCurrentPage();
-    if (layerNo >= currentP->getLayerCount()) {
-        return;
-    }
+void Control::moveSelectionToNextLayer(bool up) {
     auto selection = getWindow()->getXournal()->getSelection();
     if (!selection) {
         return;
     }
+    // Not the current page: the user may have scrolled away from the selection
+    const PageRef page = selection->getSourcePage();
+    const auto oldLayerId = page->getSelectedLayerId();
+    if (up ? oldLayerId >= page->getLayerCount() : oldLayerId < 2) {
+        return;
+    }
+    // Layer number = layer id - 1
+    const auto layerNo = up ? oldLayerId : oldLayerId - 2;
 
-    auto* oldLayer = currentP->getSelectedLayer();
-    auto* newLayer = currentP->getLayers().at(layerNo);
-    auto moveSelUndo = std::make_unique<MoveSelectionToLayerUndoAction>(currentP, getLayerController(), oldLayer,
-                                                                        currentP->getSelectedLayerId() - 1, layerNo);
-    for (const auto* e: selection->getElementsView()) {
-        moveSelUndo->addElement(newLayer, e, newLayer->indexOf(e));
+    auto* oldLayer = page->getSelectedLayer();
+    auto* newLayer = page->getLayers().at(layerNo);
+    auto moveSelUndo = std::make_unique<MoveSelectionToLayerUndoAction>(page, getLayerController(), oldLayer,
+                                                                        oldLayerId - 1, layerNo);
+    for (const auto& [e, pos]: selection->getInsertionOrder()) {
+        moveSelUndo->addElement(newLayer, e.get(), pos);
     }
     undoRedo->addUndoAction(std::move(moveSelUndo));
 
-    getLayerController()->switchToLay(layerNo + 1, /*hideShow=*/false, /*clearSelection=*/false);
+    getLayerController()->switchToLayOfPage(page, layerNo + 1);
+    selection->setSourceLayer(newLayer);
 }
 
 void Control::deleteSelection() {

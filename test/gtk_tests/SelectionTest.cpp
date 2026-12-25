@@ -411,6 +411,71 @@ SELECTION_TEST(theCopiedImageShowsTheTransformedElements, 1) {
     expectFilledImage("mirrored");
 }
 
+SELECTION_TEST(movingToAnotherLayerUsesThePageOfTheSelection, 3) {
+    auto* layers = app.control->getLayerController();
+    for (size_t p: {size_t{0}, size_t{2}}) {
+        app.control->getScrollHandler()->scrollToPage(p);
+        pump(50);
+        layers->addNewLayer(false);
+        layers->switchToLay(1);
+    }
+    app.control->getScrollHandler()->scrollToPage(0);
+    pump(50);
+    const Stroke* s = app.addRect(0, 100, 100);
+    app.select(0, s);
+    app.control->getScrollHandler()->scrollToPage(2);
+    pump(50);
+    app.action(Action::MOVE_SELECTION_LAYER_UP);
+    app.deselect();
+    EXPECT_TRUE(app.elements(0, 0).empty());
+    EXPECT_EQ(app.elements(0, 1), Elements{s});
+    EXPECT_EQ(app.page(2)->getSelectedLayerId(), 1U);
+
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0, 0), Elements{s});
+    EXPECT_EQ(app.page(0)->getSelectedLayerId(), 1U);
+    EXPECT_EQ(app.page(2)->getSelectedLayerId(), 1U);
+}
+
+SELECTION_TEST(undoOfAMoveToAnotherLayerRestoresTheOrder, 1) {
+    const Stroke* a = app.addRect(0, 100, 100);
+    const Stroke* b = app.addRect(0, 200, 100);
+    const Stroke* c = app.addRect(0, 300, 100);
+    app.control->getLayerController()->addNewLayer(false);
+    const Stroke* x = app.addRect(0, 100, 300);
+    const Stroke* y = app.addRect(0, 200, 300);
+    app.control->getLayerController()->switchToLay(1);
+    app.select(0, b);
+    app.action(Action::MOVE_SELECTION_LAYER_UP);
+    app.deselect();
+    const auto afterMove = app.elements(0, 1);
+    EXPECT_EQ(app.elements(0, 0), (Elements{a, c}));
+    ASSERT_EQ(afterMove.size(), 3U);
+
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0, 0), (Elements{a, b, c}));
+    EXPECT_EQ(app.elements(0, 1), (Elements{x, y}));
+    app.redo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0, 0), (Elements{a, c}));
+    EXPECT_EQ(app.elements(0, 1), afterMove);
+
+    // Deleting right after the move must bring the element back on the new layer
+    app.undo();
+    app.deselect();
+    app.select(0, b);
+    app.action(Action::MOVE_SELECTION_LAYER_UP);
+    app.control->deleteSelection();
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0, 1), afterMove);
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0, 0), (Elements{a, b, c}));
+}
+
 SELECTION_TEST(penSizeAfterAResizeIsWhatWasPickedAndCanBeUndone, 1) {
     const Stroke* plain = app.addStroke(0, {{100, 100}, {200, 180}}, 3);
     const Stroke* pressure = app.addStroke(0, {{100, 300, 2}, {150, 320, 4}, {200, 380, Point::NO_PRESSURE}}, 3);

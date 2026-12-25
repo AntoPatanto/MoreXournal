@@ -427,6 +427,8 @@ auto EditSelectionContents::getOriginalBounds() const -> Rectangle<double> {
 
 auto EditSelectionContents::getSourceView() -> XojPageView* { return this->sourceView; }
 
+void EditSelectionContents::setSourceLayer(Layer* layer) { this->sourceLayer = layer; }
+
 
 void EditSelectionContents::updateContent(Rectangle<double> bounds, Rectangle<double> snappedBounds, double rotation,
                                           Layer* layer, const PageRef& targetPage, UndoRedoHandler* undo,

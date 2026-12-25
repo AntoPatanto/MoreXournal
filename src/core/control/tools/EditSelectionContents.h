@@ -157,6 +157,8 @@ public:
      */
     XojPageView* getSourceView();
 
+    /// Changes the layer that the undo actions refer to
+    void setSourceLayer(Layer* layer);
 
     /**
      * Gets the original X of the contents
