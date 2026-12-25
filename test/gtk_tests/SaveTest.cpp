@@ -6,6 +6,8 @@
  * @license GNU GPLv2 or later
  */
 
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -176,6 +178,11 @@ std::vector<double> strokesIn(const fs::path& path) {
     return res;
 }
 using Xs = std::vector<double>;
+
+std::string read(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
 
 }  // namespace
 
@@ -359,6 +366,16 @@ SAVE_TEST(recoveredDocumentIsUnsavedAndItsFileIsKept) {
     EXPECT_FALSE(app.changed());
     EXPECT_FALSE(fs::exists(recovery));
     EXPECT_EQ(strokesIn(app.dir / "a.xopp"), (Xs{10, 20}));
+}
+
+SAVE_TEST(openedImageIsNotTheFileToSaveTo) {
+    const auto image = app.dir / "photo.png";
+    fs::copy_file(GET_TESTFILE(u8"load/pages.xopp.bg_1.png"), image);
+    const auto before = read(image);
+    app.control->openFileWithoutSavingTheCurrentDocument(image, false, -1, [](bool ok) { EXPECT_TRUE(ok); });
+    EXPECT_TRUE(app.doc()->getFilepath().empty());
+    EXPECT_TRUE(app.doc()->getPage(0)->getBackgroundType().isImagePage());
+    EXPECT_EQ(read(image), before);
 }
 
 SAVE_TEST(elementsMovedByTheVerticalSpaceToolAreAutosaved) {

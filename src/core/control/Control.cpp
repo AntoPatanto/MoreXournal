@@ -1708,9 +1708,11 @@ bool Control::openPdfFile(fs::path filepath, bool attachToDocument, int scrollTo
 }
 
 bool Control::openPngFile(fs::path filepath, bool attachToDocument, int scrollToPage) {
-    fs::path imagePath(filepath);
+    const fs::path& imagePath = filepath;
     this->getCursor()->setCursorBusy(true);
-    this->replaceDocument(createNewDocument(this, std::move(filepath), std::nullopt), -1);
+    // The document must not get the path of the image: saving would overwrite it
+    this->replaceDocument(createNewDocument(this, fs::path{}, std::nullopt), -1);
+    this->settings->setLastSavePath(imagePath.parent_path());
 
     // Put a png file directly in the page
     this->doc->lock();
@@ -1743,6 +1745,7 @@ bool Control::openPngFile(fs::path filepath, bool attachToDocument, int scrollTo
 
     this->doc->unlock();
     this->getCursor()->setCursorBusy(false);
+    RecentManager::addRecentFileFilename(imagePath);
     return true;
 }
 
@@ -1761,7 +1764,10 @@ bool Control::openXoptFile(fs::path filepath) {
         return false;
     }
 
-    this->replaceDocument(createNewDocument(this, std::move(filepath), model), -1);
+    // The document must not get the path of the template: saving would overwrite it
+    this->replaceDocument(createNewDocument(this, fs::path{}, model), -1);
+    this->settings->setLastSavePath(filepath.parent_path());
+    RecentManager::addRecentFileFilename(filepath);
     return true;
 }
 
