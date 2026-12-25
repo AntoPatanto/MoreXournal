@@ -16,20 +16,18 @@
 #include "util/raii/GtkWindowUPtr.h"
 
 class GladeSearchpath;
-class Layer;
 class LayerController;
 class UndoRedoHandler;
 
 class RenameLayerDialog {
 public:
-    RenameLayerDialog(GladeSearchpath* gladeSearchPath, UndoRedoHandler* undo, LayerController* lc, Layer* l);
+    RenameLayerDialog(GladeSearchpath* gladeSearchPath, UndoRedoHandler* undo, LayerController* lc);
 
     inline GtkWindow* getWindow() const { return window.get(); }
 
 private:
     LayerController* lc;
     UndoRedoHandler* undo;
-    Layer* l;
 
     xoj::util::GtkWindowUPtr window;
     GtkEntry* layerNameEntry;
