@@ -120,10 +120,20 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
 
                     auto localXObj = background.copyForeignObject(overlaysAsXObjects[overlayPagesConsumed]);
 
-                    // Generate content to place the form XObject centered within destination page's trim box.
+                    // Poppler clips the crop box to the media box and ignores /UserUnit, so place the overlay
+                    // across the visible rectangle and allow scaling up when /UserUnit > 1.
+                    auto crop = page.getCropBox().getArrayAsRectangle();
+                    auto media = page.getMediaBox().getArrayAsRectangle();
+                    QPDFObjectHandle::Rectangle visibleRect(
+                            std::max(crop.llx, media.llx), std::max(crop.lly, media.lly), std::min(crop.urx, media.urx),
+                            std::min(crop.ury, media.ury));
+                    if (visibleRect.llx >= visibleRect.urx || visibleRect.lly >= visibleRect.ury) {
+                        visibleRect = media;
+                    }
                     QPDFMatrix m;
-                    std::string content =
-                            page.placeFormXObject(localXObj, name, page.getCropBox().getArrayAsRectangle(), m);
+                    std::string content = page.placeFormXObject(localXObj, name, visibleRect, m,
+                                                                /*invert_transformations=*/true,
+                                                                /*allow_shrink=*/true, /*allow_expand=*/true);
                     if (!content.empty()) {
                         // Append the content to the page's content. Surround the original content with q...Q to
                         // the new content from the page's original content.
