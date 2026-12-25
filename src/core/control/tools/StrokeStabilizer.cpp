@@ -293,6 +293,7 @@ void StrokeStabilizer::Inertia::rebalanceStrokePressures() {
  */
 void StrokeStabilizer::Arithmetic::recordFirstEvent(const PositionInputData& pos) {
     eventBuffer.assign(Event(pos));  // Fill the buffer with copies of Event(pos)
+    isUniform = true;
 }
 
 void StrokeStabilizer::Arithmetic::averageAndPaint(const Event& ev, guint32 timestamp) {
@@ -300,6 +301,7 @@ void StrokeStabilizer::Arithmetic::averageAndPaint(const Event& ev, guint32 time
      * Push the event and overwrite the oldest event in the buffer
      */
     eventBuffer.push_front(ev);
+    isUniform = false;
 
     /**
      * Average the coordinates using an arithmetic mean
@@ -322,8 +324,9 @@ void StrokeStabilizer::Arithmetic::averageAndPaint(const Event& ev, guint32 time
 auto StrokeStabilizer::Arithmetic::getLastEvent() -> Event { return eventBuffer.front(); }
 
 void StrokeStabilizer::Arithmetic::resetBuffer(Event& ev, guint32 timestamp) {
-    if (eventBuffer.back() != ev) {
+    if (!isUniform || eventBuffer.front() != ev) {
         eventBuffer.assign(ev);  // Replace the entire content of the buffer with copies of ev
+        isUniform = true;
     }
 }
 

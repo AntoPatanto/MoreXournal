@@ -459,6 +459,9 @@ protected:
      */
     CircularBuffer<Event> eventBuffer;
 
+    /// True when every slot in eventBuffer holds the same event, so resetBuffer can skip refilling it
+    bool isUniform = false;
+
 private:
     /**
      * @brief Get the last event received by the stabilizer
