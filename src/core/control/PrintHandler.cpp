@@ -42,7 +42,7 @@ void drawPage(GtkPrintOperation* /*operation*/, GtkPrintContext* context, int pa
     }
 
     // For better quality printing, we use a dedicated pdf-renderer in this case
-    if (page->getBackgroundType().isPdfPage()) {
+    if (page->isLayerVisible(0) && page->getBackgroundType().isPdfPage()) {
         XojPdfPageSPtr popplerPage = doc->getPdfPage(page->getPdfPageNr());
         if (popplerPage) {
             popplerPage->renderForPrinting(cr);

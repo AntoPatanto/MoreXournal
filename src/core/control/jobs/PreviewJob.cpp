@@ -69,10 +69,13 @@ void PreviewJob::drawPage() {
     auto context = xoj::view::Context::createDefault(cr.get());
 
     switch (type) {
-        case RENDER_TYPE_PAGE_PREVIEW:
+        case RENDER_TYPE_PAGE_PREVIEW: {
             // render all layers
-            view.drawPage(page, cr.get(), true);
+            auto flags = xoj::view::BACKGROUND_SHOW_ALL;
+            flags.showCheckerboard = xoj::view::SHOW_CHECKERBOARD;
+            view.drawPage(page, cr.get(), true, flags);
             break;
+        }
 
         case RENDER_TYPE_PAGE_LAYER:
             // render single layer

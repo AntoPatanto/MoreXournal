@@ -151,7 +151,8 @@ bool XojCairoPdfExport::exportPage(size_t page, bool exportPdfBackground) {
     cairo_save(this->cr);
 
     // For a better pdf quality, we use a dedicated pdf rendering
-    if (exportPdfBackground && p->getBackgroundType().isPdfPage() && (exportBackground != EXPORT_BACKGROUND_NONE)) {
+    if (exportPdfBackground && p->isLayerVisible(0) && p->getBackgroundType().isPdfPage() &&
+        (exportBackground != EXPORT_BACKGROUND_NONE)) {
         auto pgNo = p->getPdfPageNr();
         XojPdfPageSPtr popplerPage = doc->getPdfPage(pgNo);
         if (!popplerPage) {

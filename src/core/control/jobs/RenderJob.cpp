@@ -113,7 +113,9 @@ void RenderJob::renderToBuffer(cairo_t* cr) const {
     localView.setPdfCache(this->view->xournal->getCache());
 
     std::shared_lock<Document> lock(*this->view->xournal->getDocument());
-    localView.drawPage(this->view->page, cr, false);
+    auto flags = xoj::view::BACKGROUND_SHOW_ALL;
+    flags.showCheckerboard = xoj::view::SHOW_CHECKERBOARD;
+    localView.drawPage(this->view->page, cr, false, flags);
 }
 
 auto RenderJob::getType() -> JobType { return JOB_TYPE_RENDER; }

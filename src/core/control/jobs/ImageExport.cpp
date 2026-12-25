@@ -164,7 +164,8 @@ namespace {
 void renderPageOntoContext(Document* doc, const ConstPageRef& page, cairo_t* cr, ExportFormat format,
                            ExportBackgroundType exportBackground, const LayerRangeVector* layerRange,
                            DocumentView& view, std::string& lastError) {
-    if (page->getBackgroundType().isPdfPage() && (exportBackground != EXPORT_BACKGROUND_NONE)) {
+    if (page->isLayerVisible(0) && page->getBackgroundType().isPdfPage() &&
+        (exportBackground != EXPORT_BACKGROUND_NONE)) {
         // Handle the pdf page separately, to call renderForPrinting for better quality.
         auto pgNo = page->getPdfPageNr();
         XojPdfPageSPtr popplerPage = doc->getPdfPage(pgNo);

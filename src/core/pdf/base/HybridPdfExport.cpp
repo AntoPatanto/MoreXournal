@@ -52,7 +52,7 @@ auto HybridPdfExport::createPdf(fs::path const& file, const PageRangeVector& ran
         auto max = std::min(e.last, doc->getPageCount() - 1);
         for (size_t i = e.first; i <= max; i++) {
             PageRef p = doc->getPage(i);
-            if (p && p->getBackgroundType().isPdfPage() && p->getPdfPageNr() != npos) {
+            if (p && p->isLayerVisible(0) && p->getBackgroundType().isPdfPage() && p->getPdfPageNr() != npos) {
                 anyPdfBackgroundInRange = true;
                 break;
             }
@@ -93,17 +93,18 @@ auto HybridPdfExport::createPdf(fs::path const& file, const PageRangeVector& ran
         for (size_t i = e.first; i <= max; i++) {
 
             PageRef p = doc->getPage(i);
-            if (p->isAnnotated() || p->getPdfPageNr() == npos) {
-                // Pages with only a PDF background and no annotations will be copied directly
+            const size_t bgPdfPage = p->isLayerVisible(0) ? p->getPdfPageNr() : npos;
+            if (p->isAnnotated() || bgPdfPage == npos) {
+                // Pages with only a visible PDF background and no annotations will be copied directly
                 if (!exportPage(i, false /* omit background if PDF */)) {
                     std::string err = this->lastError;
                     endPdf();
                     this->lastError = std::move(err);
                     return false;
                 }
-                overlayToBackgroundIndex.push_back({true, doc->getPage(i)->getPdfPageNr()});
+                overlayToBackgroundIndex.push_back({true, bgPdfPage});
             } else {
-                overlayToBackgroundIndex.push_back({false, doc->getPage(i)->getPdfPageNr()});
+                overlayToBackgroundIndex.push_back({false, bgPdfPage});
             }
 
             if (this->progressListener) {
