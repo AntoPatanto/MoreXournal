@@ -20,7 +20,8 @@
 #include "util/Color.h"                 // for Color
 #include "util/raii/GObjectSPtr.h"      // for WidgetSPtr
 
-#include "TopBarLogic.h"  // for ToolGroup
+#include "OverflowScroller.h"  // for OverflowScroller
+#include "TopBarLogic.h"       // for ToolGroup
 
 class Control;
 
@@ -52,6 +53,9 @@ public:
     /// Allows or hides the pill (follows toolbars and presentation mode); an empty pill stays hidden either way
     void setVisible(bool visible);
 
+    /// Makes the content scroll if the pill is wider than `available`
+    void fitWidth(int available);
+
     /// Switches icon and swatch sizes between compact (18/20 px) and touch (20/24 px)
     void setTouchLayout(bool touch);
 
@@ -80,7 +84,8 @@ private:
     Control* control;
 
     xoj::util::WidgetSPtr pill;
-    GtkWidget* content = nullptr;  ///< Child of pill, replaced on rebuild
+    OverflowScroller scroller;     ///< Only child of pill
+    GtkWidget* content = nullptr;  ///< Content of scroller, replaced on rebuild
 
     /// What the content shows, to rebuild only when it changes
     xoj::topbar::ToolGroup shownGroup = xoj::topbar::ToolGroup::NONE;

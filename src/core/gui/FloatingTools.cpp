@@ -219,6 +219,10 @@ auto FloatingTools::getChildPosition(GtkOverlay* overlay, GtkWidget* widget, Gdk
         return false;
     }
 
+    if (isPill) {
+        self->pill->fitWidth(areaW - 2 * SIDE_GAP);
+    }
+
     GtkRequisition minimum;
     GtkRequisition natural;
     gtk_widget_get_preferred_size(widget, &minimum, &natural);

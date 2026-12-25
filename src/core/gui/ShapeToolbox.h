@@ -20,6 +20,8 @@
 #include "util/Color.h"             // for Color
 #include "util/raii/GObjectSPtr.h"  // for GObjectSPtr, WidgetSPtr
 
+#include "OverflowScroller.h"  // for OverflowScroller
+
 class MainWindow;
 class EditSelection;
 class Stroke;
@@ -106,6 +108,7 @@ private:
     std::array<gulong, 4> scrollHandlers{};
 
     xoj::util::WidgetSPtr box;
+    OverflowScroller scroller;  ///< Only child of box, holds the controls
 
     // Stroke color
     GtkWidget* strokeColorButton = nullptr;

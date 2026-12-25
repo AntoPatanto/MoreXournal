@@ -296,6 +296,7 @@ ToolPill::ToolPill(Control* control): control(control) {
     }
     for (Action a: SELECTION_CAP_ACTIONS) {
         ActionRef action = db->getAction(a);
+    gtk_box_pack_start(GTK_BOX(box), scroller.getWidget(), true, true, 0);
         gulong id = g_signal_connect(action.get(), "notify::enabled", G_CALLBACK(onStateChanged), this);
         watchedActions.emplace_back(std::move(action), id);
     }
@@ -326,6 +327,8 @@ void ToolPill::setTouchLayout(bool touch) {
         return;
     }
     touchLayout = touch;
+void ToolPill::fitWidth(int available) { scroller.fit(pill.get(), available); }
+
     if (built) {
         rebuild();
     }
@@ -440,7 +443,7 @@ void ToolPill::rebuild() {
         section(pill::IMAGE_PASTE, [&] { addImageOptions(box); });
         section(pill::SELECTION_ACTIONS, [&] { addSelectionActions(box); });
 
-        gtk_container_add(GTK_CONTAINER(pill.get()), content);
+        scroller.setContent(content);
         xoj::chrome::updateScalableIcons(content, xoj::chrome::chromeIconSize(touchLayout));
         gtk_widget_show_all(content);
         updateThickness();
