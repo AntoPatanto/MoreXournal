@@ -11,7 +11,6 @@ Unicode true
 
 !include "MUI2.nsh"
 !include x64.nsh
-!include "${SCRIPT_DIR}\FileAssociation.nsh"
 !include nsDialogs.nsh
 
 ; Options for MultiUser plugin
