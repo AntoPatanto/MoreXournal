@@ -350,6 +350,9 @@ public:
     static constexpr double PADDING = 12.;
 
 private:
+    /// Put the frame of the unrotated selection around elements with the given bounds
+    void setFrame(const Range& bounds, const Range& snappingBounds);
+
     /// Whether the underlying page is dark (e.g. dark-recoloured or dark paper colour)
     bool isPaperDark() const;
 

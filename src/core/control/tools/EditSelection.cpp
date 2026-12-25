@@ -219,12 +219,7 @@ EditSelection::EditSelection(Control* ctrl, InsertionOrder elts, const PageRef& 
         undo(ctrl->getUndoRedoHandler()),
         snappingHandler(ctrl->getSettings()) {
     snappingHandler.setPageRef(page);
-    // make the visible bounding box large enough so that anchors do not collapse even for horizontal/vertical strokes
-    const double PADDING = 12.;
-    x = bounds.minX - PADDING;
-    y = bounds.minY - PADDING;
-    width = bounds.getWidth() + 2 * PADDING;
-    height = bounds.getHeight() + 2 * PADDING;
+    this->setFrame(bounds, snappingBounds);
 
     this->contents = std::make_unique<EditSelectionContents>(this->getRect(), this->snappedBounds, this->sourcePage,
                                                              this->sourceLayer, this->view);
@@ -244,6 +239,14 @@ EditSelection::EditSelection(Control* ctrl, const PageRef& page, Layer* layer, X
         undo(ctrl->getUndoRedoHandler()),
         snappingHandler(ctrl->getSettings()) {
     snappingHandler.setPageRef(page);
+}
+
+void EditSelection::setFrame(const Range& bounds, const Range& snappingBounds) {
+    this->x = bounds.minX - PADDING;
+    this->y = bounds.minY - PADDING;
+    this->width = bounds.getWidth() + 2 * PADDING;
+    this->height = bounds.getHeight() + 2 * PADDING;
+    this->snappedBounds = Rectangle<double>(snappingBounds);
 }
 
 EditSelection::~EditSelection() {
@@ -439,7 +442,24 @@ auto EditSelection::setColor(Color color) -> UndoActionPtr { return this->conten
  * Sets the font of all containing text elements, return an undo action
  * (or nullptr if there are no Text elements)
  */
-auto EditSelection::setFont(const XojFont& font) -> UndoActionPtr { return this->contents->setFont(font); }
+auto EditSelection::setFont(const XojFont& font) -> UndoActionPtr {
+    auto undo = this->contents->setFont(font);
+    if (undo) {
+        // The texts have a new size: start over with a frame around the elements as they are now
+        InsertionOrder elts = this->makeMoveEffective();
+        auto [bounds, snappingBounds] = SelectionFactory::computeBoxes(elts);
+        this->setFrame(bounds, snappingBounds);
+        this->rotation = 0;
+        this->view->getXournal()->getCursor()->setRotationAngle(0);
+        this->view->getXournal()->getCursor()->setMirror(false);
+        this->contents = std::make_unique<EditSelectionContents>(this->getRect(), this->snappedBounds, this->sourcePage,
+                                                                 this->sourceLayer, this->view);
+        this->contents->replaceInsertionOrder(std::move(elts));
+        this->updateMatrix();
+        this->view->getXournal()->repaintSelection();
+    }
+    return undo;
+}
 
 /**
  * Fills de undo item if the selection is deleted

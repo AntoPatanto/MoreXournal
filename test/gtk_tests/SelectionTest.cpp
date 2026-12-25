@@ -435,6 +435,29 @@ SELECTION_TEST(shapeHandlesDoNotJumpToThePointer, 1) {
     EXPECT_NEAR(minY, 200, 1e-6);
 }
 
+SELECTION_TEST(theFrameFollowsANewFontSize, 1) {
+    const Text* t = app.addText(0, 100, 100, "Some text");
+    app.select(0, t);
+    app.sel()->moveSelection(20, 30, true);
+    XojFont font = t->getFont();
+    font.setSize(48);
+    app.undoStack()->addUndoAction(app.sel()->setFont(font));
+    const auto box = t->getBoundingBox();
+    const auto frame = app.sel()->getRect();
+    EXPECT_NEAR(frame.x, box.x - 12, 1e-6);
+    EXPECT_NEAR(frame.y, box.y - 12, 1e-6);
+    EXPECT_NEAR(frame.width, box.width + 24, 1e-6);
+    EXPECT_NEAR(frame.height, box.height + 24, 1e-6);
+    app.deselect();
+    EXPECT_NEAR(t->getOrigin().x, 120, 1e-6);
+    app.undo();
+    app.undo();
+    app.deselect();
+    EXPECT_NEAR(t->getFontSize(), 12, 1e-6);
+    EXPECT_NEAR(t->getOrigin().x, 100, 1e-6);
+    EXPECT_NEAR(t->getOrigin().y, 100, 1e-6);
+}
+
 SELECTION_TEST(duplicatingAPageCopiesTheSelection, 1) {
     app.select(0, app.addRect(0, 100, 100));
     app.control->duplicatePage();
