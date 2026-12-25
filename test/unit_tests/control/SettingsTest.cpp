@@ -662,6 +662,8 @@ TEST(ConfigMigrationTest, keepsBrokenSymlinksAndCleansUpTempDir) {
     // Broken links are copied as links instead of aborting the migration
     EXPECT_TRUE(fs::is_symlink(fs::symlink_status(dstDir / "plugins" / "broken.lua")));
     EXPECT_TRUE(fs::is_symlink(fs::symlink_status(dstDir / "broken-top")));
+    // Valid symlink to a regular file is materialized as a regular file copy
+    EXPECT_FALSE(fs::is_symlink(fs::symlink_status(dstDir / "plugins" / "valid-link.lua")));
 
     // No temporary sibling directory should remain
     for (const auto& entry: fs::directory_iterator(baseDir)) {
@@ -670,6 +672,56 @@ TEST(ConfigMigrationTest, keepsBrokenSymlinksAndCleansUpTempDir) {
     }
 
     fs::remove_all(baseDir, ec);
+}
+
+TEST(ConfigMigrationTest, copiesContentOfSymlinkedSettingsFileInsteadOfSymlink) {
+#ifdef _WIN32
+    GTEST_SKIP() << "Symlinks need extra privileges on Windows";
+#else
+    const fs::path baseDir = fs::temp_directory_path() / "morexournal-test-config-migration-dotfiles";
+    std::error_code ec;
+    fs::remove_all(baseDir, ec);
+    const fs::path dotfilesDir = baseDir / "dotfiles";
+    const fs::path srcDir = baseDir / "xournalpp";
+    const fs::path dstDir = baseDir / "morexournal";
+
+    fs::create_directories(dotfilesDir);
+    fs::create_directories(srcDir);
+
+    const fs::path dotSettings = dotfilesDir / "settings.xml";
+    const std::string originalXml = R"(<?xml version="1.0" encoding="UTF-8"?>
+<settings>
+  <property name="menubarVisible" value="true"/>
+  <property name="showSidebar" value="true"/>
+  <property name="selectedToolbar" value="Portrait"/>
+</settings>
+)";
+    { std::ofstream(dotSettings, std::ios::binary) << originalXml; }
+
+    std::error_code symEc;
+    fs::create_symlink(dotSettings, srcDir / "settings.xml", symEc);
+    if (symEc) {
+        fs::remove_all(baseDir, ec);
+        GTEST_SKIP() << "Symlinks not supported: " << symEc.message();
+    }
+
+    XournalMain::copyMigratedConfigDirectory(srcDir, dstDir);
+
+    const fs::path migratedFile = dstDir / "settings.xml";
+    ASSERT_TRUE(fs::is_regular_file(fs::symlink_status(migratedFile)));
+    EXPECT_FALSE(fs::is_symlink(fs::symlink_status(migratedFile)));
+
+    // Loading and migrating MoreXournal settings must never touch the original dotfiles file
+    Settings migrated(migratedFile);
+    ASSERT_TRUE(migrated.load());
+    EXPECT_FALSE(migrated.isMenubarVisible());
+
+    std::ifstream in(dotSettings, std::ios::binary);
+    const std::string dotBytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(dotBytes, originalXml);
+
+    fs::remove_all(baseDir, ec);
+#endif
 }
 
 TEST(ConfigMigrationTest, removesTempDirAndLeavesTargetAbsentOnFailure) {

@@ -762,6 +762,41 @@ auto createTempMigrationDir(const fs::path& cleanTarget) -> fs::path {
                                std::make_error_code(std::errc::file_exists));
 }
 
+void copyMigratedEntry(const fs::path& src, const fs::path& dst) {
+#ifdef _WIN32
+    // Creating symlinks needs extra privileges on Windows, so links are followed there
+    fs::copy(src, dst, fs::copy_options::recursive);
+#else
+    std::error_code ec;
+    const auto symStatus = fs::symlink_status(src, ec);
+    if (ec) {
+        throw fs::filesystem_error("Failed to inspect migrated entry", src, ec);
+    }
+
+    if (fs::is_symlink(symStatus)) {
+        // Copy content for symlinks to regular files so MoreXournal never modifies Xournal++'s dotfiles;
+        // keep broken links and directory symlinks as links so they do not abort migration or loop.
+        std::error_code targetEc;
+        if (fs::is_regular_file(src, targetEc) && !targetEc) {
+            fs::copy_file(fs::canonical(src), dst);
+        } else {
+            fs::copy_symlink(src, dst);
+        }
+        return;
+    }
+
+    if (fs::is_directory(symStatus)) {
+        fs::create_directory(dst);
+        for (const auto& child: fs::directory_iterator(src)) {
+            copyMigratedEntry(child.path(), dst / child.path().filename());
+        }
+        return;
+    }
+
+    fs::copy(src, dst);
+#endif
+}
+
 }  // namespace
 
 void XournalMain::copyMigratedConfigDirectory(const fs::path& sourceDir, const fs::path& targetDir) {
@@ -777,13 +812,7 @@ void XournalMain::copyMigratedConfigDirectory(const fs::path& sourceDir, const f
             if (name == "emergencysave.xopp" || name == ERRORLOG_DIR || name == "errorlogs") {
                 continue;
             }
-#ifdef _WIN32
-            // Creating symlinks needs extra privileges on Windows, so links are followed there
-            fs::copy(entry.path(), tempDir / name, fs::copy_options::recursive);
-#else
-            // Symlinks are copied as links, so a broken one (e.g. in plugins/) does not abort the migration
-            fs::copy(entry.path(), tempDir / name, fs::copy_options::recursive | fs::copy_options::copy_symlinks);
-#endif
+            copyMigratedEntry(entry.path(), tempDir / name);
         }
         fs::rename(tempDir, cleanTarget);
     } catch (...) {
