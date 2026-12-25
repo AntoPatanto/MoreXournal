@@ -669,9 +669,8 @@ void Control::setShowToolbar(bool enabled) {
     win->setToolbarVisible(enabled);
     actionDB->setActionState(Action::SHOW_TOOLBAR, enabled);
 
-    if (settings->isToolbarVisible() != enabled &&
-        settings->getActiveViewMode() == PresetViewModeIds::VIEW_MODE_DEFAULT) {
-        settings->setToolbarVisible(enabled);
+    // The window has already stored the value in the settings, but not in the view mode
+    if (settings->getActiveViewMode() == PresetViewModeIds::VIEW_MODE_DEFAULT) {
         ViewMode viewMode = settings->getViewModes()[PresetViewModeIds::VIEW_MODE_DEFAULT];
         viewMode.showToolbar = enabled;
         settings->setViewMode(PresetViewModeIds::VIEW_MODE_DEFAULT, viewMode);
@@ -684,6 +683,15 @@ void Control::setShowMenubar(bool enabled) {
 #endif
     win->setMenubarVisible(enabled);
     actionDB->setActionState(Action::SHOW_MENUBAR, enabled);
+
+#ifndef __APPLE__
+    if (settings->getActiveViewMode() == PresetViewModeIds::VIEW_MODE_DEFAULT) {
+        settings->setMenubarVisible(enabled);
+        ViewMode viewMode = settings->getViewModes()[PresetViewModeIds::VIEW_MODE_DEFAULT];
+        viewMode.showMenubar = enabled;
+        settings->setViewMode(PresetViewModeIds::VIEW_MODE_DEFAULT, viewMode);
+    }
+#endif
 }
 
 void Control::disableSidebarTmp(bool disabled) { this->sidebar->setTmpDisabled(disabled); }

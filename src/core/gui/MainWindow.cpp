@@ -305,7 +305,9 @@ void MainWindow::populate(GladeSearchpath* gladeSearchPath) {
 
     createToolbar();
 
-    setToolbarVisible(control->getSettings()->isToolbarVisible());
+    // Like the sidebar: showToolbar is saved from the view mode active on quit
+    setToolbarVisible(
+            control->getSettings()->getViewModes().at(control->getSettings()->getActiveViewMode()).showToolbar);
     updateTouchMode();
 }
 

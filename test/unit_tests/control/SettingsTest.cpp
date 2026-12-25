@@ -711,3 +711,35 @@ TEST(ConfigMigrationTest, resetsMissingOrXournalppLatexTemplatePath) {
 
     fs::remove_all(baseDir, ec);
 }
+
+TEST(SettingsTest, testViewModeMigration) {
+    ScopedTempSettingsFile outTmp{"xournalpp-test-units_Settings_testViewModeMigration.xml"};
+    auto load = [&](const char* showToolbar, const char* defaultMode) {
+        std::ofstream(outTmp.path) << R"(<?xml version="1.0"?>
+<settings>
+  <property name="uiLayoutVersion" value="3"/>
+  <property name="showToolbar" value=")"
+                                   << showToolbar << R"("/>
+  <property name="defaultViewModeAttributes" value=")"
+                                   << defaultMode << R"("/>
+  <property name="fullscreenViewModeAttributes" value="goFullscren,showToolbar,showSidebar"/>
+</settings>
+)";
+        Settings settings(outTmp.path);
+        EXPECT_TRUE(settings.load());
+        return settings.getViewModes();
+    };
+    // The old defaults opened the sidebar in fullscreen
+    auto modes = load("true", "showToolbar");
+    EXPECT_FALSE(modes[VIEW_MODE_FULLSCREEN].showSidebar);
+    EXPECT_TRUE(modes[VIEW_MODE_FULLSCREEN].showToolbar);
+    EXPECT_TRUE(modes[VIEW_MODE_DEFAULT].showToolbar);
+
+    // Someone who works with the sidebar keeps it
+    modes = load("true", "showToolbar,showSidebar");
+    EXPECT_TRUE(modes[VIEW_MODE_FULLSCREEN].showSidebar);
+
+    // A hidden toolbar was not stored in the default view mode
+    modes = load("false", "showToolbar");
+    EXPECT_FALSE(modes[VIEW_MODE_DEFAULT].showToolbar);
+}

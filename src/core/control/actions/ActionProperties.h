@@ -320,7 +320,10 @@ struct ActionProperties<Action::SHOW_SIDEBAR> {
 template <>
 struct ActionProperties<Action::SHOW_TOOLBAR> {
     using state_type = bool;
-    static state_type initialState(Control* ctrl) { return ctrl->getSettings()->isToolbarVisible(); }
+    static state_type initialState(Control* ctrl) {
+        Settings* settings = ctrl->getSettings();
+        return settings->getViewModes().at(settings->getActiveViewMode()).showToolbar;
+    }
     static void callback(GSimpleAction*, GVariant* p, Control* ctrl) { ctrl->setShowToolbar(g_variant_get_boolean(p)); }
 };
 
