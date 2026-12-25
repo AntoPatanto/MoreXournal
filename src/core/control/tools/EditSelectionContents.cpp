@@ -513,7 +513,8 @@ void EditSelectionContents::paint(cairo_t* cr, double x, double y, double rotati
     double sx = static_cast<double>(wTarget) / wImg;
     double sy = static_cast<double>(hTarget) / hImg;
 
-    if (wTarget != wImg || hTarget != hImg || std::abs(rotation) > std::numeric_limits<double>::epsilon()) {
+    // The buffer is not rotated, so a rotation never makes it stale
+    if (wTarget != wImg || hTarget != hImg) {
         if (!this->rescaleId) {
             this->rescaleId = g_idle_add(xoj::util::wrap_v<repaintSelection>, this);
         }

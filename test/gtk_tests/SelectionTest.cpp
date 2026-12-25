@@ -195,6 +195,26 @@ void expectPoint(const Stroke* s, size_t n, double x, double y) {
     TEST_F(SelectionTest_##NAME, works) {}              \
     void SelectionTest_##NAME::body(App& app)
 
+SELECTION_TEST(aRotatedSelectionDoesNotRepaintWhenIdle, 1) {
+    app.select(0, app.addRect(0, 200, 200, 100, 40));
+    app.rotateTo(G_PI / 4);
+    pump(500);
+
+    int draws = 0;
+    const auto id = g_signal_connect(app.xournal()->getWidget(), "draw",
+                                     G_CALLBACK(+[](GtkWidget*, cairo_t*, gpointer d) -> gboolean {
+                                         ++*static_cast<int*>(d);
+                                         return FALSE;
+                                     }),
+                                     &draws);
+    pump(500);
+    EXPECT_LE(draws, 2);
+    gtk_widget_queue_draw(app.xournal()->getWidget());
+    pump(200);
+    EXPECT_GE(draws, 1) << "the widget is not drawn at all, so this test proves nothing";
+    g_signal_handler_disconnect(app.xournal()->getWidget(), id);
+}
+
 namespace {
 /// A pen that sends its events directly to the input handler of the application
 class Pen {
