@@ -20,11 +20,13 @@
 
 #include "control/jobs/ExportParameters.h"
 #include "util/ElementRange.h"  // for PageRangeVector, LayerRangeVector
+#include "util/raii/CairoWrappers.h"  // for CairoSurfaceSPtr
 
 #include "BaseExportJob.h"  // for ExportBackgroundType, EXPORT_BACKGROUND_ALL
 #include "filesystem.h"     // for path
 
 class Document;
+class Element;
 class ProgressListener;
 class DocumentView;
 
@@ -70,11 +72,17 @@ public:
     void setLayerRange(const char* str);
 
     /**
-     * @brief Render a single page to PNG bytes in memory, scaling so max(width, height) == maxSizePx.
-     * Takes a shared lock on doc. Returns true on success.
+     * @brief Render a single page to memory, scaling so max(width, height) == maxSizePx.
+     * Takes a shared lock on doc. Returns an empty pointer on errors.
+     * @param floating Elements to draw on top of the page, such as those of a selection, which are not on their layer
      */
-    static bool renderPageToPngBytes(Document* doc, size_t pageId, int maxSizePx, ExportBackgroundType exportBackground,
-                                     std::vector<uint8_t>& outPng, std::string& outError);
+    static xoj::util::CairoSurfaceSPtr renderPageToSurface(Document* doc, size_t pageId, int maxSizePx,
+                                                           ExportBackgroundType exportBackground,
+                                                           const std::vector<const Element*>& floating,
+                                                           std::string& outError);
+
+    /// Compress an image to PNG bytes in memory. Needs neither the document nor GTK, so any thread can do it.
+    static bool surfaceToPngBytes(cairo_surface_t* surface, std::vector<uint8_t>& outPng);
 
 private:
     /**

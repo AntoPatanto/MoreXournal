@@ -190,7 +190,8 @@ auto buildToolListJson() -> nlohmann::json {
             {
                     {"name", "get_page_image"},
                     {"description",
-                     "Render a page of the open document (background and all visible layers) as a PNG image. Pages are "
+                     "Render a page of the open document (background, all visible layers, selected elements and the "
+                     "text being typed) as a PNG image. Pages are "
                      "1-based and default to the current page. max_size_px sets the longest edge in pixels (default "
                      "1600, clamped to 256..4096)."},
                     {"inputSchema",
@@ -220,8 +221,10 @@ auto buildToolListJson() -> nlohmann::json {
                     {"description",
                      "Return the structured elements on a page of the open document grouped by layer: text boxes, "
                      "editable shapes (line, polygon, rectangle, ellipse), freehand strokes (count and bounding boxes, "
-                     "plus points only when include_points is true), and image/LaTeX bounding boxes. Coordinates are "
-                     "in page points (1/72 inch) with origin at the top-left of the page. Pages are 1-based."},
+                     "plus points only when include_points is true), links (text and address), and image/LaTeX "
+                     "bounding boxes. Selected elements are listed apart in selected_elements, at their current "
+                     "position. A text the user is still typing has being_edited set. Coordinates are in page points "
+                     "(1/72 inch) with origin at the top-left of the page. Pages are 1-based."},
                     {"inputSchema",
                      {
                              {"type", "object"},

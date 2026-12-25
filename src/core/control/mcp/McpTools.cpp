@@ -20,14 +20,17 @@
 #include "control/settings/PageTemplateSettings.h"
 #include "control/settings/Settings.h"
 #include "control/tools/EditSelection.h"
+#include "control/tools/TextEditor.h"
 #include "control/zoom/ZoomControl.h"
 #include "gui/MainWindow.h"
+#include "gui/PageView.h"
 #include "gui/XournalView.h"
 #include "model/Document.h"
 #include "model/Element.h"
 #include "model/Font.h"
 #include "model/Layer.h"
 #include "model/LineStyle.h"
+#include "model/Link.h"
 #include "model/PageType.h"
 #include "model/Point.h"
 #include "model/Stroke.h"
@@ -109,10 +112,62 @@ auto rectToJson(const xoj::util::Rectangle<double>& r) -> nlohmann::json {
     return {{"x", r.x}, {"y", r.y}, {"width", r.width}, {"height", r.height}};
 }
 
-void collectElementIntoLayerJson(const Element* elem, bool includePoints, size_t& strokesListed, size_t& pointsReturned,
-                                 bool& strokesTruncated, bool& pointsTruncated, nlohmann::json& textsArr,
-                                 nlohmann::json& shapesArr, nlohmann::json& strokesItems, size_t& plainStrokeCount,
-                                 nlohmann::json& imagesArr, nlohmann::json& latexArr) {
+/// The limits for the strokes and points of one answer, over all its layers
+struct ContentLimits {
+    size_t strokesListed = 0;
+    size_t pointsReturned = 0;
+    bool strokesTruncated = false;
+    bool pointsTruncated = false;
+};
+
+struct ElementLists {
+    nlohmann::json texts = nlohmann::json::array();
+    nlohmann::json shapes = nlohmann::json::array();
+    nlohmann::json strokes = nlohmann::json::array();
+    size_t strokeCount = 0;
+    nlohmann::json images = nlohmann::json::array();
+    nlohmann::json latex = nlohmann::json::array();
+    nlohmann::json links = nlohmann::json::array();
+
+    void moveInto(nlohmann::json& out) {
+        out["texts"] = std::move(texts);
+        out["shapes"] = std::move(shapes);
+        out["strokes"] = {{"count", strokeCount}, {"items", std::move(strokes)}};
+        out["images"] = std::move(images);
+        out["latex"] = std::move(latex);
+        out["links"] = std::move(links);
+    }
+};
+
+/// Elements the user sees on a page although they are not in its layers. They are copies.
+struct ElementsOutsideLayers {
+    /// The selected elements, where the user has moved them
+    std::vector<ElementPtr> selected;
+    /// The text being typed, unless it is empty
+    std::unique_ptr<Text> editedText;
+};
+
+auto collectElementsOutsideLayers(Control* control, const PageRef& page) -> ElementsOutsideLayers {
+    ElementsOutsideLayers res;
+    MainWindow* win = control->getWindow();
+    XournalView* xournal = win ? win->getXournal() : nullptr;
+    if (!xournal) {
+        return res;
+    }
+    if (const EditSelection* sel = xournal->getSelection(); sel && sel->getView()->getPage() == page) {
+        res.selected = sel->cloneTransformedElements();
+    }
+    for (const auto& view: xournal->getViewPages()) {
+        if (const TextEditor* editor = view->getTextEditor();
+            editor && view->getPage() == page && !editor->bufferEmpty()) {
+            res.editedText = editor->getTextElement()->cloneText();
+            res.editedText->setText(editor->getCurrentText());
+        }
+    }
+    return res;
+}
+
+void collectElement(const Element* elem, bool includePoints, ContentLimits& limits, ElementLists& lists) {
     if (!elem) {
         return;
     }
@@ -121,7 +176,7 @@ void collectElementIntoLayerJson(const Element* elem, bool includePoints, size_t
             const auto* text = static_cast<const Text*>(elem);
             const auto& origin = text->getOrigin();
             const auto& bbox = text->getBoundingBox();
-            textsArr.push_back({
+            lists.texts.push_back({
                     {"text", text->getText()},
                     {"x", origin.x},
                     {"y", origin.y},
@@ -154,11 +209,11 @@ void collectElementIntoLayerJson(const Element* elem, bool includePoints, size_t
                 } else {
                     shapeObj["fill_color"] = nullptr;
                 }
-                shapesArr.push_back(std::move(shapeObj));
+                lists.shapes.push_back(std::move(shapeObj));
             } else {
-                ++plainStrokeCount;
-                if (strokesListed < MAX_CONTENT_STROKES_LISTED) {
-                    ++strokesListed;
+                ++lists.strokeCount;
+                if (limits.strokesListed < MAX_CONTENT_STROKES_LISTED) {
+                    ++limits.strokesListed;
                     nlohmann::json sObj = {
                             {"bounds", rectToJson(bbox)},
                             {"color", formatColorHex(stroke->getColor())},
@@ -168,28 +223,36 @@ void collectElementIntoLayerJson(const Element* elem, bool includePoints, size_t
                     if (includePoints) {
                         nlohmann::json pts = nlohmann::json::array();
                         for (const auto& p: stroke->getPointVector()) {
-                            if (pointsReturned >= MAX_CONTENT_POINTS_RETURNED) {
-                                pointsTruncated = true;
+                            if (limits.pointsReturned >= MAX_CONTENT_POINTS_RETURNED) {
+                                limits.pointsTruncated = true;
                                 break;
                             }
                             pts.push_back(nlohmann::json::array({p.x, p.y}));
-                            ++pointsReturned;
+                            ++limits.pointsReturned;
                         }
                         sObj["points"] = std::move(pts);
                     }
-                    strokesItems.push_back(std::move(sObj));
+                    lists.strokes.push_back(std::move(sObj));
                 } else {
-                    strokesTruncated = true;
+                    limits.strokesTruncated = true;
                 }
             }
             break;
         }
         case ELEMENT_IMAGE:
-            imagesArr.push_back(rectToJson(elem->getBoundingBox()));
+            lists.images.push_back(rectToJson(elem->getBoundingBox()));
             break;
         case ELEMENT_TEXIMAGE:
-            latexArr.push_back(rectToJson(elem->getBoundingBox()));
+            lists.latex.push_back(rectToJson(elem->getBoundingBox()));
             break;
+        case ELEMENT_LINK: {
+            const auto* link = static_cast<const Link*>(elem);
+            nlohmann::json linkObj = rectToJson(link->getBoundingBox());
+            linkObj["text"] = link->getText();
+            linkObj["url"] = link->getUrl();
+            lists.links.push_back(std::move(linkObj));
+            break;
+        }
         default:
             break;
     }
@@ -255,6 +318,7 @@ auto handleGetDocumentInfo(Control* control) -> ToolCallResult {
                 size_t strokeCount = 0;
                 size_t imageCount = 0;
                 size_t latexCount = 0;
+                size_t linkCount = 0;
                 size_t total = 0;
                 bool hasBounds = false;
                 double minX = 0.0;
@@ -262,7 +326,8 @@ auto handleGetDocumentInfo(Control* control) -> ToolCallResult {
                 double maxX = 0.0;
                 double maxY = 0.0;
 
-                for (const Element* e: sel->getElementsView()) {
+                // Copies, because the elements themselves keep their old position until the selection is dropped
+                for (const auto& e: sel->cloneTransformedElements()) {
                     ++total;
                     const auto& bb = e->getBoundingBox();
                     if (!hasBounds) {
@@ -282,7 +347,7 @@ auto handleGetDocumentInfo(Control* control) -> ToolCallResult {
                             ++textCount;
                             break;
                         case ELEMENT_STROKE:
-                            if (static_cast<const Stroke*>(e)->getShape().has_value()) {
+                            if (static_cast<const Stroke*>(e.get())->getShape().has_value()) {
                                 ++shapeCount;
                             } else {
                                 ++strokeCount;
@@ -294,6 +359,9 @@ auto handleGetDocumentInfo(Control* control) -> ToolCallResult {
                         case ELEMENT_TEXIMAGE:
                             ++latexCount;
                             break;
+                        case ELEMENT_LINK:
+                            ++linkCount;
+                            break;
                         default:
                             break;
                     }
@@ -302,7 +370,7 @@ auto handleGetDocumentInfo(Control* control) -> ToolCallResult {
                 std::optional<size_t> selPage;
                 {
                     std::shared_lock<Document> lock(*doc);
-                    size_t idx = doc->indexOf(sel->getSourcePage());
+                    size_t idx = doc->indexOf(sel->getView()->getPage());
                     if (idx != npos) {
                         selPage = idx + 1;
                     }
@@ -316,7 +384,8 @@ auto handleGetDocumentInfo(Control* control) -> ToolCallResult {
                           {"shape", shapeCount},
                           {"stroke", strokeCount},
                           {"image", imageCount},
-                          {"latex", latexCount}}},
+                          {"latex", latexCount},
+                          {"link", linkCount}}},
                 };
                 if (hasBounds) {
                     selJson["bounds"] = {{"x", minX}, {"y", minY}, {"width", maxX - minX}, {"height", maxY - minY}};
@@ -346,17 +415,39 @@ auto handleGetPageImage(Control* control, const nlohmann::json& args) -> ToolCal
     }
     const auto& params = std::get<PageImageArgs>(validated);
 
-    std::vector<uint8_t> pngBytes;
+    ElementsOutsideLayers floating;
+    {
+        std::shared_lock<Document> lock(*doc);
+        floating = collectElementsOutsideLayers(control, doc->getPage(params.pageIndex));
+    }
+    std::vector<const Element*> onTop;
+    for (const auto& e: floating.selected) {
+        onTop.push_back(e.get());
+    }
+    if (floating.editedText) {
+        onTop.push_back(floating.editedText.get());
+    }
+
     std::string err;
-    if (!ImageExport::renderPageToPngBytes(doc, params.pageIndex, params.maxSizePx, EXPORT_BACKGROUND_ALL, pngBytes,
-                                           err)) {
+    auto surface = ImageExport::renderPageToSurface(doc, params.pageIndex, params.maxSizePx, EXPORT_BACKGROUND_ALL,
+                                                    onTop, err);
+    if (!surface) {
         return ToolCallResult::text(err.empty() ? "Failed to render page image" : err, true);
     }
 
-    gchar* b64 = g_base64_encode(pngBytes.data(), pngBytes.size());
-    std::string encoded(b64 ? b64 : "");
-    g_free(b64);
-    return ToolCallResult::pngImage(std::move(encoded));
+    // Compressing takes about as long as drawing. The window doesn't have to wait for it.
+    ToolCallResult res;
+    res.finish = [surface = std::move(surface)]() {
+        std::vector<uint8_t> pngBytes;
+        if (!ImageExport::surfaceToPngBytes(surface.get(), pngBytes)) {
+            return ToolCallResult::text("Failed to encode rendered page as PNG", true);
+        }
+        gchar* b64 = g_base64_encode(pngBytes.data(), pngBytes.size());
+        std::string encoded(b64 ? b64 : "");
+        g_free(b64);
+        return ToolCallResult::pngImage(std::move(encoded));
+    };
+    return res;
 }
 
 auto handleGetPageContent(Control* control, const nlohmann::json& args) -> ToolCallResult {
@@ -377,85 +468,60 @@ auto handleGetPageContent(Control* control, const nlohmann::json& args) -> ToolC
     const auto& params = std::get<PageContentArgs>(validated);
 
     nlohmann::json out;
-    size_t strokesListed = 0;
-    size_t pointsReturned = 0;
-    bool strokesTruncated = false;
-    bool pointsTruncated = false;
+    ContentLimits limits;
 
-    PageRef page;
-    {
-        std::shared_lock<Document> lock(*doc);
-        if (params.pageIndex >= doc->getPageCount()) {
-            return ToolCallResult::text("Page index out of range", true);
-        }
-        page = doc->getPage(params.pageIndex);
-        out["page"] = params.pageIndex + 1;
-        out["width"] = page->getWidth();
-        out["height"] = page->getHeight();
+    std::shared_lock<Document> lock(*doc);
+    if (params.pageIndex >= doc->getPageCount()) {
+        return ToolCallResult::text("Page index out of range", true);
+    }
+    const PageRef page = doc->getPage(params.pageIndex);
+    out["page"] = params.pageIndex + 1;
+    out["width"] = page->getWidth();
+    out["height"] = page->getHeight();
 
-        const size_t selectedLayerId = page->getSelectedLayerId();
-        nlohmann::json layersArr = nlohmann::json::array();
-        size_t layerNo = 1;
-        for (const Layer* l: page->getLayersView()) {
-            nlohmann::json textsArr = nlohmann::json::array();
-            nlohmann::json shapesArr = nlohmann::json::array();
-            nlohmann::json strokesItems = nlohmann::json::array();
-            nlohmann::json imagesArr = nlohmann::json::array();
-            nlohmann::json latexArr = nlohmann::json::array();
-            size_t plainStrokeCount = 0;
+    const ElementsOutsideLayers floating = collectElementsOutsideLayers(control, page);
 
-            for (const Element* elem: l->getElementsView()) {
-                collectElementIntoLayerJson(elem, params.includePoints, strokesListed, pointsReturned, strokesTruncated,
-                                            pointsTruncated, textsArr, shapesArr, strokesItems, plainStrokeCount,
-                                            imagesArr, latexArr);
+    const size_t selectedLayerId = page->getSelectedLayerId();
+    const Layer* selectedLayer = page->getSelectedLayer();
+    nlohmann::json layersArr = nlohmann::json::array();
+    size_t layerNo = 1;
+    for (const Layer* l: page->getLayersView()) {
+        ElementLists lists;
+        for (const Element* elem: l->getElementsView()) {
+            if (elem->getType() == ELEMENT_TEXT && static_cast<const Text*>(elem)->isInEditing()) {
+                continue;  // The content from before the edition. The current one is added below.
             }
-
-            layersArr.push_back({
-                    {"layer", layerNo},
-                    {"name", l->getName()},
-                    {"visible", l->isVisible()},
-                    {"selected", layerNo == selectedLayerId},
-                    {"texts", std::move(textsArr)},
-                    {"shapes", std::move(shapesArr)},
-                    {"strokes", {{"count", plainStrokeCount}, {"items", std::move(strokesItems)}}},
-                    {"images", std::move(imagesArr)},
-                    {"latex", std::move(latexArr)},
-            });
-            ++layerNo;
+            collectElement(elem, params.includePoints, limits, lists);
         }
-        out["layers"] = std::move(layersArr);
+        if (floating.editedText && l == selectedLayer) {
+            collectElement(floating.editedText.get(), params.includePoints, limits, lists);
+            lists.texts.back()["being_edited"] = true;
+        }
+
+        nlohmann::json layerObj = {
+                {"layer", layerNo},
+                {"name", l->getName()},
+                {"visible", l->isVisible()},
+                {"selected", layerNo == selectedLayerId},
+        };
+        lists.moveInto(layerObj);
+        layersArr.push_back(std::move(layerObj));
+        ++layerNo;
+    }
+    out["layers"] = std::move(layersArr);
+
+    if (!floating.selected.empty()) {
+        ElementLists lists;
+        for (const auto& elem: floating.selected) {
+            collectElement(elem.get(), params.includePoints, limits, lists);
+        }
+        lists.moveInto(out["selected_elements"]);
     }
 
-    // Include elements currently held in an active selection on this page (read-only, without clearing selection)
-    if (MainWindow* win = control->getWindow()) {
-        if (XournalView* xv = win->getXournal()) {
-            if (EditSelection* sel = xv->getSelection(); sel && sel->getSourcePage() == page) {
-                nlohmann::json textsArr = nlohmann::json::array();
-                nlohmann::json shapesArr = nlohmann::json::array();
-                nlohmann::json strokesItems = nlohmann::json::array();
-                nlohmann::json imagesArr = nlohmann::json::array();
-                nlohmann::json latexArr = nlohmann::json::array();
-                size_t plainStrokeCount = 0;
-                for (const Element* elem: sel->getElementsView()) {
-                    collectElementIntoLayerJson(elem, params.includePoints, strokesListed, pointsReturned,
-                                                strokesTruncated, pointsTruncated, textsArr, shapesArr, strokesItems,
-                                                plainStrokeCount, imagesArr, latexArr);
-                }
-                out["selected_elements"] = {
-                        {"texts", std::move(textsArr)},
-                        {"shapes", std::move(shapesArr)},
-                        {"strokes", {{"count", plainStrokeCount}, {"items", std::move(strokesItems)}}},
-                        {"images", std::move(imagesArr)},
-                        {"latex", std::move(latexArr)},
-                };
-            }
-        }
-    }
-
-    if (strokesTruncated) {
+    if (limits.strokesTruncated) {
         out["strokes_truncated"] = true;
     }
-    if (pointsTruncated) {
+    if (limits.pointsTruncated) {
         out["points_truncated"] = true;
     }
 

@@ -1,0 +1,281 @@
+/*
+ * MoreXournal
+ *
+ * The tools of the MCP server in the real application: what an assistant sees of selections and open texts, and what
+ * it may change
+ *
+ * @license GNU GPLv2 or later
+ */
+
+#include <cstdlib>
+#include <future>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <gio/gio.h>
+#include <gtk/gtk.h>
+#include <nlohmann/json.hpp>
+
+#include "control/Control.h"
+#include "control/ToolHandler.h"
+#include "control/jobs/XournalScheduler.h"
+#include "control/mcp/McpServer.h"
+#include "control/mcp/McpToken.h"
+#include "control/mcp/McpTools.h"
+#include "control/settings/Settings.h"
+#include "control/tools/CursorSelectionType.h"
+#include "control/tools/EditSelection.h"
+#include "control/tools/TextEditor.h"
+#include "dialog/GtkTest.h"
+#include "gui/GladeSearchpath.h"
+#include "gui/MainWindow.h"
+#include "gui/PageView.h"
+#include "gui/XournalView.h"
+#include "gui/inputdevices/PositionInputData.h"
+#include "model/Document.h"
+#include "model/Layer.h"
+#include "model/Link.h"
+#include "model/Stroke.h"
+#include "model/Text.h"
+#include "model/XojPage.h"
+#include "util/PathUtil.h"
+
+#include "config-test.h"
+
+using namespace xoj::mcp;
+using nlohmann::json;
+
+namespace {
+
+void pump(int64_t ms) {
+    const int64_t deadline = g_get_monotonic_time() + ms * 1000;
+    do {
+        while (g_main_context_iteration(nullptr, FALSE)) {}
+        g_usleep(500);
+    } while (g_get_monotonic_time() < deadline);
+}
+
+struct App {
+    GladeSearchpath gladeSearchPath;
+    std::unique_ptr<Control> control;
+    std::unique_ptr<MainWindow> window;
+
+    explicit App(GtkApplication* app) {
+        gladeSearchPath.addSearchDirectory(GET_UI_FOLDER);
+        gladeSearchPath.addSearchDirectory(Util::getExePath().parent_path() / "resources-templates");
+        control = std::make_unique<Control>(G_APPLICATION(app), &gladeSearchPath);
+        window = std::make_unique<MainWindow>(&gladeSearchPath, control.get(), app);
+        control->initWindow(window.get(), true);
+        window->populate(&gladeSearchPath);
+        window->show(nullptr);
+        control->openFileWithoutSavingTheCurrentDocument({}, false, -1, [](bool) {});
+        control->getScheduler()->start();
+        pump(100);
+    }
+    ~App() {
+        xournal()->clearSelection();
+        control->getScheduler()->stop();
+        window.reset();
+        control.reset();
+    }
+
+    XournalView* xournal() { return window->getXournal(); }
+    PageRef page() { return control->getDocument()->getPage(0); }
+
+    template <class T>
+    T* add(std::unique_ptr<T> e) {
+        T* res = e.get();
+        std::lock_guard lock(*control->getDocument());
+        page()->getSelectedLayer()->addElement(std::move(e));
+        return res;
+    }
+    Text* addText(double x, double y, const char* contents) {
+        auto t = std::make_unique<Text>();
+        t->setText(contents);
+        t->move(x, y);
+        return add(std::move(t));
+    }
+    Stroke* addBox(double x, double y) {
+        auto s = std::make_unique<Stroke>();
+        s->setWidth(6);
+        s->setPointVector({{x, y}, {x + 50, y}, {x + 50, y + 40}, {x, y + 40}, {x, y}});
+        return add(std::move(s));
+    }
+
+    void selectAndMove(const Element* e, double dx, double dy) {
+        auto s = SelectionFactory::createFromElementOnActiveLayer(control.get(), page(), xournal()->getViewFor(0), e);
+        xournal()->setSelection(s.release());
+        xournal()->getSelection()->moveSelection(dx, dy);
+    }
+
+    /// Click on the page with the text tool
+    TextEditor* editTextAt(double x, double y) {
+        control->getToolHandler()->selectTool(TOOL_TEXT);
+        PositionInputData pos{};
+        pos.x = x * xournal()->getZoom();
+        pos.y = y * xournal()->getZoom();
+        xournal()->getViewFor(0)->onButtonPressEvent(pos);
+        xournal()->getViewFor(0)->onButtonReleaseEvent(pos);
+        return xournal()->getTextEditor();
+    }
+
+    ToolCallResult call(const char* tool, const json& args = json::object()) {
+        auto res = executeMcpToolOnMainThread(control.get(), tool, args, true);
+        return res.finish ? res.finish() : res;
+    }
+    json read(const char* tool) {
+        const auto res = call(tool);
+        EXPECT_FALSE(res.isError) << res.content;
+        return json::parse(res.content[0]["text"].get<std::string>());
+    }
+    std::string image() {
+        const auto res = call("get_page_image");
+        EXPECT_FALSE(res.isError) << res.content;
+        return res.content[0]["data"];
+    }
+};
+
+auto messageOf(const ToolCallResult& res) -> std::string { return res.content[0]["text"]; }
+
+}  // namespace
+
+#define MCP_TEST(NAME)                                  \
+    class McpToolsTest_##NAME: public GtkTest {         \
+        void runTest(GtkApplication* gtkApp) override { \
+            App app(gtkApp);                            \
+            body(app);                                  \
+        }                                               \
+        void body(App& app);                            \
+    };                                                  \
+    TEST_F(McpToolsTest_##NAME, works) {}               \
+    void McpToolsTest_##NAME::body(App& app)
+
+MCP_TEST(selectedElementsAreSeenWhereTheyAre) {
+    app.addText(200, 300, "fixed");
+    const std::string without = app.image();
+    const Stroke* box = app.addBox(100, 100);
+    const std::string atOldPlace = app.image();
+
+    app.selectAndMove(box, 0, 0);
+    EXPECT_EQ(app.image(), atOldPlace);  // selecting changes nothing
+
+    app.xournal()->getSelection()->moveSelection(120, 200);
+    const std::string moved = app.image();
+    EXPECT_NE(moved, atOldPlace);
+    EXPECT_NE(moved, without);
+
+    const json info = app.read("get_document_info")["selection"];
+    EXPECT_EQ(info["count"], 1);
+    EXPECT_NEAR(info["bounds"]["x"].get<double>(), 217, 0.1);
+    EXPECT_NEAR(info["bounds"]["y"].get<double>(), 297, 0.1);
+    EXPECT_NEAR(info["bounds"]["width"].get<double>(), 56, 0.1);
+    const json selected = app.read("get_page_content")["selected_elements"];
+    EXPECT_NEAR(selected["strokes"]["items"][0]["bounds"]["x"].get<double>(), 217, 0.1);
+
+    // Asking has not changed anything, and dropping the selection gives the same picture
+    EXPECT_EQ(box->getPoint(0).x, 100);
+    app.xournal()->clearSelection();
+    EXPECT_NEAR(box->getPoint(0).x, 220, 1e-6);
+    EXPECT_EQ(app.image(), moved);
+}
+
+MCP_TEST(aNewTextIsSeenWhileItIsTyped) {
+    const std::string empty = app.image();
+    TextEditor* editor = app.editTextAt(100, 200);
+    ASSERT_TRUE(editor);
+    EXPECT_TRUE(app.read("get_page_content")["layers"][0]["texts"].empty());
+
+    gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), "typed", -1);
+    editor->pasteFromClipboard();
+    pump(200);
+
+    const json texts = app.read("get_page_content")["layers"][0]["texts"];
+    ASSERT_EQ(texts.size(), 1U);
+    EXPECT_EQ(texts[0]["text"], "typed");
+    EXPECT_EQ(texts[0]["being_edited"], true);
+    const std::string typed = app.image();
+    EXPECT_NE(typed, empty);
+
+    app.xournal()->endTextAllPages();
+    EXPECT_EQ(app.image(), typed);
+    EXPECT_FALSE(app.read("get_page_content")["layers"][0]["texts"][0].contains("being_edited"));
+    EXPECT_FALSE(app.call("add_page").isError);
+}
+
+MCP_TEST(anOldTextIsSeenAsItIsEdited) {
+    app.addText(100, 200, "page one");
+    TextEditor* editor = app.editTextAt(103, 205);
+    ASSERT_TRUE(editor);
+    editor->selectAtCursor(TextEditor::SelectType::ALL);
+    gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), "page two", -1);
+    editor->pasteFromClipboard();
+    pump(200);
+
+    const json texts = app.read("get_page_content")["layers"][0]["texts"];
+    ASSERT_EQ(texts.size(), 1U);
+    EXPECT_EQ(texts[0]["text"], "page two");
+    const std::string edited = app.image();
+    app.xournal()->endTextAllPages();
+    EXPECT_EQ(app.image(), edited);
+}
+
+MCP_TEST(linksAreListed) {
+    auto link = std::make_unique<Link>();
+    link->setText("site");
+    link->setUrl("https://example.org/a");
+    link->move(100, 150);
+    const Link* added = app.add(std::move(link));
+
+    const json content = app.read("get_page_content")["layers"][0]["links"];
+    ASSERT_EQ(content.size(), 1U);
+    EXPECT_EQ(content[0]["text"], "site");
+    EXPECT_EQ(content[0]["url"], "https://example.org/a");
+    EXPECT_NEAR(content[0]["x"].get<double>(), added->getBoundingBox().x, 1e-6);
+
+    app.selectAndMove(added, 0, 0);
+    EXPECT_EQ(app.read("get_document_info")["selection"]["types"]["link"], 1);
+    EXPECT_EQ(app.read("get_page_content")["selected_elements"]["links"].size(), 1U);
+}
+
+MCP_TEST(switchingEditsOffAppliesToRequestsThatHaveStarted) {
+    const std::string token = generateToken();
+    McpServer server(app.control.get());
+    ASSERT_TRUE(server.start(0, token, true)) << server.getLastError();
+
+    const std::string body =
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_text","arguments":{"page":1,"x":9,"y":9,"text":"a"}}})";
+    std::promise<void> switchedOff;
+    auto reply = std::async(std::launch::async, [&, port = server.getBoundPort()] {
+        GSocketClient* client = g_socket_client_new();
+        GSocketConnection* c = g_socket_client_connect_to_host(client, "127.0.0.1", port, nullptr, nullptr);
+        g_object_unref(client);
+        auto send = [&](const std::string& s) {
+            g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(c)), s.data(), s.size(), nullptr,
+                                      nullptr, nullptr);
+        };
+        send("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " + token +
+             "\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n");
+        switchedOff.get_future().wait();
+        send(body);
+        std::string res;
+        char buf[1024];
+        gssize n = 0;
+        while ((n = g_input_stream_read(g_io_stream_get_input_stream(G_IO_STREAM(c)), buf, sizeof(buf), nullptr,
+                                        nullptr)) > 0) {
+            res.append(buf, static_cast<size_t>(n));
+        }
+        g_object_unref(c);
+        return res;
+    });
+    pump(200);
+    server.updateRuntimeConfig(token, false);
+    switchedOff.set_value();
+    while (reply.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready) {
+        pump(5);
+    }
+    EXPECT_NE(reply.get().find(EDITS_DISABLED_ERROR), std::string::npos);
+    EXPECT_EQ(app.page()->getSelectedLayer()->getElementsView().size(), 0U);
+}

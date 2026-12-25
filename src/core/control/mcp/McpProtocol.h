@@ -30,6 +30,9 @@ constexpr size_t MAX_JSON_DEPTH = 64;
 struct ToolCallResult {
     bool isError = false;
     nlohmann::json content = nlohmann::json::array();
+    /// If set, the slow end of the work that needs neither the document nor GTK. The server calls it on the thread of
+    /// the connection and uses its result instead of this one.
+    std::function<ToolCallResult()> finish;
 
     static auto text(std::string message, bool error = false) -> ToolCallResult;
     static auto jsonText(const nlohmann::json& data) -> ToolCallResult;

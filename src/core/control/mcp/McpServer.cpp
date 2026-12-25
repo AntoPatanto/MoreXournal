@@ -551,7 +551,8 @@ void McpServer::handleRequest(const std::shared_ptr<SharedState>& state, GSocket
         g_source_attach(source, nullptr);
         g_source_unref(source);
 
-        return future.get();
+        ToolCallResult res = future.get();
+        return res.finish ? res.finish() : res;
     };
 
     McpDispatchOutcome outcome;
