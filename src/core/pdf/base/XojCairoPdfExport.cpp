@@ -76,7 +76,6 @@ void XojCairoPdfExport::populatePdfOutline() {
     if (tocModel == nullptr)
         return;
 
-    int idCounter = CAIRO_PDF_OUTLINE_ROOT;
     std::stack<std::pair<GtkTreeIter, int>> nodeStack;
 
     GtkTreeIter firstIter = {0};
@@ -85,11 +84,11 @@ void XojCairoPdfExport::populatePdfOutline() {
         return;
     }
 
-    nodeStack.push(std::make_pair(firstIter, idCounter));
+    nodeStack.push(std::make_pair(firstIter, CAIRO_PDF_OUTLINE_ROOT));
     while (!nodeStack.empty()) {
         auto [iter, parentId] = nodeStack.top();
         nodeStack.pop();
-        const int currentId = ++idCounter;
+        int childParentId = parentId;
         XojLinkDest* link = nullptr;
 
         gtk_tree_model_get(tocModel, &iter, DOCUMENT_LINKS_COLUMN_LINK, &link, -1);
@@ -104,18 +103,24 @@ void XojCairoPdfExport::populatePdfOutline() {
             }
             const auto linkAttr = linkAttrBuf.str();
             auto outlineFlags = dest->getExpand() ? CAIRO_PDF_OUTLINE_FLAG_OPEN : 0;
-            cairo_pdf_surface_add_outline(this->surface, parentId, link->dest->getName().data(), linkAttr.data(),
-                                          static_cast<cairo_pdf_outline_flags_t>(outlineFlags));
+            const int addedId = cairo_pdf_surface_add_outline(this->surface, parentId, link->dest->getName().data(),
+                                                              linkAttr.data(),
+                                                              static_cast<cairo_pdf_outline_flags_t>(outlineFlags));
+            if (addedId != 0) {
+                childParentId = addedId;
+            }
         }
         g_object_unref(link);
 
-        GtkTreeIter childIter;
-        if (gtk_tree_model_iter_children(tocModel, &childIter, &iter)) {
-            nodeStack.push(std::make_pair(childIter, currentId));
+        // Push next sibling first so children are visited immediately after their parent in document order.
+        GtkTreeIter nextIter = iter;
+        if (gtk_tree_model_iter_next(tocModel, &nextIter)) {
+            nodeStack.push(std::make_pair(nextIter, parentId));
         }
 
-        if (gtk_tree_model_iter_next(tocModel, &iter)) {
-            nodeStack.push(std::make_pair(iter, parentId));
+        GtkTreeIter childIter;
+        if (gtk_tree_model_iter_children(tocModel, &childIter, &iter)) {
+            nodeStack.push(std::make_pair(childIter, childParentId));
         }
     }
 }
