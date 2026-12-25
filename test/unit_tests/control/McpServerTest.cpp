@@ -33,6 +33,7 @@
 
 #include "control/Control.h"
 #include "control/mcp/McpHttp.h"
+#include "control/mcp/McpProof.h"
 #include "control/mcp/McpProtocol.h"
 #include "control/mcp/McpServer.h"
 #include "control/mcp/McpToken.h"
@@ -145,10 +146,50 @@ public:
     GSocketConnection* connection = nullptr;
 };
 
+/// A program that listens on a port and is not MoreXournal. Runs the handler for one connection.
+class FakeServer {
+public:
+    explicit FakeServer(std::function<void(GSocketConnection*)> handler): listener(g_socket_listener_new()) {
+        port = g_socket_listener_add_any_inet_port(listener, nullptr, nullptr);
+        thread = std::thread([this, handler = std::move(handler)] {
+            GMainContext* context = g_main_context_new();
+            g_main_context_push_thread_default(context);
+            if (GSocketConnection* c = g_socket_listener_accept(listener, nullptr, cancellable, nullptr)) {
+                handler(c);
+                g_object_unref(c);
+            }
+            g_main_context_pop_thread_default(context);
+            g_main_context_unref(context);
+        });
+    }
+    FakeServer(const FakeServer&) = delete;
+    FakeServer& operator=(const FakeServer&) = delete;
+    ~FakeServer() {
+        g_cancellable_cancel(cancellable);
+        thread.join();
+        g_object_unref(listener);
+        g_object_unref(cancellable);
+    }
+
+    uint16_t port = 0;
+
+private:
+    GSocketListener* listener;
+    GCancellable* cancellable = g_cancellable_new();
+    std::thread thread;
+};
+
 auto readSome(GSocketConnection* c) -> std::string {
     char buf[4096];
     const gssize n = readUntilDeadline(c, buf, sizeof(buf), std::chrono::steady_clock::now() + std::chrono::seconds(5));
     return n > 0 ? std::string(buf, static_cast<size_t>(n)) : std::string();
+}
+
+auto askForProof(uint16_t port, const std::string& token, std::chrono::milliseconds timeout) -> ServerProof {
+    return pumpUntilReady(std::async(std::launch::async, [=] {
+        RawClient client(port);
+        return requestServerProof(client.connection, port, token, timeout);
+    }));
 }
 
 auto deeplyNested(const std::string& before, const std::string& after) -> std::string {
@@ -1012,3 +1053,200 @@ TEST(McpServerLiveTest, toolsNeverRunOnAWorkerThread) {
     server.stop();
     EXPECT_EQ(reply.get().find("No document"), std::string::npos);
 }
+
+TEST(McpProofTest, theServerProvesThatItKnowsTheToken) {
+    const std::string token = generateToken();
+    McpServer server([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
+    ASSERT_TRUE(server.start(0, token, false)) << server.getLastError();
+    const uint16_t port = server.getBoundPort();
+
+    EXPECT_EQ(askForProof(port, generateToken(), std::chrono::seconds(5)), ServerProof::WRONG);
+
+    // The request follows on the same connection
+    RawClient client(port);
+    ASSERT_TRUE(client.connection);
+    EXPECT_EQ(pumpUntilReady(std::async(
+                      std::launch::async,
+                      [&] { return requestServerProof(client.connection, port, token, std::chrono::seconds(5)); })),
+              ServerProof::PROVEN);
+    ASSERT_TRUE(client.send(makeRawPost("/mcp", R"({"jsonrpc":"2.0","id":1,"method":"ping"})",
+                                        "Authorization: Bearer " + token + "\r\n")));
+    EXPECT_EQ(extractHttpStatus(client.readAll()), 200);
+
+    // A proof does not replace the token, and web pages can't ask for one
+    const std::string ask =
+            "GET /mcp/identity HTTP/1.1\r\nHost: 127.0.0.1\r\nMoreXournal-Challenge: " + std::string(64, 'a') + "\r\n";
+    const std::string twice =
+            sendRawHttp(port, ask + "\r\n" + makeRawPost("/mcp", R"({"jsonrpc":"2.0","id":1,"method":"ping"})"));
+    EXPECT_EQ(extractHttpStatus(twice), 200);
+    EXPECT_NE(twice.find("401 Unauthorized"), std::string::npos);
+    EXPECT_EQ(extractHttpStatus(sendRawHttp(port, ask + "Origin: https://evil.example\r\n\r\n")), 403);
+    EXPECT_EQ(extractHttpStatus(sendRawHttp(port, "GET /mcp/identity HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")), 400);
+}
+
+TEST(McpProofTest, otherProgramsOnThePortCannotProveAnything) {
+    const std::string token = generateToken();
+    {
+        FakeServer silent([](GSocketConnection* c) {
+            readSome(c);
+            readSome(c);  // returns when the client gives up
+        });
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_EQ(askForProof(silent.port, token, std::chrono::milliseconds(500)), ServerProof::NO_ANSWER);
+        EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(3));
+    }
+    {
+        FakeServer liar([](GSocketConnection* c) {
+            readSome(c);
+            const std::string answer = "HTTP/1.1 200 OK\r\nMoreXournal-Proof: " + std::string(64, '0') + "\r\n\r\n";
+            g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(c)), answer.data(), answer.size(),
+                                      nullptr, nullptr, nullptr);
+        });
+        EXPECT_EQ(askForProof(liar.port, token, std::chrono::seconds(5)), ServerProof::WRONG);
+    }
+}
+
+TEST(McpProofTest, aProofFromAnotherConnectionIsWrong) {
+    const std::string token = generateToken();
+    McpServer server([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
+    ASSERT_TRUE(server.start(0, token, false)) << server.getLastError();
+
+    // Somebody was on the port first and asks the real server for the answer
+    std::string relayed;
+    {
+        FakeServer relay([&](GSocketConnection* c) {
+            RawClient upstream(server.getBoundPort());
+            upstream.send(readSome(c));
+            relayed = readSome(upstream.connection);
+            g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(c)), relayed.data(), relayed.size(),
+                                      nullptr, nullptr, nullptr);
+        });
+        EXPECT_EQ(askForProof(relay.port, token, std::chrono::seconds(5)), ServerProof::WRONG);
+    }
+    EXPECT_NE(relayed.find("morexournal-proof"), std::string::npos);
+}
+
+#ifndef _WIN32  // GSubprocess needs a helper program there that may be missing in a test environment
+namespace {
+
+/// Send the lines to a new bridge and return its answers
+auto runBridge(uint16_t port, const std::string& token, const std::string& input) -> std::vector<nlohmann::json> {
+    const std::string portStr = std::to_string(port);
+    GSubprocessLauncher* launcher = g_subprocess_launcher_new(static_cast<GSubprocessFlags>(
+            G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE));
+    g_subprocess_launcher_setenv(launcher, "MOREXOURNAL_MCP_TOKEN", token.c_str(), TRUE);
+    GSubprocess* process =
+            g_subprocess_launcher_spawn(launcher, nullptr, MCP_BRIDGE_PATH, "--port", portStr.c_str(), nullptr);
+    g_object_unref(launcher);
+    if (!process) {
+        ADD_FAILURE() << "Can't start " << MCP_BRIDGE_PATH;
+        return {};
+    }
+    GBytes* out = pumpUntilReady(std::async(std::launch::async, [&] {
+        GBytes* in = g_bytes_new(input.data(), input.size());
+        GBytes* res = nullptr;
+        g_subprocess_communicate(process, in, nullptr, &res, nullptr, nullptr);
+        g_bytes_unref(in);
+        return res;
+    }));
+    EXPECT_TRUE(g_subprocess_get_if_exited(process) && g_subprocess_get_exit_status(process) == 0);
+    g_object_unref(process);
+
+    std::vector<nlohmann::json> answers;
+    if (out) {
+        std::istringstream lines(
+                std::string(static_cast<const char*>(g_bytes_get_data(out, nullptr)), g_bytes_get_size(out)));
+        for (std::string line; std::getline(lines, line);) {
+            answers.push_back(nlohmann::json::parse(line));
+        }
+        g_bytes_unref(out);
+    }
+    return answers;
+}
+
+auto unusedPort() -> uint16_t {
+    GSocketListener* listener = g_socket_listener_new();
+    const uint16_t port = g_socket_listener_add_any_inet_port(listener, nullptr, nullptr);
+    g_socket_listener_close(listener);
+    g_object_unref(listener);
+    return port;
+}
+
+}  // namespace
+
+TEST(McpBridgeTest, answersWhileTheApplicationIsClosed) {
+    const auto answers =
+            runBridge(unusedPort(), generateToken(),
+                      R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"ping"}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_document_info"}}
+)");
+    ASSERT_EQ(answers.size(), 4U);
+    EXPECT_EQ(answers[0]["result"]["protocolVersion"], "2025-06-18");
+    EXPECT_EQ(answers[1]["result"]["tools"], buildToolListJson());
+    EXPECT_EQ(answers[2]["id"], 3);
+    EXPECT_TRUE(answers[2].contains("result"));
+    EXPECT_EQ(answers[3]["id"], 4);
+    EXPECT_EQ(answers[3]["error"]["code"], -32000);
+}
+
+TEST(McpBridgeTest, survivesHostileMessages) {
+    const auto answers = runBridge(unusedPort(), generateToken(),
+                                   "{\"id\":1,\"x\":1e999}\n{\"x\":1e999}\n" + deeplyNested("{\"id\":2,\"x\":", "}\n") +
+                                           deeplyNested("{\"x\":", "}\n") + "{\"x\":\"" + std::string(9 << 20, 'a') +
+                                           "\",\"id\":3}\n{\"x\":\"" + std::string(9 << 20, 'a') +
+                                           "\"}\nnot json\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}\n");
+    ASSERT_EQ(answers.size(), 5U);
+    EXPECT_EQ(answers[0]["id"], 1);
+    EXPECT_EQ(answers[0]["error"]["code"], -32700);
+    EXPECT_EQ(answers[1]["id"], 2);
+    EXPECT_EQ(answers[1]["error"]["code"], -32600);
+    EXPECT_EQ(answers[2]["id"], 3);
+    EXPECT_EQ(answers[2]["error"]["code"], -32600);
+    EXPECT_EQ(answers[3]["id"], nullptr);
+    EXPECT_EQ(answers[3]["error"]["code"], -32700);
+    EXPECT_EQ(answers[4]["id"], 4);
+}
+
+TEST(McpBridgeTest, forwardsToTheApplicationOnly) {
+    const std::string token = generateToken();
+    const std::string call =
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_document_info","arguments":{}}})"
+            "\n";
+
+    McpServer server([](const std::string& name, const nlohmann::json&) { return ToolCallResult::text("ran " + name); },
+                     "1");
+    ASSERT_TRUE(server.start(0, token, false)) << server.getLastError();
+    const std::string future =
+            R"({"jsonrpc":"2.0","id":8,"method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01"}}})"
+            "\n"
+            R"({"jsonrpc":"2.0","method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01"}}})"
+            "\n";
+    auto answers = runBridge(server.getBoundPort(), token, call + future);
+    ASSERT_EQ(answers.size(), 2U);
+    EXPECT_EQ(answers[0]["result"]["content"][0]["text"], "ran get_document_info");
+    EXPECT_EQ(answers[1]["id"], 8);
+    EXPECT_EQ(answers[1]["error"]["code"], -32600);
+
+    // Something else on the port
+    std::string received;
+    {
+        FakeServer thief([&](GSocketConnection* c) {
+            received = readSome(c);
+            const std::string answer = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+            g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(c)), answer.data(), answer.size(),
+                                      nullptr, nullptr, nullptr);
+            received += readSome(c);
+        });
+        answers = runBridge(thief.port, token, call);
+    }
+    ASSERT_EQ(answers.size(), 1U);
+    EXPECT_EQ(answers[0]["id"], 1);
+    EXPECT_EQ(answers[0]["error"]["code"], -32001);
+    EXPECT_FALSE(received.empty());
+    EXPECT_EQ(received.find(token), std::string::npos);
+    EXPECT_EQ(received.find("get_document_info"), std::string::npos);
+}
+#endif

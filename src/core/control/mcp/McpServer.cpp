@@ -13,6 +13,7 @@
 
 #include "control/Control.h"
 #include "control/mcp/McpHttp.h"
+#include "control/mcp/McpProof.h"
 #include "control/mcp/McpToken.h"
 #include "control/mcp/McpTools.h"
 #include "control/settings/Settings.h"
@@ -439,6 +440,19 @@ void McpServer::handleRequest(const std::shared_ptr<SharedState>& state, GSocket
 
     if (!readHeaders()) {
         return;
+    }
+
+    if (parsed.request.path == IDENTITY_PATH) {
+        // The client wants to know who we are before it sends the token. The real request follows on this connection.
+        const HttpResponse proof = answerIdentityRequest(connection, parsed.request, state->currentToken());
+        writeHttpResponseToStream(out, cancellable, proof);
+        if (!proof.keepAlive) {
+            return;
+        }
+        raw.erase(0, parsed.headerEndOffset);
+        if (!readHeaders()) {
+            return;
+        }
     }
 
     HttpRequest req = std::move(parsed.request);

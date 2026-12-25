@@ -17,6 +17,13 @@ constexpr std::string_view TOKEN_PREFIX = "mx_";
 constexpr size_t TOKEN_RANDOM_BYTES = 32;
 constexpr size_t TOKEN_LENGTH = TOKEN_PREFIX.size() + TOKEN_RANDOM_BYTES * 2;
 
+/// 32 random bytes as 64 lowercase hex chars.
+/// Throws std::runtime_error if the OS CSPRNG fails.
+auto generateRandomHex() -> std::string;
+
+/// Whether s has the format of generateRandomHex().
+auto isRandomHex(std::string_view s) -> bool;
+
 /// Generate a new bearer token ("mx_" + 64 lowercase hex chars from 32 CSPRNG bytes).
 /// Throws std::runtime_error if the OS CSPRNG fails.
 auto generateToken() -> std::string;

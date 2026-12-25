@@ -367,7 +367,7 @@ auto makeJsonErrorResponse(int status, std::string_view reason, std::string_view
     return resp;
 }
 
-auto validateHttpRequest(const HttpRequest& req, std::string_view expectedToken) -> std::optional<HttpResponse> {
+auto validateLocalCaller(const HttpRequest& req) -> std::optional<HttpResponse> {
     if (auto host = req.header("host"); host.has_value()) {
         if (!isAllowedHost(*host)) {
             return makeJsonErrorResponse(403, "Forbidden", "Forbidden Host header");
@@ -380,6 +380,13 @@ auto validateHttpRequest(const HttpRequest& req, std::string_view expectedToken)
         if (!isAllowedOrigin(*origin)) {
             return makeJsonErrorResponse(403, "Forbidden", "Forbidden Origin header");
         }
+    }
+    return std::nullopt;
+}
+
+auto validateHttpRequest(const HttpRequest& req, std::string_view expectedToken) -> std::optional<HttpResponse> {
+    if (auto err = validateLocalCaller(req); err.has_value()) {
+        return err;
     }
 
     auto auth = req.header("authorization");
@@ -408,7 +415,7 @@ auto serializeHttpResponse(const HttpResponse& resp) -> std::string {
     }
     out << "Content-Length: " << resp.body.size() << "\r\n";
     out << "Cache-Control: no-store\r\n";
-    out << "Connection: close\r\n";
+    out << "Connection: " << (resp.keepAlive ? "keep-alive" : "close") << "\r\n";
     for (const auto& [k, v]: resp.extraHeaders) {
         out << k << ": " << v << "\r\n";
     }

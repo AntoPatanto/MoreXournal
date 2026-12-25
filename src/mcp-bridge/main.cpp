@@ -6,9 +6,8 @@
  * @license GNU GPLv2 or later
  */
 
-#include <algorithm>
-#include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -21,9 +20,16 @@
 #include <gio/gio.h>
 #include <nlohmann/json.hpp>
 
+#include "control/mcp/McpHttp.h"
+#include "control/mcp/McpProof.h"
+#include "control/mcp/McpProtocol.h"
+
 #include "config.h"
 
 namespace {
+
+using xoj::mcp::ServerProof;
+using xoj::mcp::toLowerAscii;
 
 constexpr uint16_t DEFAULT_PORT = 47615;
 constexpr unsigned int IO_TIMEOUT_SECONDS = 30;
@@ -35,15 +41,6 @@ constexpr const char* RESPONSE_TOO_LARGE_MSG =
 
 auto hasCrLf(std::string_view s) -> bool {
     return s.find('\r') != std::string_view::npos || s.find('\n') != std::string_view::npos;
-}
-
-auto toLowerAscii(std::string_view s) -> std::string {
-    std::string out;
-    out.reserve(s.size());
-    for (unsigned char c: s) {
-        out.push_back(static_cast<char>(std::tolower(c)));
-    }
-    return out;
 }
 
 auto trimAscii(std::string_view sv) -> std::string_view {
@@ -58,6 +55,7 @@ auto trimAscii(std::string_view sv) -> std::string_view {
 
 struct BridgeHttpResponse {
     bool connected = false;
+    bool wrongProof = false;  ///< Something else than MoreXournal with our token has answered. It didn't get the token.
     int status = 0;
     std::map<std::string, std::string> headers;
     std::string body;
@@ -92,6 +90,15 @@ auto postJsonToServer(uint16_t port, const std::string& token, const std::string
     }
 
     res.connected = true;
+
+    // Any program can listen on the port while MoreXournal is closed, so don't send the token to just anybody
+    const auto proof = xoj::mcp::requestServerProof(conn, port, token, std::chrono::seconds(IO_TIMEOUT_SECONDS));
+    if (proof != ServerProof::PROVEN) {
+        res.wrongProof = proof == ServerProof::WRONG;
+        res.errorDetail = "MoreXournal did not answer";
+        g_object_unref(conn);
+        return res;
+    }
 
     std::ostringstream req;
     req.imbue(std::locale::classic());
@@ -207,6 +214,17 @@ void writeJsonRpcError(const nlohmann::json& id, int code, std::string_view mess
     writeJsonLine({{"jsonrpc", "2.0"}, {"id", id}, {"error", {{"code", code}, {"message", message}}}});
 }
 
+/// The answer to a request that needs no open document, or an empty string. Assistants often start the bridge before
+/// the user opens MoreXournal, and give up on it for good if initialize fails.
+auto answerWithoutApp(const std::string& method, const std::string& line) -> std::string {
+    if (method != "initialize" && method != "ping" && method != "tools/list" && method != "server/discover") {
+        return {};
+    }
+    xoj::mcp::HttpRequest req;
+    req.body = line;
+    return xoj::mcp::dispatchMcpRequest(req, nullptr, PROJECT_VERSION).response.body;
+}
+
 void printUsage(const char* prog) {
     std::cerr << "Usage: " << prog << " [--port <port>] [--token <token>]\n"
               << "Bridges MCP stdio JSON-RPC to MoreXournal's local HTTP server on 127.0.0.1.\n"
@@ -264,22 +282,28 @@ int main(int argc, char* argv[]) {
         if (trimAscii(line).empty()) {
             continue;
         }
+        // Answers have the id of the request, or the assistant can't match them. Notifications get no answer.
         if (line.size() > MAX_LINE_BYTES) {
-            writeJsonRpcError(nullptr, -32600, "Message exceeds 8 MiB limit");
+            std::cerr << "morexournal-mcp: message exceeds 8 MiB limit\n";
+            if (const auto longId = xoj::mcp::findRequestId(line); longId.has_value()) {
+                writeJsonRpcError(*longId, -32600, "Message exceeds 8 MiB limit");
+            }
             continue;
         }
 
-        nlohmann::json msg;
-        try {
-            msg = nlohmann::json::parse(line);
-        } catch (const nlohmann::json::parse_error&) {
-            writeJsonRpcError(nullptr, -32700, "Parse error");
+        const xoj::mcp::ParsedMessage parsed = xoj::mcp::parseMessage(line);
+        const bool hasId = parsed.id.has_value();
+        const nlohmann::json id = parsed.id.value_or(nullptr);
+        if (parsed.errorCode != 0) {
+            std::cerr << "morexournal-mcp: " << parsed.errorMessage << "\n";
+            if (hasId || parsed.malformed) {
+                writeJsonRpcError(id, parsed.errorCode, parsed.errorMessage);
+            }
             continue;
         }
 
+        const nlohmann::json& msg = parsed.value;
         const bool isObject = msg.is_object();
-        const bool hasId = isObject && msg.contains("id");
-        const nlohmann::json id = hasId ? msg["id"] : nlohmann::json(nullptr);
         const std::string method = (isObject && msg.contains("method") && msg["method"].is_string()) ?
                                            msg["method"].get<std::string>() :
                                            std::string();
@@ -300,7 +324,24 @@ int main(int argc, char* argv[]) {
         }
 
         BridgeHttpResponse resp = postJsonToServer(port, token, line, requestProto, method, mcpName);
-        if (!resp.connected) {
+        if (resp.wrongProof) {
+            std::cerr << "morexournal-mcp: the program on 127.0.0.1:" << port
+                      << " does not know the access token, so it was not sent\n";
+            if (hasId) {
+                writeJsonRpcError(id, -32001,
+                                  "Authentication failed. Copy the current token from MoreXournal Preferences > AI "
+                                  "assistants. If that does not help, another program is using port " +
+                                          std::to_string(port) + ".");
+            }
+            continue;
+        }
+        if (resp.status == 0 && hasId) {
+            if (std::string answer = answerWithoutApp(method, line); !answer.empty()) {
+                resp.status = 200;
+                resp.body = std::move(answer);
+            }
+        }
+        if (!resp.connected && resp.status == 0) {
             std::cerr << "morexournal-mcp: unable to reach 127.0.0.1:" << port << "\n";
             if (hasId) {
                 writeJsonRpcError(id, -32000, NOT_RUNNING_MSG);
@@ -340,7 +381,12 @@ int main(int argc, char* argv[]) {
                 negotiatedProtocolVersion = respJson["result"]["protocolVersion"].get<std::string>();
             }
             if (respJson.is_object() && respJson.contains("jsonrpc")) {
-                writeJsonLine(respJson);
+                if (hasId) {
+                    if (respJson.contains("id") && respJson["id"].is_null()) {
+                        respJson["id"] = id;
+                    }
+                    writeJsonLine(respJson);
+                }
             } else if (hasId) {
                 std::string msgText = "MoreXournal MCP server returned HTTP " + std::to_string(resp.status);
                 if (respJson.is_object() && respJson.contains("error") && respJson["error"].is_string()) {
@@ -348,7 +394,7 @@ int main(int argc, char* argv[]) {
                 }
                 writeJsonRpcError(id, -32000, msgText);
             }
-        } catch (const nlohmann::json::parse_error&) {
+        } catch (const nlohmann::json::exception&) {
             std::cerr << "morexournal-mcp: invalid JSON response (HTTP " << resp.status << ")\n";
             if (hasId) {
                 writeJsonRpcError(id, -32000,

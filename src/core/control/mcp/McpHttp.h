@@ -48,6 +48,8 @@ struct HttpResponse {
     std::string contentType;
     std::string body;
     std::map<std::string, std::string> extraHeaders;
+    /// Announce that the client can send another request on the same connection
+    bool keepAlive = false;
 };
 
 struct HttpHeaderParseResult {
@@ -74,6 +76,9 @@ auto isAllowedOrigin(std::string_view origin) -> bool;
 
 /// Validate the Authorization header ("Bearer <token>") using constant-time comparison.
 auto isAuthorizedBearer(std::string_view authHeader, std::string_view expectedToken) -> bool;
+
+/// Run the Host and Origin checks, which keep web pages out. Returns std::nullopt if the request passes.
+auto validateLocalCaller(const HttpRequest& req) -> std::optional<HttpResponse>;
 
 /// Run Host, Origin, Authorization, path, and method checks on a parsed request.
 /// Returns std::nullopt if the request is allowed to proceed to JSON-RPC handling, or an error HttpResponse otherwise.
