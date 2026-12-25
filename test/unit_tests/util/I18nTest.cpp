@@ -79,3 +79,9 @@ TEST(UtilI18n, test64bit) {
     string msg = FS(FORMAT_STR("{1} and {2}") % 1234567890123456789U % -1234567890123456789);
     EXPECT_EQ(std::string("1234567890123456789 and -1234567890123456789"), msg);
 }
+
+TEST(UtilI18n, testChar) {
+    char c = 'x';
+    string msg = FS(FORMAT_STR("read '{1}' and '{2}'") % c % '!');
+    EXPECT_EQ(std::string("read 'x' and '!'"), msg);
+}

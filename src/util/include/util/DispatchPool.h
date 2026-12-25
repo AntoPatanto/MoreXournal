@@ -53,10 +53,10 @@ public:
      * (or at the very least remove any reference to the dispatcher in the listener v)
      */
     template <typename... Args>
-    void dispatchAndClear(Args&&... args) const {
-        // We cannot iterate on the this->pool: the listener's deletion would trigger calls to DispatchPool::remove()
+    void dispatchAndClear(Args&&... args) {
+        // We cannot iterate on this->pool: the listener's deletion would trigger calls to DispatchPool::remove()
         // leading to possible segfaults.
-        auto p = std::move(this->pool);
+        auto p = std::exchange(this->pool, {});
         for (auto* v: p) {
             v->deleteOn(std::forward<Args>(args)...);
         }
