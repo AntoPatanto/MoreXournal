@@ -1853,6 +1853,7 @@ void Control::fileLoaded(int scrollToPage) {
     auto filepath = this->doc->getEvMetadataFilename();
     this->doc->unlock_shared();
 
+    bool metadataScheduled = false;
     if (!filepath.empty()) {
         auto md = MetadataManager::getForFile(filepath);
         if (md) {
@@ -1860,6 +1861,7 @@ void Control::fileLoaded(int scrollToPage) {
                 md->page = scrollToPage;
             }
             loadMetadata(*md);
+            metadataScheduled = true;
         }
         RecentManager::addRecentFileFilename(filepath);
 
@@ -1871,6 +1873,11 @@ void Control::fileLoaded(int scrollToPage) {
     } else {
         zoom->updateZoomFitValue();
         zoom->setZoomFitMode(true);
+    }
+
+    if (!metadataScheduled && scrollToPage >= 0) {
+        // Defer scrolling until GTK finishes laying out the new document pages, matching loadMetadata().
+        Util::execInUiThread([this, page = as_unsigned(scrollToPage)]() { this->scrollHandler->scrollToPage(page); });
     }
 
     updateWindowTitle();
