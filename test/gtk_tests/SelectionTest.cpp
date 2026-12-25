@@ -731,6 +731,19 @@ SELECTION_TEST(theEraserTipErasesAShapeThatWasJustDrawn, 1) {
     app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_DEFAULT);
 }
 
+SELECTION_TEST(shiftClickOnAnotherPageStartsANewSelection, 2) {
+    const Stroke* first = app.addRect(0, 100, 600);
+    const Stroke* second = app.addRect(1, 100, 60);
+    app.control->selectTool(TOOL_SELECT_OBJECT);
+    app.select(0, first);
+    Pen(app).stroke(INPUT_DEVICE_PEN, 1, {100, 80}, {100, 80}, GDK_SHIFT_MASK);
+    ASSERT_TRUE(app.sel());
+    EXPECT_EQ(app.sel()->getElementsView().clone(), std::vector<const Element*>{second});
+    app.deselect();
+    EXPECT_EQ(app.elements(0), Elements{first});
+    EXPECT_EQ(app.elements(1), Elements{second});
+}
+
 SELECTION_TEST(aDotCanBeSelected, 1) {
     const Stroke* dot = app.addStroke(0, {{200, 200}, {200, 200}});
     app.control->selectTool(TOOL_SELECT_OBJECT);
