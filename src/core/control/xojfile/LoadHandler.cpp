@@ -824,6 +824,13 @@ auto LoadHandler::getAbsoluteFilepath(const fs::path& filename, bool attach) con
             // The path is relative to the .xopp file's location
             this->doc->setPathStorageMode(Util::PathStorageMode::AS_RELATIVE_PATH);
             absolutePath = fs::path{this->xournalFilepath}.remove_filename() / filename;
+            std::error_code ec;
+            if (!fs::exists(absolutePath, ec)) {
+                auto normalized = absolutePath.lexically_normal();
+                if (fs::exists(normalized, ec)) {
+                    absolutePath = std::move(normalized);
+                }
+            }
         } else {
             this->doc->setPathStorageMode(Util::PathStorageMode::AS_ABSOLUTE_PATH);
             absolutePath = filename;

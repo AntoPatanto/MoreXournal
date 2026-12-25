@@ -465,6 +465,15 @@ auto Util::normalizeAssetPath(const fs::path& asset, const fs::path& base, PathS
     try {
         if (mode == PathStorageMode::AS_RELATIVE_PATH) {
             fs::path basenormal = base.empty() ? fs::current_path() : fs::absolute(base).lexically_normal();
+            fs::path baseCanonical = fs::weakly_canonical(basenormal);
+            if (baseCanonical != basenormal) {
+                // If the note's folder goes through a symlink, ".." in a lexical path crosses the symlink target on
+                // load.
+                return fs::weakly_canonical(asset)
+                        .lexically_proximate(baseCanonical)
+                        .lexically_normal()
+                        .generic_u8string();
+            }
             return fs::absolute(asset).lexically_proximate(basenormal).lexically_normal().generic_u8string();
         } else {
             xoj_assert(mode == PathStorageMode::AS_ABSOLUTE_PATH);
