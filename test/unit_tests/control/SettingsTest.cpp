@@ -711,3 +711,64 @@ TEST(ConfigMigrationTest, resetsMissingOrXournalppLatexTemplatePath) {
 
     fs::remove_all(baseDir, ec);
 }
+
+TEST(SettingsTest, testTabWidthDoesNotSaveOrResetLaterSettingsDuringLoad) {
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_tabWidthLoad.xml"};
+    const std::string xml = R"(<?xml version="1.0" encoding="UTF-8"?>
+<settings>
+  <property name="uiLayoutVersion" value="3"/>
+  <property name="useSpacesForTab" value="true"/>
+  <property name="numberOfSpacesForTab" value="2"/>
+  <property name="laserPointerFadeOutTime" value="1500"/>
+  <property name="mcpEnabled" value="true"/>
+  <property name="mcpAllowEdits" value="true"/>
+  <property name="mcpPort" value="47999"/>
+  <property name="stabilizerBuffersize" value="40"/>
+  <property name="latexSettings.genCmd" value="lualatex {}"/>
+  <property name="font" font="Serif" size="17"/>
+</settings>
+)";
+    {
+        std::ofstream out(tmp.path, std::ios::binary);
+        out << xml;
+    }
+
+    Settings loaded(tmp.path);
+    ASSERT_TRUE(loaded.load());
+    EXPECT_TRUE(loaded.getUseSpacesAsTab());
+    EXPECT_EQ(loaded.getNumberOfSpacesForTab(), 2U);
+    EXPECT_EQ(loaded.getLaserPointerFadeOutTime(), 1500U);
+    EXPECT_TRUE(loaded.isMcpEnabled());
+    EXPECT_TRUE(loaded.isMcpAllowEdits());
+    EXPECT_EQ(loaded.getMcpPort(), 47999);
+    EXPECT_EQ(loaded.getStabilizerBuffersize(), 40U);
+    EXPECT_EQ(loaded.latexSettings.genCmd, "lualatex {}");
+    EXPECT_EQ(loaded.getFont().getName(), "Serif");
+    EXPECT_DOUBLE_EQ(loaded.getFont().getSize(), 17.0);
+
+    // Loading must not rewrite or truncate the file on disk
+    std::ifstream in(tmp.path, std::ios::binary);
+    const std::string afterLoad((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(afterLoad, xml);
+}
+
+TEST(SettingsTest, testLegacyVerticalSpaceAmountMigration) {
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_legacySpaceAmounts.xml"};
+    {
+        std::ofstream out(tmp.path, std::ios::binary);
+        out << R"(<?xml version="1.0" encoding="UTF-8"?>
+<settings>
+  <property name="uiLayoutVersion" value="3"/>
+  <property name="addHorizontalSpaceAmount" value="111"/>
+  <property name="addVerticalSpaceAmount" value="222"/>
+</settings>
+)";
+    }
+
+    Settings loaded(tmp.path);
+    ASSERT_TRUE(loaded.load());
+    EXPECT_EQ(loaded.getAddHorizontalSpaceAmountLeft(), 111);
+    EXPECT_EQ(loaded.getAddHorizontalSpaceAmountRight(), 111);
+    EXPECT_EQ(loaded.getAddVerticalSpaceAmountAbove(), 222);
+    EXPECT_EQ(loaded.getAddVerticalSpaceAmountBelow(), 222);
+}
