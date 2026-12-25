@@ -769,6 +769,9 @@ void Control::movePageTowardsBeginning() {
         return;
     }
 
+    // Moving the page destroys its view, which the selection and the text editor point to
+    clearSelectionEndText();
+
     auto lock = std::unique_lock(*this->doc);
     PageRef page = this->doc->getPage(currentPageNo);
     PageRef otherPage = doc->getPage(currentPageNo - 1);
@@ -799,6 +802,9 @@ void Control::movePageTowardsEnd() {
         g_warning("Control::movePageTowardsEnd() called with current page selected");
         return;
     }
+
+    // Moving the page destroys its view, which the selection and the text editor point to
+    clearSelectionEndText();
 
     auto lock = std::unique_lock(*this->doc);
     auto nbPage = this->doc->getPageCount();
