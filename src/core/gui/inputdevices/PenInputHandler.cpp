@@ -442,6 +442,10 @@ auto PenInputHandler::actionMotion(InputEvent const& event) -> bool {
         return result;
     }
 
+    if (this->sequenceStartPage) {
+        this->sequenceStartPage->onPointerOutsidePage();
+    }
+
     this->updateLastEvent(event);  // Update the last position of the input device
     return false;
 }

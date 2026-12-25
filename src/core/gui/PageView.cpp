@@ -611,6 +611,12 @@ auto XojPageView::onMotionNotifyEvent(const PositionInputData& pos) -> bool {
     return false;
 }
 
+void XojPageView::onPointerOutsidePage() {
+    if (this->inputHandler) {
+        this->inputHandler->onPointerOutsidePage();
+    }
+}
+
 void XojPageView::onSequenceCancelEvent(DeviceId deviceId) {
     if (currentSequenceDeviceId != deviceId) {
         // This motion event is not from the device which started the sequence: reject it

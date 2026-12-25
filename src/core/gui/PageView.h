@@ -174,6 +174,7 @@ public:  // event handler
     bool onButtonDoublePressEvent(const PositionInputData& pos);
     bool onButtonTriplePressEvent(const PositionInputData& pos);
     bool onMotionNotifyEvent(const PositionInputData& pos);
+    void onPointerOutsidePage();
     void onSequenceCancelEvent(DeviceId id);
     void onTapEvent(const PositionInputData& pos);
 
