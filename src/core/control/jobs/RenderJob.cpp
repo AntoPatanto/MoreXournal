@@ -7,21 +7,23 @@
 
 #include <cairo.h>  // for cairo_create, cairo_destroy, cairo_...
 
-#include "control/Control.h"          // for Control
-#include "control/ToolEnums.h"        // for TOOL_PLAY_OBJECT
-#include "control/ToolHandler.h"      // for ToolHandler
-#include "control/jobs/Job.h"         // for JOB_TYPE_RENDER, JobType
-#include "gui/PageView.h"             // for XojPageView
-#include "gui/XournalView.h"          // for XournalView
-#include "model/Document.h"           // for Document
-#include "model/XojPage.h"            // for Page
-#include "util/Assert.h"              // for xoj_assert
-#include "util/Range.h"               // for Range
-#include "util/Rectangle.h"           // for Rectangle
-#include "util/Util.h"                // for execInUiThread
-#include "util/raii/CairoWrappers.h"  // for CairoSurfaceSPtr, CairoSPtr
-#include "view/DocumentView.h"        // for DocumentView
-#include "view/Mask.h"                // for Mask
+#include "control/Control.h"            // for Control
+#include "control/ToolEnums.h"          // for TOOL_PLAY_OBJECT
+#include "control/ToolHandler.h"        // for ToolHandler
+#include "control/jobs/Job.h"           // for JOB_TYPE_RENDER, JobType
+#include "gui/PageView.h"               // for XojPageView
+#include "gui/XournalView.h"            // for XournalView
+#include "gui/widgets/XournalWidget.h"  // for GTK_XOURNAL
+#include "model/Document.h"             // for Document
+#include "model/XojPage.h"              // for Page
+#include "util/Assert.h"                // for xoj_assert
+#include "util/Range.h"                 // for Range
+#include "util/Rectangle.h"             // for Rectangle
+#include "util/Util.h"                  // for execInUiThread
+#include "util/raii/CairoWrappers.h"    // for CairoSurfaceSPtr, CairoSPtr
+#include "util/raii/GObjectSPtr.h"      // for WidgetSPtr
+#include "view/DocumentView.h"          // for DocumentView
+#include "view/Mask.h"                  // for Mask
 
 #if defined(__has_cpp_attribute) && __has_cpp_attribute(likely)
 #define XOJ_CPP20_UNLIKELY [[unlikely]]
@@ -85,7 +87,9 @@ void RenderJob::run() {
         }
         if (sizeChanged) {
             // We do not have any control on what portion of the widget needs to be redrawn. Redraw it all.
-            Util::execInUiThread([w = view->xournal->getWidget()]() { gtk_widget_queue_draw(w); });
+            Util::execInUiThread([w = xoj::util::WidgetSPtr(view->xournal->getWidget(), xoj::util::ref)]() {
+                gtk_widget_queue_draw(w.get());
+            });
         } else {
             repaintPageArea(Range(0, 0, view->getWidth(), view->getHeight()));
         }
@@ -99,7 +103,11 @@ void RenderJob::run() {
 
 void RenderJob::repaintPageArea(const Range& area) const {
     // The position of the page depends on the layout and on the list of pages, which belong to the UI thread
-    Util::execInUiThread([xournal = view->xournal, view = this->view, area]() {
+    Util::execInUiThread([w = xoj::util::WidgetSPtr(view->xournal->getWidget(), xoj::util::ref),
+                          xournal = view->xournal, view = this->view, area]() {
+        if (!GTK_XOURNAL(w.get())->layout) {
+            return;  // The widget was destroyed, and so was the view
+        }
         const auto& pages = xournal->getViewPages();
         // The page may have been deleted meanwhile
         if (std::any_of(pages.begin(), pages.end(), [view](const auto& p) { return p.get() == view; })) {
