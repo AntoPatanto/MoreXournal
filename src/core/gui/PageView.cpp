@@ -1052,6 +1052,7 @@ void XojPageView::drawLoadingPage(cairo_t* cr) {
     cairo_move_to(cr, (page->getWidth() - ex.width) / 2 - ex.x_bearing,
                   (page->getHeight() - ex.height) / 2 - ex.y_bearing);
     cairo_text_path(cr, txtLoading.c_str());
+    cairo_fill(cr);
 }
 
 bool XojPageView::displayLinkPopover(std::shared_ptr<XojPdfPage> page, double pageX, double pageY) {
