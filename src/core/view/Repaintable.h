@@ -12,7 +12,8 @@
 
 #include <cairo.h>
 
-class Range;
+#include "util/Range.h"  // for Range
+
 class ZoomControl;
 
 namespace xoj::util {
@@ -67,9 +68,9 @@ public:
     /**
      * @brief Remove a overlay view and repaint the given range
      *      The given range is supposed to be big enough so that repainting this area will indeed erase the overlay from
-     * the display
+     * the display. Passed by value, because it may be a member of the view.
      */
-    virtual void deleteOverlayView(OverlayView* v, const Range& rg) = 0;
+    virtual void deleteOverlayView(OverlayView* v, Range rg) = 0;
 
     virtual cairo_operator_t getHighlighterOperator() const = 0;
 };
