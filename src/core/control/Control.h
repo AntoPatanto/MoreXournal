@@ -294,6 +294,8 @@ public:
     void enableAutosave(bool enable);
 
     void clearSelectionEndText();
+    /// Like clearSelectionEndText(), and also puts everything else the user has not finished yet into the document
+    void finishPendingInput();
 
     void selectAllOnPage();
 

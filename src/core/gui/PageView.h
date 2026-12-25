@@ -114,6 +114,8 @@ public:
     /// operation. If the drag goes on, erasing continues into a new undo action.
     void finalizeErasing();
 
+    /// Put the elements of a running vertical space drag back onto the page, at their new position
+    void finalizeVerticalSpace();
     /// @return nullptr if there is no such drag
     const VerticalToolHandler* getVerticalToolHandler() const { return verticalSpace.get(); }
 

@@ -412,8 +412,28 @@ SAVE_TEST(openedImageIsNotTheFileToSaveTo) {
     EXPECT_EQ(read(image), before);
 }
 
-SAVE_TEST(elementsMovedByTheVerticalSpaceToolAreAutosaved) {
-    app.setPath(app.dir / "a.xopp");
+SAVE_TEST(unfinishedSplineIsSaved) {
+    const auto path = app.dir / "a.xopp";
+    app.setPath(path);
+    app.control->getToolHandler()->selectTool(TOOL_PEN);
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_SPLINE);
+    for (double x: {50., 100., 150.}) {
+        const auto pos = app.position(x, 100 + x);
+        app.view()->onButtonPressEvent(pos);
+        app.view()->onButtonReleaseEvent(pos);
+    }
+    EXPECT_FALSE(app.changed());
+
+    EXPECT_TRUE(app.save());
+    ASSERT_EQ(strokesIn(path).size(), 1U);
+    EXPECT_NEAR(strokesIn(path)[0], 50, 1);
+    EXPECT_FALSE(app.changed());
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_DEFAULT);
+}
+
+SAVE_TEST(elementsMovedByTheVerticalSpaceToolAreSaved) {
+    const auto path = app.dir / "a.xopp";
+    app.setPath(path);
     app.draw(10);
     app.control->getToolHandler()->selectTool(TOOL_VERTICAL_SPACE);
     ASSERT_FALSE(app.view()->getVisiblePart().empty());
@@ -426,6 +446,8 @@ SAVE_TEST(elementsMovedByTheVerticalSpaceToolAreAutosaved) {
     EXPECT_FALSE(app.layer()->isAnnotated());  // the drag goes on
     EXPECT_EQ(strokesIn(app.dir / ".a.autosave.xopp"), Xs{10});
 
+    EXPECT_TRUE(app.save());
+    EXPECT_EQ(strokesIn(path), Xs{10});
     app.view()->onButtonReleaseEvent(app.position(200, 80));
     EXPECT_EQ(app.layer()->getElementsView().size(), 1U);
 }

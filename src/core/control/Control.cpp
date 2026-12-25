@@ -540,6 +540,14 @@ void Control::clearSelectionEndText() {
     }
 }
 
+void Control::finishPendingInput() {
+    clearSelectionEndText();
+    if (win) {
+        win->getXournal()->endSplineAllPages();
+        win->getXournal()->finalizeVerticalSpaceAllPages();
+    }
+}
+
 void Control::selectAllOnPage() {
     auto pageNr = getCurrentPageNo();
     if (pageNr == npos) {
@@ -1999,7 +2007,7 @@ void Control::askToAnnotatePdf() {
 }
 
 void Control::print() {
-    this->clearSelectionEndText();
+    this->finishPendingInput();
 
     struct PrintGuard {
         bool& flag;
@@ -2147,7 +2155,7 @@ static fs::path createExportFilePath(Document* doc, const Settings* settings) {
 }
 
 void Control::exportAsPdf() {
-    this->clearSelectionEndText();
+    this->finishPendingInput();
 
     auto suggestedPath = createExportFilePath(this->doc, this->settings);
 
@@ -2178,7 +2186,7 @@ static const xoj::FileType& getFileType(ExportFormat fmt) {
 }
 
 void Control::exportAs() {
-    this->clearSelectionEndText();
+    this->finishPendingInput();
 
     // First open the ExportDialog selecting the format and various parameters
     xoj::popup::PopupWindowWrapper<xoj::popup::ExportDialog> popup(
@@ -2218,7 +2226,7 @@ void Control::saveImpl(bool saveAs, std::function<void(bool)> callback) {
         return;
     }
 
-    clearSelectionEndText();
+    finishPendingInput();
 
     this->doc->lock_shared();
     fs::path filepath = this->doc->getFilepath();
@@ -2268,7 +2276,7 @@ void Control::askWhereToSave(std::function<void(bool)> callback) {
 
 void Control::startSaving(fs::path target, std::function<void(bool)> callback) {
     // Again: a dialog may have been open since saveImpl() did it
-    clearSelectionEndText();
+    finishPendingInput();
 
     this->isSaving = true;
     auto* job = new SaveJob(this, std::move(target), [this, callback = std::move(callback)](bool saved) {
@@ -2373,7 +2381,7 @@ void Control::close(std::function<void(bool)> callback, const bool allowDestroy,
         return;
     }
 
-    clearSelectionEndText();
+    finishPendingInput();
 
     doc->lock_shared();
     auto const& file = doc->getEvMetadataFilename();
