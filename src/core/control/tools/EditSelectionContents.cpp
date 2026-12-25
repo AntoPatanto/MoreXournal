@@ -567,6 +567,7 @@ void EditSelectionContents::readSerialized(ObjectInputStream& in) {
     this->lastSnappedBounds = Rectangle<double>{snappedX, snappedY, snappedW, snappedH};
 
     this->rotation = in.readDouble();
+    this->lastRotation = this->rotation;  // the next undo action must only contain what happens after pasting
 
     this->relativeX = in.readDouble();
     this->relativeY = in.readDouble();

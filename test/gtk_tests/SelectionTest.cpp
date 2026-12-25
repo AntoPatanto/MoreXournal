@@ -211,6 +211,21 @@ SELECTION_TEST(undoRestoresTheFill, 1) {
     EXPECT_EQ(empty->getFill(), -1);
 }
 
+SELECTION_TEST(undoAfterRotatingAPastedSelectionKeepsItsRotation, 1) {
+    const Stroke* s = app.addRect(0, 200, 200, 100, 40);
+    app.select(0, s);
+    app.rotateTo(G_PI / 2);
+    app.copyAndPaste();
+    ASSERT_NEAR(app.sel()->getRotation(), G_PI / 2, 1e-6);
+    const auto* pasted = static_cast<const Stroke*>(app.sel()->getElementsView().clone().front());
+    app.rotateTo(G_PI);
+    app.undo();
+    app.deselect();
+    // The first side is still vertical
+    EXPECT_NEAR(pasted->getPoint(0).x, pasted->getPoint(1).x, 1e-6);
+    EXPECT_NEAR(std::abs(pasted->getPoint(0).y - pasted->getPoint(1).y), 100, 1e-6);
+}
+
 SELECTION_TEST(aRotatedSelectionDoesNotRepaintWhenIdle, 1) {
     app.select(0, app.addRect(0, 200, 200, 100, 40));
     app.rotateTo(G_PI / 4);
