@@ -1,11 +1,14 @@
 #include "Settings.h"
 
 #include <algorithm>    // for max, clamp
+#include <cerrno>       // for errno
 #include <cstdint>      // for uint32_t, int32_t
 #include <cstdio>       // for sscanf, size_t
 #include <cstdlib>      // for atoi
 #include <cstring>      // for strcmp
 #include <exception>    // for exception
+#include <limits>       // for numeric_limits
+#include <memory>       // for unique_ptr
 #include <type_traits>  // for add_const<>::type
 #include <utility>      // for pair, move, make_...
 
@@ -47,6 +50,19 @@ constexpr auto DEFAULT_ZOOM_STEP{10.};
 
 /// Zoomstep value for Ctrl-Scroll zooming. Effect depends on dpi (REAL_PERCENTAGE_VALUE * zoom100Value)
 constexpr auto DEFAULT_ZOOM_STEP_SCROLL{1.};
+
+constexpr int MAX_PAIRS_OFFSET = 100;
+
+namespace {
+struct XmlCharDeleter {
+    void operator()(xmlChar* ptr) const { xmlFree(ptr); }
+};
+using XmlCharUPtr = std::unique_ptr<xmlChar, XmlCharDeleter>;
+
+auto getXmlProp(xmlNodePtr node, const char* name) -> XmlCharUPtr {
+    return XmlCharUPtr(xmlGetProp(node, reinterpret_cast<const xmlChar*>(name)));
+}
+}  // namespace
 
 #define SAVE_BOOL_PROP(var) xmlNode = saveProperty((const char*)#var, (var) ? "true" : "false", root)
 #define SAVE_STRING_PROP(var) xmlNode = saveProperty((const char*)#var, (var).empty() ? "" : (var).data(), root)
@@ -333,46 +349,57 @@ auto tempg_ascii_strtod(const gchar* txt, gchar** endptr) -> double {
 
 void Settings::parseData(xmlNodePtr cur, SElement& elem) {
     for (xmlNodePtr x = cur->children; x != nullptr; x = x->next) {
-        if (!xmlStrcmp(x->name, reinterpret_cast<const xmlChar*>("data"))) {
-            xmlChar* name = xmlGetProp(x, reinterpret_cast<const xmlChar*>("name"));
-            parseData(x, elem.child(reinterpret_cast<const char*>(name)));
-            xmlFree(name);
-        } else if (!xmlStrcmp(x->name, reinterpret_cast<const xmlChar*>("attribute"))) {
-            xmlChar* name = xmlGetProp(x, reinterpret_cast<const xmlChar*>("name"));
-            xmlChar* value = xmlGetProp(x, reinterpret_cast<const xmlChar*>("value"));
-            xmlChar* type = xmlGetProp(x, reinterpret_cast<const xmlChar*>("type"));
-
-            string sType = reinterpret_cast<const char*>(type);
-
-            if (sType == "int") {
-                int i = atoi(reinterpret_cast<const char*>(value));
-                elem.setInt(reinterpret_cast<const char*>(name), i);
-            } else if (sType == "double") {
-                double d = tempg_ascii_strtod(reinterpret_cast<const char*>(value),
-                                              nullptr);  // g_ascii_strtod ignores locale setting.
-                elem.setDouble(reinterpret_cast<const char*>(name), d);
-            } else if (sType == "hex") {
-                int i = 0;
-                if (sscanf(reinterpret_cast<const char*>(value), "%x", &i)) {
-                    elem.setIntHex(reinterpret_cast<const char*>(name), i);
-                } else {
-                    g_warning("Settings::Unknown hex value: %s:%s\n", name, value);
-                }
-            } else if (sType == "string") {
-                elem.setString(reinterpret_cast<const char*>(name), reinterpret_cast<const char*>(value));
-            } else if (sType == "boolean") {
-                elem.setBool(reinterpret_cast<const char*>(name),
-                             strcmp(reinterpret_cast<const char*>(value), "true") == 0);
-            } else {
-                g_warning("Settings::Unknown datatype: %s\n", sType.c_str());
-            }
-
-            xmlFree(name);
-            xmlFree(type);
-            xmlFree(value);
-        } else {
-            g_warning("Settings::parseData: Unknown XML node: %s\n", x->name);
+        if (x->type == XML_COMMENT_NODE) {
             continue;
+        }
+        try {
+            if (!xmlStrcmp(x->name, reinterpret_cast<const xmlChar*>("data"))) {
+                XmlCharUPtr name = getXmlProp(x, "name");
+                if (!name) {
+                    g_warning("Settings::parseData: Missing name property on <data> node!\n");
+                    continue;
+                }
+                parseData(x, elem.child(reinterpret_cast<const char*>(name.get())));
+            } else if (!xmlStrcmp(x->name, reinterpret_cast<const xmlChar*>("attribute"))) {
+                XmlCharUPtr name = getXmlProp(x, "name");
+                XmlCharUPtr value = getXmlProp(x, "value");
+                XmlCharUPtr type = getXmlProp(x, "type");
+                if (!name || !value || !type) {
+                    g_warning("Settings::parseData: Missing name, type, or value property on <attribute> node!\n");
+                    continue;
+                }
+
+                const char* cName = reinterpret_cast<const char*>(name.get());
+                const char* cValue = reinterpret_cast<const char*>(value.get());
+                string sType = reinterpret_cast<const char*>(type.get());
+
+                if (sType == "int") {
+                    int i = atoi(cValue);
+                    elem.setInt(cName, i);
+                } else if (sType == "double") {
+                    double d = tempg_ascii_strtod(cValue, nullptr);  // g_ascii_strtod ignores locale setting.
+                    elem.setDouble(cName, d);
+                } else if (sType == "hex") {
+                    int i = 0;
+                    if (sscanf(cValue, "%x", &i)) {
+                        elem.setIntHex(cName, i);
+                    } else {
+                        g_warning("Settings::Unknown hex value: %s:%s\n", cName, cValue);
+                    }
+                } else if (sType == "string") {
+                    elem.setString(cName, cValue);
+                } else if (sType == "boolean") {
+                    elem.setBool(cName, strcmp(cValue, "true") == 0);
+                } else {
+                    g_warning("Settings::Unknown datatype: %s\n", sType.c_str());
+                }
+            } else {
+                g_warning("Settings::parseData: Unknown XML node: %s\n", x->name);
+                continue;
+            }
+        } catch (const std::exception& e) {
+            g_warning("Settings::parseData: Ignoring invalid node \"%s\": %s", reinterpret_cast<const char*>(x->name),
+                      e.what());
         }
     }
 }
@@ -380,15 +407,13 @@ void Settings::parseData(xmlNodePtr cur, SElement& elem) {
 void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
     // Parse data map
     if (!xmlStrcmp(cur->name, reinterpret_cast<const xmlChar*>("data"))) {
-        xmlChar* name = xmlGetProp(cur, reinterpret_cast<const xmlChar*>("name"));
-        if (name == nullptr) {
+        XmlCharUPtr name = getXmlProp(cur, "name");
+        if (!name) {
             g_warning("Settings::%s:No name property!\n", cur->name);
             return;
         }
 
-        parseData(cur, data[reinterpret_cast<const char*>(name)]);
-
-        xmlFree(name);
+        parseData(cur, data[reinterpret_cast<const char*>(name.get())]);
         return;
     }
 
@@ -401,40 +426,35 @@ void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
         return;
     }
 
-    xmlChar* name = xmlGetProp(cur, reinterpret_cast<const xmlChar*>("name"));
-    if (name == nullptr) {
+    XmlCharUPtr nameOwner = getXmlProp(cur, "name");
+    if (!nameOwner) {
         g_warning("Settings::%s:No name property!\n", cur->name);
         return;
     }
+    const xmlChar* name = nameOwner.get();
 
     if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("font")) == 0) {
-        xmlFree(name);
-        xmlChar* font = nullptr;
-        xmlChar* size = nullptr;
-
-        font = xmlGetProp(cur, reinterpret_cast<const xmlChar*>("font"));
+        XmlCharUPtr font = getXmlProp(cur, "font");
         if (font) {
-            this->font.setName(reinterpret_cast<const char*>(font));
-            xmlFree(font);
+            this->font.setName(reinterpret_cast<const char*>(font.get()));
         }
 
-        size = xmlGetProp(cur, reinterpret_cast<const xmlChar*>("size"));
+        XmlCharUPtr size = getXmlProp(cur, "size");
         if (size) {
             double dSize = DEFAULT_FONT_SIZE;
-            if (sscanf(reinterpret_cast<const char*>(size), "%lf", &dSize) == 1) {
+            if (sscanf(reinterpret_cast<const char*>(size.get()), "%lf", &dSize) == 1) {
                 this->font.setSize(dSize);
             }
-            xmlFree(size);
         }
         return;
     }
 
-    xmlChar* value = xmlGetProp(cur, reinterpret_cast<const xmlChar*>("value"));
-    if (value == nullptr) {
-        xmlFree(name);
+    XmlCharUPtr valueOwner = getXmlProp(cur, "value");
+    if (!valueOwner) {
         g_warning("Settings::No value property!\n");
         return;
     }
+    const xmlChar* value = valueOwner.get();
 
     // TODO(fabian): remove this typo fix in 2-3 release cycles
     if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("presureSensitivity")) == 0) {
@@ -470,7 +490,8 @@ void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("displayDpi")) == 0) {
         int dpi = static_cast<int>(g_ascii_strtoll(reinterpret_cast<const char*>(value), nullptr, 10));
         // -1 means automatic detection; anything else must be within the calibration slider's range
-        // (0 or negative values would break pasting/scaling, see https://github.com/xournalpp/xournalpp/issues/6720)
+        // (0 or negative values would break pasting/scaling, see
+        // https://github.com/xournalpp/xournalpp/issues/6720)
         if (dpi != -1 && (dpi < 50 || dpi > 400)) {
             g_warning("Settings::Invalid displayDpi value \"%s\". Reset to automatic detection.", value);
             dpi = -1;
@@ -491,12 +512,17 @@ void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("showSidebar")) == 0) {
         this->showSidebar = xmlStrcmp(value, reinterpret_cast<const xmlChar*>("true")) == 0;
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("sidebarNumberingStyle")) == 0) {
-        int num = std::stoi(reinterpret_cast<char*>(value));
-        if (num < static_cast<int>(SidebarNumberingStyle::MIN) || static_cast<int>(SidebarNumberingStyle::MAX) < num) {
-            num = static_cast<int>(SidebarNumberingStyle::DEFAULT);
-            g_warning("Settings::Invalid sidebarNumberingStyle value. Reset to default.");
+        const char* str = reinterpret_cast<const char*>(value);
+        char* end = nullptr;
+        errno = 0;
+        const long long parsed = g_ascii_strtoll(str, &end, 10);
+        if (end == str || *end != '\0' || errno != 0 || parsed < static_cast<long long>(SidebarNumberingStyle::MIN) ||
+            parsed > static_cast<long long>(SidebarNumberingStyle::MAX)) {
+            g_warning("Settings::Invalid sidebarNumberingStyle value \"%s\". Reset to default.", str);
+            this->sidebarNumberingStyle = SidebarNumberingStyle::DEFAULT;
+        } else {
+            this->sidebarNumberingStyle = static_cast<SidebarNumberingStyle>(parsed);
         }
-        this->sidebarNumberingStyle = static_cast<SidebarNumberingStyle>(num);
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("sidebarWidth")) == 0) {
         this->sidebarWidth = std::max<int>(g_ascii_strtoll(reinterpret_cast<const char*>(value), nullptr, 10), 50);
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("sidebarOnRight")) == 0) {
@@ -533,7 +559,8 @@ void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("showPageShadow")) == 0) {
         this->showPageShadow = xmlStrcmp(value, reinterpret_cast<const xmlChar*>("true")) == 0;
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("numPairsOffset")) == 0) {
-        this->numPairsOffset = g_ascii_strtoll(reinterpret_cast<const char*>(value), nullptr, 10);
+        const long long parsed = g_ascii_strtoll(reinterpret_cast<const char*>(value), nullptr, 10);
+        this->numPairsOffset = static_cast<int>(std::clamp<long long>(parsed, 0, MAX_PAIRS_OFFSET));
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("presentationMode")) == 0) {
         this->presentationMode = xmlStrcmp(value, reinterpret_cast<const xmlChar*>("true")) == 0;
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("autoloadMostRecent")) == 0) {
@@ -857,10 +884,6 @@ void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
             this->colorPaletteSetting = fs::path(xoj::util::utf8(paletteConfig));
         }
     }
-    /**/
-
-    xmlFree(name);
-    xmlFree(value);
 }
 
 void Settings::loadDeviceClasses() {
@@ -987,7 +1010,11 @@ auto Settings::load() -> bool {
     this->uiLayoutVersion = 0;
 
     while (cur != nullptr) {
-        parseItem(doc, cur);
+        try {
+            parseItem(doc, cur);
+        } catch (const std::exception& e) {
+            g_warning("Settings::load: Ignoring invalid setting node: %s", e.what());
+        }
 
         cur = cur->next;
     }
@@ -2165,6 +2192,7 @@ void Settings::setPressureSensitivity(gboolean presureSensitivity) {
 }
 
 void Settings::setPairsOffset(int numOffset) {
+    numOffset = std::clamp(numOffset, 0, MAX_PAIRS_OFFSET);
     if (this->numPairsOffset == numOffset) {
         return;
     }

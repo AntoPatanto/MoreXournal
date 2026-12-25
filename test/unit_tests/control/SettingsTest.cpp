@@ -16,6 +16,7 @@
 #include "control/XournalMain.h"
 #include "control/settings/ButtonConfig.h"
 #include "control/settings/Settings.h"
+#include "gui/LayoutMapper.h"
 
 namespace {
 struct ScopedTempSettingsFile {
@@ -771,4 +772,65 @@ TEST(SettingsTest, testLegacyVerticalSpaceAmountMigration) {
     EXPECT_EQ(loaded.getAddHorizontalSpaceAmountRight(), 111);
     EXPECT_EQ(loaded.getAddVerticalSpaceAmountAbove(), 222);
     EXPECT_EQ(loaded.getAddVerticalSpaceAmountBelow(), 222);
+}
+
+TEST(SettingsTest, testDamagedPropertyAndAttributeValuesDoNotAbortLoad) {
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_damagedValues.xml"};
+    {
+        std::ofstream out(tmp.path, std::ios::binary);
+        out << R"(<?xml version="1.0" encoding="UTF-8"?>
+<settings>
+  <property name="uiLayoutVersion" value="3"/>
+  <property name="sidebarWidth" value="234"/>
+  <property name="sidebarNumberingStyle" value=""/>
+  <property name="pageTemplate" value="xoj/template&#10;backgroundColor=&#10;size=axb&#10;"/>
+  <property name="showPairedPages" value="true"/>
+  <property name="numPairsOffset" value="-1"/>
+  <data>
+    <attribute name="orphan" type="int" value="1"/>
+  </data>
+  <data name="custom">
+    <attribute name="missingType" value="1"/>
+    <attribute type="int" value="2"/>
+    <attribute name="missingValue" type="string"/>
+    <attribute name="goodAttr" type="int" value="42"/>
+    <data>
+      <attribute name="nestedOrphan" type="string" value="x"/>
+    </data>
+  </data>
+  <property name="autosaveTimeout" value="7"/>
+</settings>
+)";
+    }
+
+    Settings loaded(tmp.path);
+    EXPECT_NO_THROW(ASSERT_TRUE(loaded.load()));
+    EXPECT_EQ(loaded.getSidebarWidth(), 234);
+    EXPECT_EQ(loaded.getSidebarNumberingStyle(), SidebarNumberingStyle::DEFAULT);
+    EXPECT_EQ(loaded.getPairsOffset(), 0);
+    EXPECT_EQ(loaded.getAutosaveTimeout(), 7);
+
+    int goodAttr = 0;
+    EXPECT_TRUE(loaded.getCustomElement("custom").getInt("goodAttr", goodAttr));
+    EXPECT_EQ(goodAttr, 42);
+
+    // Paired pages with clamped offset must not allocate gigabytes in LayoutMapper
+    LayoutMapper mapper;
+    EXPECT_NO_THROW(mapper.configureFromSettings(4, &loaded));
+
+    // Also verify non-numeric and out-of-range sidebarNumberingStyle and oversized numPairsOffset
+    {
+        std::ofstream out(tmp.path, std::ios::binary);
+        out << R"(<?xml version="1.0" encoding="UTF-8"?>
+<settings>
+  <property name="uiLayoutVersion" value="3"/>
+  <property name="sidebarNumberingStyle" value="9999999999999999999999"/>
+  <property name="numPairsOffset" value="500000"/>
+</settings>
+)";
+    }
+    Settings loaded2(tmp.path);
+    EXPECT_NO_THROW(ASSERT_TRUE(loaded2.load()));
+    EXPECT_EQ(loaded2.getSidebarNumberingStyle(), SidebarNumberingStyle::DEFAULT);
+    EXPECT_EQ(loaded2.getPairsOffset(), 100);
 }
