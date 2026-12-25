@@ -44,6 +44,8 @@ auto XojPdfDocument::isLoaded() const -> bool { return doc->isLoaded(); }
 
 void XojPdfDocument::reset() { doc->reset(); }
 
+auto XojPdfDocument::getMemoryData() const -> std::optional<std::string_view> { return doc->getMemoryData(); }
+
 auto XojPdfDocument::getPage(size_t page) const -> XojPdfPageSPtr { return doc->getPage(page); }
 
 auto XojPdfDocument::getPageCount() const -> size_t { return doc->getPageCount(); }

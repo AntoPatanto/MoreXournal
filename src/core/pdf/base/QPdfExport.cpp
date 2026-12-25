@@ -152,7 +152,11 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
         overlay.processMemoryFile("overlay", overlaydata.data(), overlaydata.length());
 
         QPDF background;
-        background.processFile(char_cast(doc->getPdfFilepath().u8string().c_str()));  // TODO: UTF8 is ok?
+        if (auto memData = doc->getPdfDocument().getMemoryData(); memData.has_value()) {
+            background.processMemoryFile("attached.pdf", memData->data(), memData->size());
+        } else {
+            background.processFile(char_cast(doc->getPdfFilepath().u8string().c_str()));  // TODO: UTF8 is ok?
+        }
 
         reorderBackgrounds(background, outputPageInfos);
 

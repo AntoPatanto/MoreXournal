@@ -47,6 +47,24 @@ auto HybridPdfExport::createPdf(fs::path const& file, const PageRangeVector& ran
         return false;
     }
 
+    bool anyPdfBackgroundInRange = false;
+    for (const auto& e: range) {
+        auto max = std::min(e.last, doc->getPageCount() - 1);
+        for (size_t i = e.first; i <= max; i++) {
+            PageRef p = doc->getPage(i);
+            if (p && p->getBackgroundType().isPdfPage() && p->getPdfPageNr() != npos) {
+                anyPdfBackgroundInRange = true;
+                break;
+            }
+        }
+        if (anyPdfBackgroundInRange) {
+            break;
+        }
+    }
+    if (!anyPdfBackgroundInRange) {
+        return XojCairoPdfExport::createPdf(file, range, progressiveMode);
+    }
+
     // Export the annotations to a PDF stream via cairo
     auto stream = serdes_stream<std::stringstream>();
 
