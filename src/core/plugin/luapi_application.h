@@ -10,12 +10,14 @@
  */
 #pragma once
 
+#include <cstdio>
 #include <cstring>
 #include <exception>  // for exception
 #include <limits>     // for numeric_limits
 #include <memory>
 #include <shared_mutex>
 #include <sstream>
+#include <string_view>
 #include <unordered_set>
 
 #include <gtk/gtk.h>
@@ -99,7 +101,7 @@ static std::tuple<std::optional<std::string>,       // Error
                           const Element*,           // return the element
                           std::optional<size_t>,    // its page when type == all
                           std::optional<size_t>>>>  // its layer when type == all
-        getElementsFromHelper(Control* control, const std::string& type, ElementType elType) {
+        getElementsFromHelper(Control* control, std::string_view type, ElementType elType) {
     std::vector<std::tuple<const Element*, std::optional<size_t>, std::optional<size_t>>> elements = {};
 
     const auto collectLayerElements = [&](const Layer* layer, const InsertionOrder* selectionInsertionOrder,
@@ -176,13 +178,12 @@ static std::tuple<std::optional<std::string>,       // Error
     return std::make_tuple(std::nullopt, elements);
 }
 
-static int luaLErrorAfterUnlock(lua_State* L, std::shared_lock<Document>& lock, const std::string& message) {
-    // Lua errors may use longjmp and bypass destructors unless Lua is compiled as C++:
-    // https://www.lua.org/manual/5.4/manual.html#4.4
-    // https://www.lua.org/pil/24.3.2.html
-    // http://lua-users.org/wiki/ErrorHandlingBetweenLuaAndCplusplus
-    lock.unlock();
-    return luaL_error(L, "%s", message.c_str());
+static void pushLuaErrorMessage(lua_State* L, std::string_view message) {
+    // Push the formatted error onto the Lua stack before unwinding C++ scopes so lua_error's
+    // longjmp does not bypass destructors or interpret '%' sequences in dynamic strings.
+    luaL_where(L, 1);
+    lua_pushlstring(L, message.data(), message.size());
+    lua_concat(L, 2);
 }
 
 
@@ -1563,8 +1564,6 @@ static int applib_addTexts(lua_State* L) {
 
     size_t numTexts = lua_rawlen(L, -1);
     for (size_t a = 1; a <= numTexts; a++) {
-        auto text = std::make_unique<Text>();
-
         // Fetch table of X values from the Lua stack
         lua_pushinteger(L, as_signed(a));
         lua_gettable(L, -2);  // get current text
@@ -1606,19 +1605,14 @@ static int applib_addTexts(lua_State* L) {
         if (!lua_isstring(L, -8)) {
             return luaL_error(L, "Missing text!/'text' must be a string");
         }
-        std::string textContent = lua_tostring(L, -8);
-
-        XojFont font{};
-        font.setName(luaL_optstring(L, -6, default_font.getName().c_str()));
-        font.setSize(luaL_optnumber(L, -5, default_font.getSize()));
 
         Color textColor = default_color;
         if (lua_isinteger(L, -4)) {  // Check if the color was provided
             uint32_t color = static_cast<uint32_t>(as_unsigned(lua_tointeger(L, -4)));
             if (color > 0xffffff) {
-                std::stringstream msg;
-                msg << "Color 0x" << std::hex << color << " is no valid RGB color.";
-                return luaL_error(L, msg.str().c_str());  // luaL_error does not support %x for hex numbers
+                char msg[64];
+                std::snprintf(msg, sizeof(msg), "Color 0x%x is no valid RGB color.", color);
+                return luaL_error(L, "%s", msg);  // luaL_error does not support %x for hex numbers
             }
             textColor = Color(color | 0xff000000U);
         } else if (!lua_isnil(L, -4)) {
@@ -1631,13 +1625,21 @@ static int applib_addTexts(lua_State* L) {
         if (!lua_isnumber(L, -2)) {  // Check if y was provided
             return luaL_error(L, "Missing Y-Coordinate!/must be a number");
         }
+
+        const char* fontName = luaL_optstring(L, -6, default_font.getName().c_str());
+        const double fontSize = luaL_optnumber(L, -5, default_font.getSize());
         const double x = lua_tonumber(L, -3);
         const double y = lua_tonumber(L, -2);
         const double wrap = luaL_optnumber(L, -1, Text::NO_WRAP);
+        std::string textContent = lua_tostring(L, -8);
+
+        XojFont font{};
+        font.setName(fontName);
+        font.setSize(fontSize);
 
         lua_pop(L, 9);  // remove values read out from the text table + text-table itself
 
-        text = xoj::control::createTextElement(std::move(textContent), font, textColor, x, y, wrap);
+        auto text = xoj::control::createTextElement(std::move(textContent), font, textColor, x, y, wrap);
 
         // Finish building the Text and apply it to the layer.
         texts.push_back(text.get());
@@ -1716,84 +1718,91 @@ static int applib_addTexts(lua_State* L) {
  */
 static int applib_getTexts(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
-    std::string type = luaL_checkstring(L, 1);
+    const char* type = luaL_checkstring(L, 1);
     Control* control = plugin->getControl();
 
     // Discard any extra arguments passed in
     lua_settop(L, 1);
     luaL_checktype(L, 1, LUA_TSTRING);
 
-    auto lock = std::shared_lock(*control->getDocument());
-    const auto& [err, elements] = getElementsFromHelper(control, type, ELEMENT_TEXT);
-    if (err.has_value()) {
-        return luaLErrorAfterUnlock(L, lock, err.value());
+    bool hasError = false;
+    {
+        auto lock = std::shared_lock(*control->getDocument());
+        const auto& [err, elements] = getElementsFromHelper(control, type, ELEMENT_TEXT);
+        if (err.has_value()) {
+            pushLuaErrorMessage(L, err.value());
+            hasError = true;
+        } else {
+            lua_newtable(L);  // create table of the elements
+            int currTextNo = 0;
+
+            // stack now has following:
+            //  1 = type (string)
+            // -1 = table of texts (to be returned)
+
+            for (const auto [e, page_nb, layer]: elements) {
+                auto* t = static_cast<const Text*>(e);
+                lua_pushinteger(L, ++currTextNo);  // index for later (settable)
+                lua_newtable(L);                   // create text table
+
+                // stack now has following:
+                //  1 = type (string)
+                // -3 = table of texts (to be returned)
+                // -2 = index of the current text
+                // -1 = current text table
+
+                lua_pushstring(L, t->getText().c_str());
+                lua_setfield(L, -2, "text");  // add text to text element
+
+                lua_newtable(L);  // font table to stack
+                lua_pushstring(L, t->getFontName().c_str());
+                lua_setfield(L, -2, "name");  // add font to text
+                lua_pushnumber(L, t->getFontSize());
+                lua_setfield(L, -2, "size");  // add size to text
+                lua_setfield(L, -2, "font");  // insert font-table to text element
+
+                lua_pushinteger(L, as_signed(uint32_t(t->getColor()) & 0xffffffU));
+                lua_setfield(L, -2, "color");  // add color to text
+
+                auto [x, y] = t->getOrigin();
+                lua_pushnumber(L, x);
+                lua_setfield(L, -2, "x");  // add x coordindate to text
+
+                lua_pushnumber(L, y);
+                lua_setfield(L, -2, "y");  // add y coordinate to text
+
+                auto wrap = t->getWrap();
+                if (wrap != Text::NO_WRAP) {
+                    lua_pushnumber(L, t->getWrap());
+                    lua_setfield(L, -2, "wrap");  // add wrap to text
+                }
+
+                const auto& box = t->getBoundingBox();
+                lua_pushnumber(L, box.width);
+                lua_setfield(L, -2, "width");  // add width to text
+
+                lua_pushnumber(L, box.height);
+                lua_setfield(L, -2, "height");  // add height to text
+
+                lua_pushlightuserdata(L, const_cast<void*>(static_cast<const void*>(t)));
+                lua_setfield(L, -2, "ref");
+
+                if (layer.has_value()) {
+                    lua_pushinteger(L, as_signed(layer.value()));
+                    lua_setfield(L, -2, "layer");  // add layer to text
+                }
+
+                if (page_nb.has_value()) {
+                    lua_pushinteger(L, as_signed(page_nb.value()));
+                    lua_setfield(L, -2, "page");  // add page to text
+                }
+
+                lua_settable(L, -3);  // add text to elements
+            }
+        }
     }
-
-    lua_newtable(L);  // create table of the elements
-    int currTextNo = 0;
-
-    // stack now has following:
-    //  1 = type (string)
-    // -1 = table of texts (to be returned)
-
-    for (const auto [e, page_nb, layer]: elements) {
-        auto* t = static_cast<const Text*>(e);
-        lua_pushinteger(L, ++currTextNo);  // index for later (settable)
-        lua_newtable(L);                   // create text table
-
-        // stack now has following:
-        //  1 = type (string)
-        // -3 = table of texts (to be returned)
-        // -2 = index of the current text
-        // -1 = current text table
-
-        lua_pushstring(L, t->getText().c_str());
-        lua_setfield(L, -2, "text");  // add text to text element
-
-        lua_newtable(L);  // font table to stack
-        lua_pushstring(L, t->getFontName().c_str());
-        lua_setfield(L, -2, "name");  // add font to text
-        lua_pushnumber(L, t->getFontSize());
-        lua_setfield(L, -2, "size");  // add size to text
-        lua_setfield(L, -2, "font");  // insert font-table to text element
-
-        lua_pushinteger(L, as_signed(uint32_t(t->getColor()) & 0xffffffU));
-        lua_setfield(L, -2, "color");  // add color to text
-
-        auto [x, y] = t->getOrigin();
-        lua_pushnumber(L, x);
-        lua_setfield(L, -2, "x");  // add x coordindate to text
-
-        lua_pushnumber(L, y);
-        lua_setfield(L, -2, "y");  // add y coordinate to text
-
-        auto wrap = t->getWrap();
-        if (wrap != Text::NO_WRAP) {
-            lua_pushnumber(L, t->getWrap());
-            lua_setfield(L, -2, "wrap");  // add wrap to text
-        }
-
-        const auto& box = t->getBoundingBox();
-        lua_pushnumber(L, box.width);
-        lua_setfield(L, -2, "width");  // add width to text
-
-        lua_pushnumber(L, box.height);
-        lua_setfield(L, -2, "height");  // add height to text
-
-        lua_pushlightuserdata(L, const_cast<void*>(static_cast<const void*>(t)));
-        lua_setfield(L, -2, "ref");
-
-        if (layer.has_value()) {
-            lua_pushinteger(L, as_signed(layer.value()));
-            lua_setfield(L, -2, "layer");  // add layer to text
-        }
-
-        if (page_nb.has_value()) {
-            lua_pushinteger(L, as_signed(page_nb.value()));
-            lua_setfield(L, -2, "page");  // add page to text
-        }
-
-        lua_settable(L, -3);  // add text to elements
+    if (hasError) {
+        return lua_error(L);
     }
     return 1;
 }
@@ -1934,9 +1943,9 @@ static int applib_addLinks(lua_State* L) {
         if (lua_isinteger(L, -3)) {  // Check if the color was provided
             uint32_t color = static_cast<uint32_t>(as_unsigned(lua_tointeger(L, -3)));
             if (color > 0xffffff) {
-                std::stringstream msg;
-                msg << "Color 0x" << std::hex << color << " is no valid RGB color.";
-                return luaL_error(L, msg.str().c_str());  // luaL_error does not support %x for hex numbers
+                char msg[64];
+                std::snprintf(msg, sizeof(msg), "Color 0x%x is no valid RGB color.", color);
+                return luaL_error(L, "%s", msg);  // luaL_error does not support %x for hex numbers
             }
             link->setColor(Color(color | 0xff000000U));
         } else if (lua_isnil(L, -3)) {
@@ -2036,85 +2045,92 @@ static int applib_addLinks(lua_State* L) {
  */
 static int applib_getLinks(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
-    std::string type = luaL_checkstring(L, 1);
+    const char* type = luaL_checkstring(L, 1);
     Control* control = plugin->getControl();
 
     // Discard any extra arguments passed in
     lua_settop(L, 1);
     luaL_checktype(L, 1, LUA_TSTRING);
 
-    auto lock = std::shared_lock(*control->getDocument());
-    const auto& [err, elements] = getElementsFromHelper(control, type, ELEMENT_LINK);
-    if (err.has_value()) {
-        return luaLErrorAfterUnlock(L, lock, err.value());
+    bool hasError = false;
+    {
+        auto lock = std::shared_lock(*control->getDocument());
+        const auto& [err, elements] = getElementsFromHelper(control, type, ELEMENT_LINK);
+        if (err.has_value()) {
+            pushLuaErrorMessage(L, err.value());
+            hasError = true;
+        } else {
+            lua_newtable(L);  // create table of the elements
+            int currLinkNo = 0;
+
+            // stack now has following:
+            //  1 = type (string)
+            // -1 = table of links (to be returned)
+
+            for (const auto [e, page_nb, layer]: elements) {
+                auto* l = static_cast<const Link*>(e);
+                lua_pushinteger(L, ++currLinkNo);  // index for later (settable)
+                lua_newtable(L);                   // create link table
+
+                // stack now has following:
+                //  1 = type (string)
+                // -3 = table of links (to be returned)
+                // -2 = index of the current link
+                // -1 = current link table
+
+                lua_pushstring(L, l->getText().c_str());
+                lua_setfield(L, -2, "text");  // add text to link element
+
+                lua_pushstring(L, l->getUrl().c_str());
+                lua_setfield(L, -2, "url");  // add url to link element
+
+                lua_pushinteger(L, l->getAlignment());
+                lua_setfield(L, -2, "alignment");  // add alignment to link element
+
+                lua_newtable(L);  // font table to stack
+                auto font = l->getFont();
+                lua_pushstring(L, font.getName().c_str());
+                lua_setfield(L, -2, "name");  // add font to link
+                lua_pushnumber(L, font.getSize());
+                lua_setfield(L, -2, "size");  // add size to link
+                lua_setfield(L, -2, "font");  // insert font-table to link element
+
+                lua_pushinteger(L, as_signed(uint32_t(l->getColor()) & 0xffffffU));
+                lua_setfield(L, -2, "color");  // add color to link
+
+                auto [x, y] = l->getOrigin();
+                lua_pushnumber(L, x);
+                lua_setfield(L, -2, "x");  // add x coordindate to link
+
+                lua_pushnumber(L, y);
+                lua_setfield(L, -2, "y");  // add y coordinate to link
+
+                const auto& box = l->getBoundingBox();
+                lua_pushnumber(L, box.width);
+                lua_setfield(L, -2, "width");  // add width to link
+
+                lua_pushnumber(L, box.height);
+                lua_setfield(L, -2, "height");  // add height to link
+
+                lua_pushlightuserdata(L, const_cast<void*>(static_cast<const void*>(l)));
+                lua_setfield(L, -2, "ref");
+
+                if (layer.has_value()) {
+                    lua_pushinteger(L, as_signed(layer.value()));
+                    lua_setfield(L, -2, "layer");  // add layer to link
+                }
+
+                if (page_nb.has_value()) {
+                    lua_pushinteger(L, as_signed(page_nb.value()));
+                    lua_setfield(L, -2, "page");  // add page to link
+                }
+
+                lua_settable(L, -3);  // add link to elements
+            }
+        }
     }
-
-    lua_newtable(L);  // create table of the elements
-    int currLinkNo = 0;
-
-    // stack now has following:
-    //  1 = type (string)
-    // -1 = table of links (to be returned)
-
-    for (const auto [e, page_nb, layer]: elements) {
-        auto* l = static_cast<const Link*>(e);
-        lua_pushinteger(L, ++currLinkNo);  // index for later (settable)
-        lua_newtable(L);                   // create link table
-
-        // stack now has following:
-        //  1 = type (string)
-        // -3 = table of links (to be returned)
-        // -2 = index of the current link
-        // -1 = current link table
-
-        lua_pushstring(L, l->getText().c_str());
-        lua_setfield(L, -2, "text");  // add text to link element
-
-        lua_pushstring(L, l->getUrl().c_str());
-        lua_setfield(L, -2, "url");  // add url to link element
-
-        lua_pushinteger(L, l->getAlignment());
-        lua_setfield(L, -2, "alignment");  // add alignment to link element
-
-        lua_newtable(L);  // font table to stack
-        auto font = l->getFont();
-        lua_pushstring(L, font.getName().c_str());
-        lua_setfield(L, -2, "name");  // add font to link
-        lua_pushnumber(L, font.getSize());
-        lua_setfield(L, -2, "size");  // add size to link
-        lua_setfield(L, -2, "font");  // insert font-table to link element
-
-        lua_pushinteger(L, as_signed(uint32_t(l->getColor()) & 0xffffffU));
-        lua_setfield(L, -2, "color");  // add color to link
-
-        auto [x, y] = l->getOrigin();
-        lua_pushnumber(L, x);
-        lua_setfield(L, -2, "x");  // add x coordindate to link
-
-        lua_pushnumber(L, y);
-        lua_setfield(L, -2, "y");  // add y coordinate to link
-
-        const auto& box = l->getBoundingBox();
-        lua_pushnumber(L, box.width);
-        lua_setfield(L, -2, "width");  // add width to link
-
-        lua_pushnumber(L, box.height);
-        lua_setfield(L, -2, "height");  // add height to link
-
-        lua_pushlightuserdata(L, const_cast<void*>(static_cast<const void*>(l)));
-        lua_setfield(L, -2, "ref");
-
-        if (layer.has_value()) {
-            lua_pushinteger(L, as_signed(layer.value()));
-            lua_setfield(L, -2, "layer");  // add layer to link
-        }
-
-        if (page_nb.has_value()) {
-            lua_pushinteger(L, as_signed(page_nb.value()));
-            lua_setfield(L, -2, "page");  // add page to link
-        }
-
-        lua_settable(L, -3);  // add link to elements
+    if (hasError) {
+        return lua_error(L);
     }
     return 1;
 }
@@ -2180,111 +2196,120 @@ static int applib_getLinks(lua_State* L) {
  */
 static int applib_getStrokes(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
-    std::string type = luaL_checkstring(L, 1);
+    const char* type = luaL_checkstring(L, 1);
     Control* control = plugin->getControl();
 
     // Discard any extra arguments passed in
     lua_settop(L, 1);
     luaL_checktype(L, 1, LUA_TSTRING);
 
-    auto lock = std::shared_lock(*control->getDocument());
-    const auto& [err, elements] = getElementsFromHelper(control, type, ELEMENT_STROKE);
-    if (err.has_value()) {
-        return luaLErrorAfterUnlock(L, lock, err.value());
-    }
-
-    lua_newtable(L);  // create table of the elements
-    int currStrokeNo = 0;
-    int currPointNo = 0;
-
-    // stack now has following:
-    //  1 = type (string)
-    // -1 = table of strokes (to be returned)
-
-    for (const auto [e, page_nb, layer]: elements) {
-        auto* s = static_cast<const Stroke*>(e);
-        lua_pushinteger(L, ++currStrokeNo);  // index for later (settable)
-        lua_newtable(L);                     // create stroke table
-
-        // stack now has following:
-        //  1 = type (string)
-        // -3 = table of strokes (to be returned)
-        // -2 = index of the current stroke
-        // -1 = current stroke
-
-        lua_newtable(L);  // create table of x-coordinates
-        for (auto p: s->getPointVector()) {
-            lua_pushinteger(L, ++currPointNo);  // key
-            lua_pushnumber(L, p.x);             // value
-            lua_settable(L, -3);                // insert
-        }
-        lua_setfield(L, -2, "x");  // add x-coordinates to stroke
-        currPointNo = 0;
-
-        lua_newtable(L);  // create table for y-coordinates
-        for (auto p: s->getPointVector()) {
-            lua_pushinteger(L, ++currPointNo);  // key
-            lua_pushnumber(L, p.y);             // value
-            lua_settable(L, -3);                // insert
-        }
-        lua_setfield(L, -2, "y");  // add y-coordinates to stroke
-        currPointNo = 0;
-
-        if (s->hasPressure()) {
-            lua_newtable(L);  // create table for pressures
-            for (auto p: s->getPointVector()) {
-                lua_pushinteger(L, ++currPointNo);  // key
-                lua_pushnumber(L, p.z);             // value
-                lua_settable(L, -3);                // insert
-            }
-            lua_setfield(L, -2, "pressure");  // add pressures to stroke
-            currPointNo = 0;
-        }
-
-        // stack now has following:
-        //  1 = type (string)
-        // -3 = table of strokes (to be returned)
-        // -2 = index of the current stroke
-        // -1 = current stroke
-
-        StrokeTool tool = s->getToolType();
-        if (tool == StrokeTool::PEN) {
-            lua_pushstring(L, "pen");
-        } else if (tool == StrokeTool::ERASER) {
-            lua_pushstring(L, "eraser");
-        } else if (tool == StrokeTool::HIGHLIGHTER) {
-            lua_pushstring(L, "highlighter");
+    bool hasError = false;
+    {
+        auto lock = std::shared_lock(*control->getDocument());
+        const auto& [err, elements] = getElementsFromHelper(control, type, ELEMENT_STROKE);
+        if (err.has_value()) {
+            pushLuaErrorMessage(L, err.value());
+            hasError = true;
         } else {
-            return luaLErrorAfterUnlock(L, lock, "Unknown StrokeTool::Value.");
+            lua_newtable(L);  // create table of the elements
+            int currStrokeNo = 0;
+            int currPointNo = 0;
+
+            // stack now has following:
+            //  1 = type (string)
+            // -1 = table of strokes (to be returned)
+
+            for (const auto [e, page_nb, layer]: elements) {
+                auto* s = static_cast<const Stroke*>(e);
+                lua_pushinteger(L, ++currStrokeNo);  // index for later (settable)
+                lua_newtable(L);                     // create stroke table
+
+                // stack now has following:
+                //  1 = type (string)
+                // -3 = table of strokes (to be returned)
+                // -2 = index of the current stroke
+                // -1 = current stroke
+
+                lua_newtable(L);  // create table of x-coordinates
+                for (auto p: s->getPointVector()) {
+                    lua_pushinteger(L, ++currPointNo);  // key
+                    lua_pushnumber(L, p.x);             // value
+                    lua_settable(L, -3);                // insert
+                }
+                lua_setfield(L, -2, "x");  // add x-coordinates to stroke
+                currPointNo = 0;
+
+                lua_newtable(L);  // create table for y-coordinates
+                for (auto p: s->getPointVector()) {
+                    lua_pushinteger(L, ++currPointNo);  // key
+                    lua_pushnumber(L, p.y);             // value
+                    lua_settable(L, -3);                // insert
+                }
+                lua_setfield(L, -2, "y");  // add y-coordinates to stroke
+                currPointNo = 0;
+
+                if (s->hasPressure()) {
+                    lua_newtable(L);  // create table for pressures
+                    for (auto p: s->getPointVector()) {
+                        lua_pushinteger(L, ++currPointNo);  // key
+                        lua_pushnumber(L, p.z);             // value
+                        lua_settable(L, -3);                // insert
+                    }
+                    lua_setfield(L, -2, "pressure");  // add pressures to stroke
+                    currPointNo = 0;
+                }
+
+                // stack now has following:
+                //  1 = type (string)
+                // -3 = table of strokes (to be returned)
+                // -2 = index of the current stroke
+                // -1 = current stroke
+
+                StrokeTool tool = s->getToolType();
+                if (tool == StrokeTool::PEN) {
+                    lua_pushstring(L, "pen");
+                } else if (tool == StrokeTool::ERASER) {
+                    lua_pushstring(L, "eraser");
+                } else if (tool == StrokeTool::HIGHLIGHTER) {
+                    lua_pushstring(L, "highlighter");
+                } else {
+                    pushLuaErrorMessage(L, "Unknown StrokeTool::Value.");
+                    hasError = true;
+                    break;
+                }
+                lua_setfield(L, -2, "tool");  // add tool to stroke
+
+                lua_pushnumber(L, s->getWidth());
+                lua_setfield(L, -2, "width");  // add width to stroke
+
+                lua_pushinteger(L, as_signed(uint32_t(s->getColor()) & 0xffffffU));
+                lua_setfield(L, -2, "color");  // add color to stroke
+
+                lua_pushinteger(L, s->getFill());
+                lua_setfield(L, -2, "fill");  // add fill to stroke
+
+                lua_pushstring(L, StrokeStyle::formatStyle(s->getLineStyle()).c_str());
+                lua_setfield(L, -2, "lineStyle");  // add linestyle to stroke
+
+                lua_pushlightuserdata(L, const_cast<void*>(static_cast<const void*>(s)));
+                lua_setfield(L, -2, "ref");
+
+                if (layer.has_value()) {
+                    lua_pushinteger(L, as_signed(layer.value()));
+                    lua_setfield(L, -2, "layer");  // add layer to text
+                }
+
+                if (page_nb.has_value()) {
+                    lua_pushinteger(L, as_signed(page_nb.value()));
+                    lua_setfield(L, -2, "page");  // add page to text
+                }
+
+                lua_settable(L, -3);  // add stroke to returned table
+            }
         }
-        lua_setfield(L, -2, "tool");  // add tool to stroke
-
-        lua_pushnumber(L, s->getWidth());
-        lua_setfield(L, -2, "width");  // add width to stroke
-
-        lua_pushinteger(L, as_signed(uint32_t(s->getColor()) & 0xffffffU));
-        lua_setfield(L, -2, "color");  // add color to stroke
-
-        lua_pushinteger(L, s->getFill());
-        lua_setfield(L, -2, "fill");  // add fill to stroke
-
-        lua_pushstring(L, StrokeStyle::formatStyle(s->getLineStyle()).c_str());
-        lua_setfield(L, -2, "lineStyle");  // add linestyle to stroke
-
-        lua_pushlightuserdata(L, const_cast<void*>(static_cast<const void*>(s)));
-        lua_setfield(L, -2, "ref");
-
-        if (layer.has_value()) {
-            lua_pushinteger(L, as_signed(layer.value()));
-            lua_setfield(L, -2, "layer");  // add layer to text
-        }
-
-        if (page_nb.has_value()) {
-            lua_pushinteger(L, as_signed(page_nb.value()));
-            lua_setfield(L, -2, "page");  // add page to text
-        }
-
-        lua_settable(L, -3);  // add stroke to returned table
+    }
+    if (hasError) {
+        return lua_error(L);
     }
     return 1;
 }
@@ -2428,9 +2453,9 @@ static int applib_changeToolColor(lua_State* L) {
     if (lua_isinteger(L, -1)) {
         color = static_cast<uint32_t>(as_unsigned(lua_tointeger(L, -1)));
         if (color > 0xffffff) {
-            std::stringstream msg;
-            msg << "Color 0x" << std::hex << color << " is too large. Use 0xRRGGBB format.";
-            return luaL_error(L, msg.str().c_str());  // luaL_error does not support %x for hex numbers
+            char msg[80];
+            std::snprintf(msg, sizeof(msg), "Color 0x%x is too large. Use 0xRRGGBB format.", color);
+            return luaL_error(L, "%s", msg);  // luaL_error does not support %x for hex numbers
         }
     } else if (!lua_isnil(L, -1)) {
         return luaL_error(L, " "
@@ -2504,7 +2529,7 @@ static int applib_changeBackgroundPdfPageNr(lua_State* L) {
         XojPdfPageSPtr p = doc->getPdfPage(selected);
         page->setSize(p->getWidth(), p->getHeight());
     } else {
-        return luaL_error(L, "Pdf page number %d does not exist!", selected + 1);
+        return luaL_error(L, "Pdf page number %I does not exist!", static_cast<lua_Integer>(selected + 1));
     }
 
     return 0;
@@ -3208,7 +3233,7 @@ static int applib_setCurrentLayer(lua_State* L) {
     size_t layerId = as_unsigned(luaL_checkinteger(L, 1));
 
     if (layerId > layerCount) {
-        return luaL_error(L, "No layer with layer ID %d", layerId);
+        return luaL_error(L, "No layer with layer ID %I", static_cast<lua_Integer>(layerId));
     }
 
     bool update = false;
@@ -3794,75 +3819,82 @@ static int applib_addImages(lua_State* L) {
  */
 static int applib_getImages(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
-    std::string type = luaL_checkstring(L, 1);
+    const char* type = luaL_checkstring(L, 1);
     Control* control = plugin->getControl();
 
     // Discard any extra arguments passed in
     lua_settop(L, 1);
 
-    auto lock = std::shared_lock(*control->getDocument());
-    const auto& [err, elements] = getElementsFromHelper(control, type, ELEMENT_IMAGE);
-    if (err.has_value()) {
-        return luaLErrorAfterUnlock(L, lock, err.value());
+    bool hasError = false;
+    {
+        auto lock = std::shared_lock(*control->getDocument());
+        const auto& [err, elements] = getElementsFromHelper(control, type, ELEMENT_IMAGE);
+        if (err.has_value()) {
+            pushLuaErrorMessage(L, err.value());
+            hasError = true;
+        } else {
+            lua_newtable(L);  // create table of all images
+            int currImageNo = 0;
+
+            for (const auto [e, page_nb, layer]: elements) {
+                auto* im = static_cast<const Image*>(e);
+                lua_pushinteger(L, ++currImageNo);  // index for later (settable)
+                lua_newtable(L);                    // create table for current image
+
+
+                auto [x, y] = im->getOrigin();
+                // "x": number
+                lua_pushnumber(L, x);
+                lua_setfield(L, -2, "x");
+
+                // "y": number
+                lua_pushnumber(L, y);
+                lua_setfield(L, -2, "y");
+
+                const auto& box = im->getBoundingBox();
+                // "width": number
+                lua_pushnumber(L, box.width);
+                lua_setfield(L, -2, "width");
+
+                // "height": number
+                lua_pushnumber(L, box.height);
+                lua_setfield(L, -2, "height");
+
+                // data: string (can be optimized via lual_Buffer)
+                lua_pushlstring(L, reinterpret_cast<const char*>(im->getRawData()), im->getRawDataLength());
+                lua_setfield(L, -2, "data");
+
+                // format: string
+                lua_pushstring(L, gdk_pixbuf_format_get_name(im->getImageFormat()));
+                lua_setfield(L, -2, "format");
+
+                auto imageSize = im->getNaturalSize();
+                // image width: integer
+                lua_pushinteger(L, round_cast<int>(imageSize.width));
+                lua_setfield(L, -2, "imageWidth");
+                // image height: integer
+                lua_pushinteger(L, round_cast<int>(imageSize.height));
+                lua_setfield(L, -2, "imageHeight");
+
+                lua_pushlightuserdata(L, const_cast<void*>(static_cast<const void*>(im)));
+                lua_setfield(L, -2, "ref");
+
+                if (layer.has_value()) {
+                    lua_pushinteger(L, as_signed(layer.value()));
+                    lua_setfield(L, -2, "layer");  // add layer to text
+                }
+
+                if (page_nb.has_value()) {
+                    lua_pushinteger(L, as_signed(page_nb.value()));
+                    lua_setfield(L, -2, "page");  // add page to text
+                }
+
+                lua_settable(L, -3);  // add image to table
+            }
+        }
     }
-
-    lua_newtable(L);  // create table of all images
-    int currImageNo = 0;
-
-    for (const auto [e, page_nb, layer]: elements) {
-        auto* im = static_cast<const Image*>(e);
-        lua_pushinteger(L, ++currImageNo);  // index for later (settable)
-        lua_newtable(L);                    // create table for current image
-
-
-        auto [x, y] = im->getOrigin();
-        // "x": number
-        lua_pushnumber(L, x);
-        lua_setfield(L, -2, "x");
-
-        // "y": number
-        lua_pushnumber(L, y);
-        lua_setfield(L, -2, "y");
-
-        const auto& box = im->getBoundingBox();
-        // "width": number
-        lua_pushnumber(L, box.width);
-        lua_setfield(L, -2, "width");
-
-        // "height": number
-        lua_pushnumber(L, box.height);
-        lua_setfield(L, -2, "height");
-
-        // data: string (can be optimized via lual_Buffer)
-        lua_pushlstring(L, reinterpret_cast<const char*>(im->getRawData()), im->getRawDataLength());
-        lua_setfield(L, -2, "data");
-
-        // format: string
-        lua_pushstring(L, gdk_pixbuf_format_get_name(im->getImageFormat()));
-        lua_setfield(L, -2, "format");
-
-        auto imageSize = im->getNaturalSize();
-        // image width: integer
-        lua_pushinteger(L, round_cast<int>(imageSize.width));
-        lua_setfield(L, -2, "imageWidth");
-        // image height: integer
-        lua_pushinteger(L, round_cast<int>(imageSize.height));
-        lua_setfield(L, -2, "imageHeight");
-
-        lua_pushlightuserdata(L, const_cast<void*>(static_cast<const void*>(im)));
-        lua_setfield(L, -2, "ref");
-
-        if (layer.has_value()) {
-            lua_pushinteger(L, as_signed(layer.value()));
-            lua_setfield(L, -2, "layer");  // add layer to text
-        }
-
-        if (page_nb.has_value()) {
-            lua_pushinteger(L, as_signed(page_nb.value()));
-            lua_setfield(L, -2, "page");  // add page to text
-        }
-
-        lua_settable(L, -3);  // add image to table
+    if (hasError) {
+        return lua_error(L);
     }
     return 1;
 }
