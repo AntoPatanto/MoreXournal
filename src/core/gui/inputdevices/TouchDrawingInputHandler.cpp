@@ -70,11 +70,18 @@ auto TouchDrawingInputHandler::handleImpl(InputEvent const& event) -> bool {
                 selection->mouseUp();
                 this->lastActionEndTimeStamp = event.timestamp;
             }
-            XojPageView* currentPage = this->getPageAtCurrentPosition(event);
-
-            if (currentPage) {
-                currentPage->onSequenceCancelEvent(event.deviceId);
+            XojPageView* pageToCancel = this->getValidSequenceStartPage();
+            if (!pageToCancel) {
+                pageToCancel = this->getPageAtCurrentPosition(event);
             }
+
+            if (pageToCancel) {
+                pageToCancel->onSequenceCancelEvent(this->primaryDeviceId ? this->primaryDeviceId : event.deviceId);
+            }
+            this->sequenceStartPage = nullptr;
+            this->deviceClassPressed = false;
+            this->inputRunning = false;
+            this->inputStartedOutsidePageArea = false;
         }
 
         if (mustEnd) {
@@ -94,6 +101,7 @@ auto TouchDrawingInputHandler::handleImpl(InputEvent const& event) -> bool {
     // Trigger start of action when pen/mouse is pressed
     if (event.type == BUTTON_PRESS_EVENT && this->primarySequence == nullptr) {
         this->primarySequence = event.sequence;
+        this->primaryDeviceId = event.deviceId;
         this->deviceClassPressed = true;
 
         this->actionStart(event);
@@ -119,7 +127,10 @@ auto TouchDrawingInputHandler::handleImpl(InputEvent const& event) -> bool {
 
     if (mustEnd) {
         this->primarySequence = nullptr;
-        this->actionEnd(event);
+        this->primaryDeviceId = DeviceId{};
+        if (this->inputRunning || this->sequenceStartPage) {
+            this->actionEnd(event);
+        }
 
         this->deviceClassPressed = false;
 
@@ -127,6 +138,41 @@ auto TouchDrawingInputHandler::handleImpl(InputEvent const& event) -> bool {
     }
 
     return false;
+}
+
+void TouchDrawingInputHandler::onBlock() { resetTouchState(); }
+
+void TouchDrawingInputHandler::onUnblock() { resetTouchState(); }
+
+void TouchDrawingInputHandler::resetTouchState() {
+    if (!this->primarySequence && !this->secondarySequence && !this->sequenceStartPage && !this->deviceClassPressed &&
+        !this->inputRunning) {
+        return;
+    }
+
+    if (auto* view = this->inputContext->getView()) {
+        view->getCursor()->setMouseDown(false);
+        if (EditSelection* selection = view->getSelection(); selection && selection->isMoving()) {
+            selection->mouseUp();
+        }
+    }
+    if (XojPageView* page = this->getValidSequenceStartPage()) {
+        page->onSequenceCancelEvent(this->primaryDeviceId);
+    }
+    if (this->inputStartedOutsidePageArea) {
+        if (ToolHandler* toolHandler = this->inputContext->getToolHandler();
+            toolHandler && toolHandler->pointActiveToolToToolbarTool()) {
+            toolHandler->fireToolChanged();
+        }
+    }
+
+    this->sequenceStartPage = nullptr;
+    this->primarySequence = nullptr;
+    this->secondarySequence = nullptr;
+    this->primaryDeviceId = DeviceId{};
+    this->deviceClassPressed = false;
+    this->inputRunning = false;
+    this->inputStartedOutsidePageArea = false;
 }
 
 auto TouchDrawingInputHandler::changeTool(InputEvent const& event) -> bool {
