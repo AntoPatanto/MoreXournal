@@ -285,6 +285,36 @@ SELECTION_TEST(undoRestoresTheFill, 1) {
     EXPECT_EQ(empty->getFill(), -1);
 }
 
+SELECTION_TEST(pastedElementsStayOnTop, 1) {
+    const Stroke* a = app.addRect(0, 100, 100);
+    const Stroke* b = app.addRect(0, 200, 100);
+    app.select(0, a);
+    app.copyAndPaste();
+    ASSERT_TRUE(app.sel());
+    const Element* pasted = app.sel()->getElementsView().clone().front();
+
+    app.control->reorderSelection(EditSelection::OrderChange::BringForward);
+    app.deselect();
+    EXPECT_EQ(app.elements(0), (Elements{a, b, pasted}));
+
+    app.undo();
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0), (Elements{a, b}));
+    app.redo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0), (Elements{a, b, pasted}));
+
+    // "Send backward" goes below one element, not nowhere
+    app.undo();
+    app.redo();
+    app.select(0, pasted);
+    app.control->reorderSelection(EditSelection::OrderChange::BringToFront);
+    app.control->reorderSelection(EditSelection::OrderChange::SendBackward);
+    app.deselect();
+    EXPECT_EQ(app.elements(0), (Elements{a, pasted, b}));
+}
+
 SELECTION_TEST(undoAfterRotatingAPastedSelectionKeepsItsRotation, 1) {
     const Stroke* s = app.addRect(0, 200, 200, 100, 40);
     app.select(0, s);

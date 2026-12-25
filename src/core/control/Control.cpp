@@ -2553,8 +2553,9 @@ void Control::clipboardPasteXournal(ObjectInputStream& in) {
         // this will undo a group of elements that are inserted
         auto pasteAddUndoAction = std::make_unique<AddUndoAction>(page, false);
         for (auto& e: elements) {
-            pasteAddUndoAction->addElement(layer, e.get(), layer->indexOf(e.get()));
-            selection->addElement(std::move(e), std::numeric_limits<Element::Index>::max());
+            constexpr auto ON_TOP = std::numeric_limits<Element::Index>::max();
+            pasteAddUndoAction->addElement(layer, e.get(), ON_TOP);
+            selection->addElement(std::move(e), ON_TOP);
         }
         undoRedo->addUndoAction(std::move(pasteAddUndoAction));
 

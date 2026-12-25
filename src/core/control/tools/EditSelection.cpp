@@ -498,6 +498,12 @@ auto EditSelection::getInsertionOrder() const -> const InsertionOrder& { return 
 
 auto EditSelection::rearrangeInsertionOrder(const OrderChange change) -> UndoActionPtr {
     InsertionOrder orderOwned = this->contents->stealInsertionOrder();
+    PageRef page = this->view->getPage();
+    // "On top" is stored as the largest index: replace it by the actual index before computing with it
+    auto topIndex = static_cast<Element::Index>(page->getSelectedLayer()->getElementsView().size());
+    for (auto& [_, pos]: orderOwned) {
+        pos = std::min(pos, topIndex++);
+    }
     auto oldOrd = refInsertionOrder(orderOwned);
     std::string desc = _("Arrange");
     switch (change) {
@@ -539,7 +545,6 @@ auto EditSelection::rearrangeInsertionOrder(const OrderChange change) -> UndoAct
 
     auto newOrd = refInsertionOrder(orderOwned);
     this->contents->replaceInsertionOrder(std::move(orderOwned));
-    PageRef page = this->view->getPage();
 
     return std::make_unique<ArrangeUndoAction>(page, page->getSelectedLayer(), desc, std::move(oldOrd),
                                                std::move(newOrd));
