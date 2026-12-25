@@ -20,6 +20,7 @@
 
 #include <gtest/gtest.h>
 
+#include "control/DeviceListHelper.h"
 #include "control/XournalMain.h"
 #include "control/settings/ButtonConfig.h"
 #include "control/settings/Settings.h"
@@ -1147,7 +1148,8 @@ TEST(SettingsTest, testTwoWindowsDoNotOverwriteEachOthersChanges) {
     winA.transactionStart();
     winA.setSnapGrid(false);
     winA.setMcpPort(47999);
-    winA.getButtonConfig(BUTTON_MOUSE_RIGHT)->action = TOOL_HAND;
+    winA.getButtonConfig(BUTTON_TOUCH)->device = "Wacom Touch";
+    winA.setDeviceClassForDevice("Wacom Pen", GDK_SOURCE_PEN, InputDeviceTypeOption::Pen);
     winA.transactionEnd();
 
     // Window B saves with NO changes (e.g. closing an untouched window): must leave A's file intact
@@ -1157,7 +1159,8 @@ TEST(SettingsTest, testTwoWindowsDoNotOverwriteEachOthersChanges) {
         ASSERT_TRUE(check.load());
         EXPECT_FALSE(check.isSnapGrid());
         EXPECT_EQ(check.getMcpPort(), 47999);
-        EXPECT_EQ(check.getButtonConfig(BUTTON_MOUSE_RIGHT)->getAction(), TOOL_HAND);
+        EXPECT_EQ(check.getButtonConfig(BUTTON_TOUCH)->device, "Wacom Touch");
+        EXPECT_EQ(check.getDeviceClassForDevice("Wacom Pen", GDK_SOURCE_PEN), InputDeviceTypeOption::Pen);
     }
 
     // Window B now makes an unrelated change and saves, then makes a second change and saves
@@ -1169,7 +1172,8 @@ TEST(SettingsTest, testTwoWindowsDoNotOverwriteEachOthersChanges) {
     ASSERT_TRUE(finalLoaded.load());
     EXPECT_FALSE(finalLoaded.isSnapGrid());
     EXPECT_EQ(finalLoaded.getMcpPort(), 47999);
-    EXPECT_EQ(finalLoaded.getButtonConfig(BUTTON_MOUSE_RIGHT)->getAction(), TOOL_HAND);
+    EXPECT_EQ(finalLoaded.getButtonConfig(BUTTON_TOUCH)->device, "Wacom Touch");
+    EXPECT_EQ(finalLoaded.getDeviceClassForDevice("Wacom Pen", GDK_SOURCE_PEN), InputDeviceTypeOption::Pen);
     EXPECT_EQ(finalLoaded.getSidebarWidth(), 260);
     EXPECT_EQ(finalLoaded.getAutosaveTimeout(), 7);
 }

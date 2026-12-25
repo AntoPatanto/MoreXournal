@@ -11,6 +11,7 @@
 
 #include <array>
 #include <fstream>
+#include <memory>
 #include <string>
 
 #include <glib.h>

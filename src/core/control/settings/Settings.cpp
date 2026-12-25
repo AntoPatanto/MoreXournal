@@ -234,7 +234,8 @@ auto serializeXmlDoc(xmlDocPtr doc) -> std::string {
     return result;
 }
 
-auto writeFileAtomically(const fs::path& savePath, std::string_view contents, std::string& outError) -> bool {
+auto writeFileAtomically(const fs::path& savePath, std::string_view contents, bool forcePrivate, std::string& outError)
+        -> bool {
     const fs::path targetPath = resolveSymlinkTarget(savePath);
     const fs::path parentDir = targetPath.parent_path();
     if (!parentDir.empty()) {
@@ -248,9 +249,11 @@ auto writeFileAtomically(const fs::path& savePath, std::string_view contents, st
 
 #ifndef _WIN32
     mode_t targetMode = 0600;
-    struct stat st{};
-    if (::stat(targetPath.c_str(), &st) == 0) {
-        targetMode = st.st_mode & 0777;
+    if (!forcePrivate) {
+        struct stat st{};
+        if (::stat(targetPath.c_str(), &st) == 0) {
+            targetMode = st.st_mode & 0777;
+        }
     }
 #endif
 
@@ -890,7 +893,7 @@ void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
         g_warning("Settings::%s:No name property!\n", cur->name);
         return;
     }
-    const xmlChar* name = nameOwner.get();
+    xmlChar* name = nameOwner.get();
 
     if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("font")) == 0) {
         XmlCharUPtr font = getXmlProp(cur, "font");
@@ -913,7 +916,7 @@ void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
         g_warning("Settings::No value property!\n");
         return;
     }
-    const xmlChar* value = valueOwner.get();
+    xmlChar* value = valueOwner.get();
 
     // TODO(fabian): remove this typo fix in 2-3 release cycles
     if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("presureSensitivity")) == 0) {
@@ -2051,8 +2054,12 @@ void Settings::save() {
         }
     }
 
+    const bool hasMcpToken =
+            !this->mcpToken.empty() || (merged && bytesToWrite.find("name=\"mcpToken\"") != std::string::npos &&
+                                        bytesToWrite.find("name=\"mcpToken\" value=\"\"") == std::string::npos);
+
     std::string writeError;
-    if (!writeFileAtomically(savePath, bytesToWrite, writeError)) {
+    if (!writeFileAtomically(savePath, bytesToWrite, hasMcpToken, writeError)) {
         this->lastSaveError = writeError;
         g_warning("Settings::save: Failed to save settings to \"%s\": %s", char_cast(savePath.u8string().c_str()),
                   writeError.c_str());
