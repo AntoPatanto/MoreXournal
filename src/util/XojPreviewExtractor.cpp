@@ -28,6 +28,8 @@ const size_t TAG_PREVIEW_END_NAME_LEN = strlen(TAG_PREVIEW_END_NAME);
 // see https://stackoverflow.com/a/4715480/2907484
 // round it up a bit
 constexpr auto BUF_SIZE = 68000;
+// Cap zip thumbnail size so untrusted archive headers cannot trigger huge allocations.
+constexpr zip_uint64_t MAX_THUMBNAIL_BYTES = 16U * 1024U * 1024U;
 
 XojPreviewExtractor::XojPreviewExtractor() = default;
 
@@ -106,6 +108,10 @@ auto XojPreviewExtractor::readPreview(char* buffer, int len) -> PreviewExtractRe
  * @return true if a preview was read, false if not
  */
 auto XojPreviewExtractor::readFile(const fs::path& file) -> PreviewExtractResult {
+    g_free(data);
+    data = nullptr;
+    dataLen = 0;
+
     // check file extensions
     if (!Util::hasXournalFileExt(file)) {
         return PREVIEW_RESULT_BAD_FILE_EXTENSION;
@@ -141,9 +147,7 @@ auto XojPreviewExtractor::readFile(const fs::path& file) -> PreviewExtractResult
         return PREVIEW_RESULT_NO_PREVIEW;
     }
 
-    if (thumbStat.valid & ZIP_STAT_SIZE) {
-        dataLen = thumbStat.size;
-    } else {
+    if (!(thumbStat.valid & ZIP_STAT_SIZE) || thumbStat.size == 0 || thumbStat.size > MAX_THUMBNAIL_BYTES) {
         zip_close(zipFp);
         return PREVIEW_RESULT_ERROR_READING_PREVIEW;
     }
@@ -155,12 +159,20 @@ auto XojPreviewExtractor::readFile(const fs::path& file) -> PreviewExtractResult
         return PREVIEW_RESULT_ERROR_READING_PREVIEW;
     }
 
-    data = static_cast<unsigned char*>(g_malloc(thumbStat.size));
+    data = static_cast<unsigned char*>(g_try_malloc(static_cast<gsize>(thumbStat.size)));
+    if (!data) {
+        zip_fclose(thumb);
+        zip_close(zipFp);
+        return PREVIEW_RESULT_ERROR_READING_PREVIEW;
+    }
+
+    const zip_uint64_t expectedLen = thumbStat.size;
     zip_uint64_t readBytes = 0;
-    while (readBytes < dataLen) {
-        zip_int64_t read = zip_fread(thumb, data, thumbStat.size);
-        if (read == -1) {
+    while (readBytes < expectedLen) {
+        zip_int64_t read = zip_fread(thumb, data + readBytes, expectedLen - readBytes);
+        if (read <= 0) {
             g_free(data);
+            data = nullptr;
             zip_fclose(thumb);
             zip_close(zipFp);
             return PREVIEW_RESULT_ERROR_READING_PREVIEW;
@@ -168,6 +180,7 @@ auto XojPreviewExtractor::readFile(const fs::path& file) -> PreviewExtractResult
         readBytes += static_cast<zip_uint64_t>(read);
     }
 
+    dataLen = static_cast<gsize>(expectedLen);
     zip_fclose(thumb);
     zip_close(zipFp);
     return PREVIEW_RESULT_IMAGE_READ;
