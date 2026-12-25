@@ -2141,7 +2141,7 @@ void Control::exportAsPdf() {
     auto suggestedPath = createExportFilePath(this->doc, this->settings);
 
     auto callback = [ctrl = this](std::optional<fs::path> out) {
-        if (out) {
+        if (out && BaseExportJob::testFilepath(ctrl, *out)) {
             auto* job = new PdfExportJob(ctrl, std::move(*out));
             ctrl->scheduler->addJob(job, JOB_PRIORITY_NONE);
             job->unref();
@@ -2180,7 +2180,7 @@ void Control::exportAs() {
                 xoj::SaveExportDialog::showExportFileDialog(
                         ctrl->getGtkWindow(), ctrl->settings, std::move(suggestedPath), filetype,
                         [ctrl, params = std::move(params)](std::optional<fs::path> p) mutable {
-                            if (p) {
+                            if (p && BaseExportJob::testFilepath(ctrl, *p)) {
                                 auto* job = new CustomExportJob(ctrl, std::move(p.value()), std::move(params));
                                 ctrl->getScheduler()->addJob(job, JOB_PRIORITY_NONE);
                                 job->unref();

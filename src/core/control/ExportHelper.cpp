@@ -15,6 +15,7 @@
 #include "pdf/base/XojPdfExport.h"          // for XojPdfExport
 #include "pdf/base/XojPdfExportFactory.h"   // for XojPdfExportFactory
 #include "util/ElementRange.h"              // for parse, PageRangeVector
+#include "util/StringUtils.h"               // for char_cast
 #include "util/i18n.h"                      // for _
 #include "util/raii/GObjectSPtr.h"          // for GObjectSPtr
 
@@ -27,8 +28,11 @@ void exportImg(Document* doc, fs::path outfile, const char* range, const char* l
 
     ExportFormat format = EXPORT_GRAPHICS_PNG;
 
-    if (outfile.extension() == ".svg") {
+    const auto extension = outfile.extension().u8string();
+    if (g_ascii_strcasecmp(char_cast(extension.c_str()), ".svg") == 0) {
         format = EXPORT_GRAPHICS_SVG;
+    } else if (g_ascii_strcasecmp(char_cast(extension.c_str()), ".png") != 0) {
+        g_warning("%s", FC(_F("Unknown image file extension \"{1}\": exporting as PNG") % extension));
     }
 
     PageRangeVector exportRange;
