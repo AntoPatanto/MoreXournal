@@ -4055,6 +4055,8 @@ static int applib_clearSelection(lua_State* L) {
 /**
  * Adds those elements from the current layer to the current selection,
  * whose addresses are in refs. If there is no selection create one.
+ * If an existing selection belongs to another page or layer, it is cleared first.
+ * Does nothing if none of the references match an element on the current layer.
  *
  * @param refs lightuserdata[] references to elements from the current layer
  *
@@ -4070,6 +4072,9 @@ static int applib_addToSelection(lua_State* L) {
 
     Plugin* plugin = Plugin::getPluginFromLua(L);
     Control* control = plugin->getControl();
+    if (!control->getCurrentPage()) {
+        return luaL_error(L, "No page!");
+    }
     PageRef page = control->getCurrentPage();
     XournalView* xournal = control->getWindow()->getXournal();
     EditSelection* sel = xournal->getSelection();
@@ -4079,18 +4084,31 @@ static int applib_addToSelection(lua_State* L) {
     lua_pushnil(L);
     while (lua_next(L, 1) != 0) {
         void* ref = lua_touserdata(L, -1);
-        refs.emplace(ref);
+        if (ref != nullptr) {
+            refs.emplace(ref);
+        }
         lua_pop(L, 1);
     }
     lua_pop(L, 1);  // Stack is now the same as it was on entry to this function
 
+    Layer* currentLayer = page->getSelectedLayer();
     InsertionOrderRef insertionOrder;
     insertionOrder.reserve(refs.size());
     Element::Index n = 0;
-    for (auto&& e: page->getSelectedLayer()->getElementsView()) {
+    for (auto&& e: currentLayer->getElementsView()) {
         if (refs.count(const_cast<void*>(static_cast<const void*>(e)))) {
-            insertionOrder.emplace_back(e, n++);
+            insertionOrder.emplace_back(e, n);
         }
+        ++n;
+    }
+
+    if (insertionOrder.empty()) {
+        return 0;
+    }
+
+    if (sel && (sel->getSourcePage() != page || sel->getSourceLayer() != currentLayer || sel->getView() != view)) {
+        xournal->clearSelection();
+        sel = nullptr;
     }
 
     auto newSel = sel ? SelectionFactory::addElementsFromActiveLayer(control, sel, insertionOrder) :
