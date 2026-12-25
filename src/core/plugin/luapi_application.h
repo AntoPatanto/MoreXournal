@@ -3469,9 +3469,11 @@ static int applib_setZoom(lua_State* L) {
 
 
 /**
- * Exports the current document as a pdf or as a svg or png image
+ * Exports the current document as a pdf or as a svg or png image.
+ * Raises an error if outputFile is missing or does not end in .pdf, .svg, or .png (case-insensitive).
  *
- * @param opts {outputFile:string, range:string, background:string, progressiveMode: boolean, backend: string}
+ * @param opts {outputFile:string, range:string, layerRange:string, background:string, progressiveMode:boolean,
+ * backend:string, pngDpi:integer, pngWidth:integer, pngHeight:integer}
  *
  * Example 1:
  * app.export({["outputFile"] = "Test.pdf", ["range"] = "2-5; 7", ["background"] = "none", ["progressiveMode"] = true})
@@ -3505,7 +3507,12 @@ static int applib_export(lua_State* L) {
     lua_getfield(L, 1, "progressiveMode");
     lua_getfield(L, 1, "pngDpi");
     lua_getfield(L, 1, "pngWidth");
-    lua_getfield(L, 1, "dpiHeight");
+    lua_getfield(L, 1, "pngHeight");
+    if (lua_isnil(L, -1)) {
+        // Backwards compatibility with the historical typo "dpiHeight".
+        lua_pop(L, 1);
+        lua_getfield(L, 1, "dpiHeight");
+    }
 
     // stack now has following:
     //    1 = param table
@@ -3517,7 +3524,7 @@ static int applib_export(lua_State* L) {
     //   -4 = progressiveMode
     //   -3 = pngDpi
     //   -2 = pngWidth
-    //   -1 = dpiHeight
+    //   -1 = pngHeight
 
     const char* outputFile = luaL_optstring(L, -8, nullptr);
     const char* range = luaL_optstring(L, -7, nullptr);
@@ -3549,17 +3556,32 @@ static int applib_export(lua_State* L) {
         return luaL_error(L, "Missing output file!");
     }
 
-    fs::path file = fs::path(outputFile);
-    auto extension = file.extension();
+    bool hasError = false;
+    {
+        fs::path file = fs::path(outputFile);
+        std::string extension = StringUtils::toLowerCase(file.extension().string());
+        std::string errMsg;
 
-    try {
-        if (extension == ".pdf") {
-            ExportHelper::exportPdf(doc, outputFile, range, layerRange, bgType, progressiveMode, backendType);
-        } else if (extension == ".svg" || extension == ".png") {
-            ExportHelper::exportImg(doc, outputFile, range, layerRange, pngDpi, pngWidth, pngHeight, bgType);
+        try {
+            if (extension == ".pdf") {
+                ExportHelper::exportPdf(doc, outputFile, range, layerRange, bgType, progressiveMode, backendType);
+            } else if (extension == ".svg" || extension == ".png") {
+                ExportHelper::exportImg(doc, outputFile, range, layerRange, pngDpi, pngWidth, pngHeight, bgType);
+            } else {
+                errMsg = "Unsupported output file extension '" + extension + "' (expected .pdf, .svg, or .png)";
+                hasError = true;
+            }
+        } catch (const std::exception& e) {
+            errMsg = std::string("Error exporting document: ") + e.what();
+            hasError = true;
         }
-    } catch (const std::exception& e) {
-        return luaL_error(L, "Error exporting document: %s", e.what());
+
+        if (hasError) {
+            pushLuaErrorMessage(L, errMsg);
+        }
+    }
+    if (hasError) {
+        return lua_error(L);
     }
 
     return 0;
