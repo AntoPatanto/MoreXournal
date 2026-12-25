@@ -11,10 +11,13 @@
 
 
 #include <filesystem>
+#include <fstream>
 
+#include <glib.h>
 #include <gtest/gtest.h>
 
 #include "util/PathUtil.h"
+#include "util/StringUtils.h"
 #include "util/raii/CStringWrapper.h"
 
 #include "filesystem.h"
@@ -226,4 +229,56 @@ TEST(UtilPath, pathGFilenameConvertion) {
 TEST(UtilPath, testConfigFolderIsNotSharedWithXournalpp) {
     // MoreXournal must not read or write the configuration of an installed Xournal++
     EXPECT_EQ(Util::getConfigFolder().filename(), fs::path("morexournal"));
+}
+
+#ifndef _WIN32
+TEST(UtilPath, normalizeAssetPathThroughSymlinkedBase) {
+    const fs::path root = Util::getTmpDirSubfolder() / "files10_symlink_path_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+
+    const fs::path realDocs = root / "disk2" / "Documents";
+    const fs::path uniDir = realDocs / "uni";
+    const fs::path downloadsDir = root / "home" / "Downloads";
+    const fs::path homeDir = root / "home";
+    const fs::path docsLink = homeDir / "Documents";
+
+    fs::create_directories(uniDir);
+    fs::create_directories(downloadsDir);
+    fs::create_directory_symlink(realDocs, docsLink);
+
+    const fs::path pdfPath = downloadsDir / "x.pdf";
+    {
+        std::ofstream out(pdfPath);
+        out << "%PDF-1.4\n";
+    }
+
+    const fs::path relPath =
+            Util::normalizeAssetPath(pdfPath, docsLink / "uni", Util::PathStorageMode::AS_RELATIVE_PATH);
+    EXPECT_TRUE(fs::equivalent(docsLink / "uni" / relPath, pdfPath));
+    EXPECT_TRUE(fs::equivalent(uniDir / relPath, pdfPath));
+
+    fs::remove_all(root, ec);
+}
+#endif
+
+TEST(UtilPath, encodeAndDecodeNonUtf8Path) {
+    // Valid UTF-8 paths (including literal '%' and CJK) must pass through unchanged.
+    EXPECT_EQ(Util::encodeNonUtf8Path(u8"notes/50% file%20name.pdf"), u8"notes/50% file%20name.pdf");
+    EXPECT_EQ(Util::encodeNonUtf8Path(u8"cjk/测试.pdf"), u8"cjk/测试.pdf");
+    EXPECT_FALSE(Util::decodeNonUtf8Path(fs::path(u8"notes/50% file%20name.pdf")).has_value());
+    EXPECT_FALSE(Util::decodeNonUtf8Path(fs::path(u8"notes/file%20name.pdf")).has_value());
+
+    // Raw Latin-1 byte 0xE9 in "perché.pdf" must be percent-encoded into valid UTF-8.
+    const std::string rawLatin1 = "dir/50% perch\xe9.pdf";
+    const std::u8string rawU8(rawLatin1.begin(), rawLatin1.end());
+    const std::u8string encoded = Util::encodeNonUtf8Path(rawU8);
+    EXPECT_EQ(encoded, u8"dir/50%25 perch%E9.pdf");
+    EXPECT_TRUE(g_utf8_validate(char_cast(encoded.data()), static_cast<gssize>(encoded.size()), nullptr));
+
+#ifndef _WIN32
+    const auto decoded = Util::decodeNonUtf8Path(fs::path(encoded));
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->generic_string(), rawLatin1);
+#endif
 }
