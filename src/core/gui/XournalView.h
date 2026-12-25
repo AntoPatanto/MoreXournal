@@ -15,6 +15,7 @@
 #include <limits>   // for numeric_limits
 #include <memory>   // for unique_ptr
 #include <string>   // for string
+#include <unordered_set>
 #include <utility>  // for pair
 #include <vector>   // for vector
 
@@ -175,6 +176,9 @@ private:
     static auto clearMemoryTimer(XournalView* widget) -> gboolean;
 
     void cleanupBufferCache();
+
+    /// The pages whose rendering is worth keeping: those on screen and those to be preloaded
+    std::unordered_set<const XojPageView*> getPagesToRetain();
 
     /// Drop the queued rendering of pages which are neither visible nor to be preloaded
     void dropStaleRenderJobs();

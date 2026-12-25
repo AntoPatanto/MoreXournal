@@ -121,17 +121,13 @@ auto XournalView::clearMemoryTimer(XournalView* widget) -> gboolean {
 }
 
 auto XournalView::cleanupBufferCache() -> void {
-    const auto& [pagesLower, pagesUpper] = this->preloadPageBounds(this->currentPage, this->viewPages.size());
-    xoj_assert(pagesLower <= pagesUpper);
-
     std::unordered_set<size_t> retainedPdfPages;
+    const auto retained = getPagesToRetain();
 
     for (size_t i = 0; i < this->viewPages.size(); i++) {
         auto&& page = this->viewPages[i];
-        const bool isPreload = pagesLower <= i && i < pagesUpper;
-        const bool shouldRetain = isPreload || page->isVisible();
 
-        if (shouldRetain) {
+        if (retained.find(page.get()) != retained.end()) {
             const size_t pdfPageNo = page->getPage()->getPdfPageNr();
             if (pdfPageNo != npos) {
                 retainedPdfPages.insert(pdfPageNo);
@@ -445,7 +441,7 @@ void XournalView::pageSelected(size_t page) {
     }
 }
 
-void XournalView::dropStaleRenderJobs() {
+auto XournalView::getPagesToRetain() -> std::unordered_set<const XojPageView*> {
     const auto& [pagesLower, pagesUpper] = this->preloadPageBounds(this->currentPage, this->viewPages.size());
 
     std::unordered_set<const XojPageView*> retained;
@@ -456,8 +452,11 @@ void XournalView::dropStaleRenderJobs() {
     this->getLayout()->forEachEntriesIntersectingRange(
             Range(this->getLayout()->getVisibleRect()),
             [&](size_t i, const Range&, xoj::util::Point<int>) { retained.insert(this->viewPages[i].get()); });
+    return retained;
+}
 
-    for (XojPageView* view: this->control->getScheduler()->dropRenderJobsExcept(retained)) {
+void XournalView::dropStaleRenderJobs() {
+    for (XojPageView* view: this->control->getScheduler()->dropRenderJobsExcept(getPagesToRetain())) {
         view->discardPendingRender();
     }
 }
