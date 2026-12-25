@@ -11,6 +11,13 @@
 
 #include <fstream>  // for ofstream
 
+#ifndef _WIN32
+#include <csignal>
+
+#include <sys/resource.h>
+#include <sys/stat.h>
+#endif
+
 #include <gtest/gtest.h>
 
 #include "control/XournalMain.h"
@@ -833,4 +840,284 @@ TEST(SettingsTest, testDamagedPropertyAndAttributeValuesDoNotAbortLoad) {
     EXPECT_NO_THROW(ASSERT_TRUE(loaded2.load()));
     EXPECT_EQ(loaded2.getSidebarNumberingStyle(), SidebarNumberingStyle::DEFAULT);
     EXPECT_EQ(loaded2.getPairsOffset(), 100);
+}
+
+TEST(SettingsTest, testNonUtf8AndControlCharPathsRoundTripWithoutCorruptingSettings) {
+#ifdef _WIN32
+    GTEST_SKIP() << "Non-UTF-8 raw byte filenames are POSIX-specific";
+#else
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_nonUtf8Path.xml"};
+    const fs::path latin1Dir(std::string("/tmp/caf\xE9-notes"));
+    const fs::path ctrlDir(std::string("/tmp/bad\x01"
+                                       "dir"));
+    const fs::path utf8Dir("/tmp/valid-utf8-caf\xC3\xA9");
+
+    {
+        Settings s(tmp.path);
+        s.transactionStart();
+        s.setSnapGrid(false);
+        s.setMcpPort(47999);
+        s.latexSettings.genCmd = "lualatex {}";
+        s.setLastSavePath(latin1Dir);
+        s.setLastOpenPath(ctrlDir);
+        s.setLastImagePath(utf8Dir);
+        s.transactionEnd();
+    }
+
+    // Valid UTF-8 path stays plain (not URI-encoded) for backwards compatibility
+    {
+        std::ifstream in(tmp.path, std::ios::binary);
+        const std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        EXPECT_NE(xml.find("/tmp/valid-utf8-caf\xC3\xA9"), std::string::npos);
+        EXPECT_NE(xml.find("file:///tmp/caf%E9-notes"), std::string::npos);
+        EXPECT_NE(xml.find("file:///tmp/bad%01dir"), std::string::npos);
+    }
+
+    Settings loaded(tmp.path);
+    ASSERT_TRUE(loaded.load());
+    EXPECT_FALSE(loaded.isSnapGrid());
+    EXPECT_EQ(loaded.getMcpPort(), 47999);
+    EXPECT_EQ(loaded.latexSettings.genCmd, "lualatex {}");
+    EXPECT_EQ(loaded.getLastSavePath(), latin1Dir);
+    EXPECT_EQ(loaded.getLastOpenPath(), ctrlDir);
+    EXPECT_EQ(loaded.getLastImagePath(), utf8Dir);
+#endif
+}
+
+TEST(SettingsTest, testUnreadableSettingsFilesAreMovedToBrokenAndNotLost) {
+    const fs::path baseDir = fs::temp_directory_path() / "morexournal-test-broken-settings";
+    std::error_code ec;
+    fs::remove_all(baseDir, ec);
+    fs::create_directories(baseDir);
+
+    const std::vector<std::pair<std::string, std::string>> cases = {
+            {"truncated", "<?xml version=\"1.0\"?>\n<settings>\n  <property name=\"mcpPort\" val"},
+            {"empty", ""},
+            {"zeros", std::string(128, '\0')},
+            {"wrong_root", "<?xml version=\"1.0\"?>\n<notsettings/>\n"},
+    };
+
+    for (const auto& [label, content]: cases) {
+        const fs::path dir = baseDir / label;
+        fs::create_directories(dir);
+        const fs::path file = dir / "settings.xml";
+        const fs::path broken = dir / "settings.xml.broken";
+        {
+            std::ofstream out(file, std::ios::binary);
+            out.write(content.data(), static_cast<std::streamsize>(content.size()));
+        }
+
+        Settings s(file);
+        EXPECT_FALSE(s.load()) << "case=" << label;
+        auto backup = s.consumeBrokenSettingsBackupPath();
+        ASSERT_TRUE(backup.has_value()) << "case=" << label;
+        EXPECT_EQ(*backup, broken) << "case=" << label;
+        EXPECT_FALSE(s.consumeBrokenSettingsBackupPath().has_value());
+
+        auto notice = s.consumeLoadFailureNotice();
+        ASSERT_TRUE(notice.has_value()) << "case=" << label;
+        EXPECT_FALSE(notice->empty());
+        EXPECT_FALSE(s.consumeLoadFailureNotice().has_value());
+
+        ASSERT_TRUE(fs::exists(broken)) << "case=" << label;
+        std::ifstream brokenIn(broken, std::ios::binary);
+        const std::string savedBroken((std::istreambuf_iterator<char>(brokenIn)), std::istreambuf_iterator<char>());
+        EXPECT_EQ(savedBroken, content) << "case=" << label;
+
+        // A later save writes a fresh settings.xml without touching settings.xml.broken
+        s.setSidebarWidth(240);
+        ASSERT_TRUE(fs::exists(file));
+        Settings reloaded(file);
+        ASSERT_TRUE(reloaded.load());
+        EXPECT_EQ(reloaded.getSidebarWidth(), 240);
+
+        std::ifstream brokenAfter(broken, std::ios::binary);
+        const std::string brokenBytesAfter((std::istreambuf_iterator<char>(brokenAfter)),
+                                           std::istreambuf_iterator<char>());
+        EXPECT_EQ(brokenBytesAfter, content) << "case=" << label;
+    }
+
+    fs::remove_all(baseDir, ec);
+}
+
+TEST(SettingsTest, testAtomicSavePreservesSymlinkAndPermissions) {
+#ifdef _WIN32
+    GTEST_SKIP() << "POSIX permissions and symlinks test";
+#else
+    const fs::path baseDir = fs::temp_directory_path() / "morexournal-test-atomic-symlink-perms";
+    std::error_code ec;
+    fs::remove_all(baseDir, ec);
+    const fs::path realDir = baseDir / "dotfiles";
+    const fs::path cfgDir = baseDir / "config";
+    fs::create_directories(realDir);
+    fs::create_directories(cfgDir);
+
+    const fs::path realFile = realDir / "settings.xml";
+    const fs::path linkFile = cfgDir / "settings.xml";
+    {
+        Settings init(realFile);
+        init.setSidebarWidth(180);
+    }
+    ASSERT_EQ(::chmod(realFile.c_str(), 0640), 0);
+
+    std::error_code symEc;
+    fs::create_symlink(realFile, linkFile, symEc);
+    if (symEc) {
+        fs::remove_all(baseDir, ec);
+        GTEST_SKIP() << "Symlinks unsupported: " << symEc.message();
+    }
+
+    Settings s(linkFile);
+    ASSERT_TRUE(s.load());
+    EXPECT_EQ(s.getSidebarWidth(), 180);
+    s.setSidebarWidth(260);
+
+    // Symlink must still be a symlink pointing to realFile
+    EXPECT_TRUE(fs::is_symlink(fs::symlink_status(linkFile)));
+    EXPECT_EQ(fs::read_symlink(linkFile), realFile);
+
+    // Permissions on realFile must be preserved (0640)
+    struct stat st{};
+    ASSERT_EQ(::stat(realFile.c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0640);
+
+    // New value persisted
+    Settings check(linkFile);
+    ASSERT_TRUE(check.load());
+    EXPECT_EQ(check.getSidebarWidth(), 260);
+
+    // No stray .tmp files left behind
+    for (const auto& entry: fs::directory_iterator(realDir)) {
+        EXPECT_EQ(entry.path().filename().string().find(".tmp."), std::string::npos);
+    }
+
+    fs::remove_all(baseDir, ec);
+#endif
+}
+
+TEST(SettingsTest, testFailedSaveKeepsExistingFileIntactAndReportsError) {
+#ifdef _WIN32
+    GTEST_SKIP() << "POSIX RLIMIT_FSIZE test";
+#else
+    const fs::path baseDir = fs::temp_directory_path() / "morexournal-test-save-error";
+    std::error_code ec;
+    fs::remove_all(baseDir, ec);
+    fs::create_directories(baseDir);
+
+    const fs::path file = baseDir / "settings.xml";
+    {
+        Settings init(file);
+        init.setSidebarWidth(190);
+        init.setMcpPort(47999);
+    }
+
+    std::string originalBytes;
+    {
+        std::ifstream in(file, std::ios::binary);
+        originalBytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    ASSERT_GT(originalBytes.size(), 4096U);
+
+    Settings s(file);
+    ASSERT_TRUE(s.load());
+    int errorCount = 0;
+    s.setSaveErrorCallback([&](const std::string& msg) {
+        ++errorCount;
+        EXPECT_FALSE(msg.empty());
+    });
+
+    struct rlimit oldLimit{};
+    ASSERT_EQ(::getrlimit(RLIMIT_FSIZE, &oldLimit), 0);
+    auto oldSig = std::signal(SIGXFSZ, SIG_IGN);
+
+    struct rlimit smallLimit = oldLimit;
+    smallLimit.rlim_cur = 1024;
+    const bool limitSet = (::setrlimit(RLIMIT_FSIZE, &smallLimit) == 0);
+    if (limitSet) {
+        s.setSidebarWidth(275);
+        s.setSidebarWidth(280);
+        ::setrlimit(RLIMIT_FSIZE, &oldLimit);
+    }
+    std::signal(SIGXFSZ, oldSig);
+
+    if (!limitSet) {
+        fs::remove_all(baseDir, ec);
+        GTEST_SKIP() << "Could not set RLIMIT_FSIZE in this environment";
+    }
+
+    EXPECT_FALSE(s.getLastSaveError().empty());
+    EXPECT_EQ(errorCount, 1);
+
+    // Original settings.xml must be completely untouched and still loadable
+    std::string afterBytes;
+    {
+        std::ifstream in(file, std::ios::binary);
+        afterBytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    EXPECT_EQ(afterBytes, originalBytes);
+
+    // No temp files left behind
+    for (const auto& entry: fs::directory_iterator(baseDir)) {
+        EXPECT_EQ(entry.path().filename().string().find(".tmp."), std::string::npos);
+    }
+
+    // Saving succeeds again once the limit is restored
+    s.setSidebarWidth(290);
+    EXPECT_TRUE(s.getLastSaveError().empty());
+    Settings check(file);
+    ASSERT_TRUE(check.load());
+    EXPECT_EQ(check.getSidebarWidth(), 290);
+    EXPECT_EQ(check.getMcpPort(), 47999);
+
+    fs::remove_all(baseDir, ec);
+#endif
+}
+
+TEST(SettingsTest, testTwoWindowsDoNotOverwriteEachOthersChanges) {
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_twoWindows.xml"};
+    {
+        Settings init(tmp.path);
+        init.transactionStart();
+        init.setSnapGrid(true);
+        init.setSidebarWidth(150);
+        init.setAutosaveTimeout(3);
+        init.setMcpPort(47615);
+        init.transactionEnd();
+    }
+
+    // Both windows load the same file
+    Settings winA(tmp.path);
+    Settings winB(tmp.path);
+    ASSERT_TRUE(winA.load());
+    ASSERT_TRUE(winB.load());
+
+    // Window A changes settings and saves
+    winA.transactionStart();
+    winA.setSnapGrid(false);
+    winA.setMcpPort(47999);
+    winA.getButtonConfig(BUTTON_MOUSE_RIGHT)->action = TOOL_HAND;
+    winA.transactionEnd();
+
+    // Window B saves with NO changes (e.g. closing an untouched window): must leave A's file intact
+    winB.save();
+    {
+        Settings check(tmp.path);
+        ASSERT_TRUE(check.load());
+        EXPECT_FALSE(check.isSnapGrid());
+        EXPECT_EQ(check.getMcpPort(), 47999);
+        EXPECT_EQ(check.getButtonConfig(BUTTON_MOUSE_RIGHT)->getAction(), TOOL_HAND);
+    }
+
+    // Window B now makes an unrelated change and saves, then makes a second change and saves
+    winB.setSidebarWidth(260);
+    winB.setAutosaveTimeout(7);
+
+    // Final file must contain BOTH Window A's changes and Window B's changes
+    Settings finalLoaded(tmp.path);
+    ASSERT_TRUE(finalLoaded.load());
+    EXPECT_FALSE(finalLoaded.isSnapGrid());
+    EXPECT_EQ(finalLoaded.getMcpPort(), 47999);
+    EXPECT_EQ(finalLoaded.getButtonConfig(BUTTON_MOUSE_RIGHT)->getAction(), TOOL_HAND);
+    EXPECT_EQ(finalLoaded.getSidebarWidth(), 260);
+    EXPECT_EQ(finalLoaded.getAutosaveTimeout(), 7);
 }

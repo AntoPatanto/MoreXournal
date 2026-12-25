@@ -476,6 +476,11 @@ void on_startup(GApplication* application, XMPtr app_data) {
         Util::execInUiThread(
                 [=]() { XojMsgBox::showErrorToUser(app_data->control->getGtkWindow(), migrateResult.message); });
     }
+    if (auto loadNotice = app_data->control->getSettings()->consumeLoadFailureNotice()) {
+        Util::execInUiThread([win = app_data->control->getGtkWindow(), msg = std::move(*loadNotice)]() {
+            XojMsgBox::showErrorToUser(win, msg);
+        });
+    }
 
     gtk_application_set_menubar(GTK_APPLICATION(application), app_data->win->getMenuModel());
     // Do we want stuff in gtk_application_set_app_menu?

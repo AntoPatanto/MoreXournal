@@ -196,6 +196,7 @@ Control::~Control() {
     this->clipboardHandler = nullptr;
     delete this->undoRedo;
     this->undoRedo = nullptr;
+    this->settings->setSaveErrorCallback(nullptr);
     delete this->settings;
     this->settings = nullptr;
     delete this->toolHandler;
@@ -276,6 +277,7 @@ auto Control::checkChangedDocument(Control* control) -> bool {
 }
 
 void Control::saveSettings() {
+    this->settings->transactionStart();
     this->toolHandler->saveState();
 
     gint width = 0;
@@ -300,10 +302,16 @@ void Control::saveSettings() {
     this->settings->setMainWndMaximized(this->win->isMaximized());
 
     this->sidebar->saveSize();
+    this->settings->transactionEnd();
 }
 
 void Control::initWindow(MainWindow* win, bool disableAudio) {
     this->win = win;
+    this->settings->setSaveErrorCallback([this](const std::string& msg) {
+        if (this->win) {
+            Util::execInUiThread([winPtr = getGtkWindow(), msg]() { XojMsgBox::showErrorToUser(winPtr, msg); });
+        }
+    });
 
 #ifdef ENABLE_AUDIO
     if (!(disableAudio || this->settings->isAudioDisabled())) {
@@ -2262,7 +2270,7 @@ void Control::quit(bool allowCancel) {
 #endif
             this->closeDocument();
             this->scheduler->stop();
-            settings->save();
+            settings->flushPendingSave();
             g_application_quit(G_APPLICATION(gtkApp));
         }
     };

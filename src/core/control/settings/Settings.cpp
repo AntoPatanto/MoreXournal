@@ -7,10 +7,19 @@
 #include <cstdlib>      // for atoi
 #include <cstring>      // for strcmp
 #include <exception>    // for exception
+#include <fstream>      // for ifstream
 #include <limits>       // for numeric_limits
 #include <memory>       // for unique_ptr
+#include <string_view>  // for string_view
 #include <type_traits>  // for add_const<>::type
 #include <utility>      // for pair, move, make_...
+
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include <glib/gstdio.h>
 #include <libxml/globals.h>    // for xmlFree, xmlInden...
@@ -28,9 +37,11 @@
 #include "gui/toolbarMenubar/model/ColorPalette.h"          // for Palette
 #include "model/FormatDefinitions.h"                        // for FormatUnits, XOJ_...
 #include "util/Color.h"
-#include "util/PathUtil.h"    // for getConfigFile
-#include "util/Util.h"        // for PRECISION_FORMAT_...
-#include "util/i18n.h"        // for _
+#include "util/PathUtil.h"           // for getConfigFile
+#include "util/PlaceholderString.h"  // for PlaceholderString
+#include "util/Util.h"               // for PRECISION_FORMAT_...
+#include "util/i18n.h"               // for _
+#include "util/raii/CStringWrapper.h"
 #include "util/safe_casts.h"  // for as_unsigned
 #include "util/utf8_view.h"   // for utf8_view
 
@@ -59,8 +70,456 @@ struct XmlCharDeleter {
 };
 using XmlCharUPtr = std::unique_ptr<xmlChar, XmlCharDeleter>;
 
+struct XmlDocDeleter {
+    void operator()(xmlDocPtr doc) const { xmlFreeDoc(doc); }
+};
+using XmlDocUPtr = std::unique_ptr<xmlDoc, XmlDocDeleter>;
+
 auto getXmlProp(xmlNodePtr node, const char* name) -> XmlCharUPtr {
     return XmlCharUPtr(xmlGetProp(node, reinterpret_cast<const xmlChar*>(name)));
+}
+
+auto xmlPropStr(xmlNodePtr node, const char* propName) -> std::optional<std::string> {
+    XmlCharUPtr val = getXmlProp(node, propName);
+    if (!val) {
+        return std::nullopt;
+    }
+    return std::string(reinterpret_cast<const char*>(val.get()));
+}
+
+auto isXmlAllowedChar(unsigned char c) -> bool { return c >= 0x20 || c == '\t' || c == '\n' || c == '\r'; }
+
+auto isXmlSafeUtf8(std::string_view sv) -> bool {
+    if (!g_utf8_validate(sv.data(), as_signed(sv.size()), nullptr)) {
+        return false;
+    }
+    for (unsigned char c: sv) {
+        if (!isXmlAllowedChar(c)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+auto sanitizeForXml(std::string_view sv) -> std::string {
+    if (isXmlSafeUtf8(sv)) {
+        return std::string(sv);
+    }
+    auto valid = xoj::util::OwnedCString::assumeOwnership(g_utf8_make_valid(sv.data(), as_signed(sv.size())));
+    std::string out;
+    if (!valid) {
+        return out;
+    }
+    std::string_view validView(valid.get());
+    out.reserve(validView.size());
+    for (unsigned char c: validView) {
+        if (isXmlAllowedChar(c)) {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    return out;
+}
+
+auto encodePathForXml(const fs::path& p) -> std::string {
+    if (p.empty()) {
+        return {};
+    }
+#ifdef _WIN32
+    const auto u8 = p.u8string();
+    std::string raw(char_cast(u8.data()), u8.size());
+#else
+    const std::string& raw = p.native();
+#endif
+    if (isXmlSafeUtf8(raw) && raw.rfind("file://", 0) != 0) {
+        return raw;
+    }
+    if (Util::isAbsolute(p)) {
+        auto uri = xoj::util::OwnedCString::assumeOwnership(g_filename_to_uri(raw.c_str(), nullptr, nullptr));
+        if (uri) {
+            return std::string(uri.get());
+        }
+    }
+    return sanitizeForXml(raw);
+}
+
+auto decodePathFromXml(const xmlChar* value) -> fs::path {
+    std::string_view sv(reinterpret_cast<const char*>(value));
+    if (sv.rfind("file://", 0) == 0) {
+        auto decoded = xoj::util::OwnedCString::assumeOwnership(g_filename_from_uri(sv.data(), nullptr, nullptr));
+        if (decoded) {
+#ifdef _WIN32
+            return fs::path(xoj::util::utf8(decoded.get()));
+#else
+            return fs::path(std::string(decoded.get()));
+#endif
+        }
+    }
+    return fs::path(xoj::util::utf8(value));
+}
+
+auto resolveSymlinkTarget(const fs::path& path) -> fs::path {
+    fs::path current = path;
+    std::error_code ec;
+    for (int hops = 0; hops < 40; ++hops) {
+        const auto st = fs::symlink_status(current, ec);
+        if (ec || !fs::is_symlink(st)) {
+            break;
+        }
+        const fs::path target = fs::read_symlink(current, ec);
+        if (ec) {
+            break;
+        }
+        current = Util::isAbsolute(target) ? target : (current.parent_path() / target);
+    }
+    return current;
+}
+
+auto readFileBytes(const fs::path& path, std::string& out) -> bool {
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) {
+        return false;
+    }
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return !in.bad();
+}
+
+auto moveBrokenSettingsAside(const fs::path& filePath, fs::path& outBackupPath) -> bool {
+    const fs::path target = resolveSymlinkTarget(filePath);
+    std::error_code ec;
+
+    auto pathOccupied = [](const fs::path& p) {
+        std::error_code checkEc;
+        if (fs::exists(p, checkEc)) {
+            return true;
+        }
+        const auto st = fs::symlink_status(p, checkEc);
+        return !checkEc && fs::is_symlink(st);
+    };
+
+    fs::path candidate = target;
+    candidate += ".broken";
+    if (pathOccupied(candidate)) {
+        for (int i = 1; i < 1000; ++i) {
+            fs::path numbered = target;
+            numbered += ".broken." + std::to_string(i);
+            if (!pathOccupied(numbered)) {
+                candidate = std::move(numbered);
+                break;
+            }
+        }
+    }
+
+    fs::rename(target, candidate, ec);
+    if (ec) {
+        g_warning("Settings::load: Failed to move unreadable settings file \"%s\" to \"%s\": %s",
+                  char_cast(target.u8string().c_str()), char_cast(candidate.u8string().c_str()), ec.message().c_str());
+        return false;
+    }
+    outBackupPath = std::move(candidate);
+    return true;
+}
+
+auto serializeXmlDoc(xmlDocPtr doc) -> std::string {
+    xmlChar* buf = nullptr;
+    int len = 0;
+    xmlDocDumpFormatMemoryEnc(doc, &buf, &len, "UTF-8", 1);
+    if (!buf || len <= 0) {
+        if (buf) {
+            xmlFree(buf);
+        }
+        return {};
+    }
+    std::string result(reinterpret_cast<const char*>(buf), static_cast<size_t>(len));
+    xmlFree(buf);
+    return result;
+}
+
+auto writeFileAtomically(const fs::path& savePath, std::string_view contents, std::string& outError) -> bool {
+    const fs::path targetPath = resolveSymlinkTarget(savePath);
+    const fs::path parentDir = targetPath.parent_path();
+    if (!parentDir.empty()) {
+        std::error_code dirEc;
+        fs::create_directories(parentDir, dirEc);
+        if (dirEc) {
+            outError = dirEc.message();
+            return false;
+        }
+    }
+
+#ifndef _WIN32
+    mode_t targetMode = 0600;
+    struct stat st{};
+    if (::stat(targetPath.c_str(), &st) == 0) {
+        targetMode = st.st_mode & 0777;
+    }
+#endif
+
+    fs::path tmpTemplatePath = targetPath;
+    tmpTemplatePath += ".tmp.XXXXXX";
+    const Util::GFilename tmpTemplateG(tmpTemplatePath);
+    const char* tmpTemplateC = tmpTemplateG.c_str();
+    std::vector<char> tmplBuf(tmpTemplateC, tmpTemplateC + std::strlen(tmpTemplateC) + 1);
+    const int fd = g_mkstemp(tmplBuf.data());
+    if (fd == -1) {
+        outError = g_strerror(errno);
+        return false;
+    }
+    const std::string tmpFileStr(tmplBuf.data());
+
+    const char* ptr = contents.data();
+    size_t remaining = contents.size();
+    bool writeOk = true;
+    int writeErrno = 0;
+    while (remaining > 0) {
+#ifdef _WIN32
+        const auto chunk = static_cast<unsigned int>(std::min<size_t>(remaining, 1U << 20));
+        const int n = _write(fd, ptr, chunk);
+#else
+        const ssize_t n = ::write(fd, ptr, remaining);
+#endif
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            writeOk = false;
+            writeErrno = errno;
+            break;
+        }
+        if (n == 0) {
+            writeOk = false;
+            writeErrno = EIO;
+            break;
+        }
+        ptr += n;
+        remaining -= static_cast<size_t>(n);
+    }
+
+    if (writeOk) {
+#ifdef _WIN32
+        if (_commit(fd) != 0) {
+            writeOk = false;
+            writeErrno = errno;
+        }
+#else
+        if (::fsync(fd) != 0 && errno != EINVAL && errno != EROFS) {
+            writeOk = false;
+            writeErrno = errno;
+        }
+#endif
+    }
+
+#ifdef _WIN32
+    const int closeRes = _close(fd);
+#else
+    const int closeRes = ::close(fd);
+#endif
+    if (writeOk && closeRes != 0) {
+        writeOk = false;
+        writeErrno = errno;
+    }
+
+    if (!writeOk) {
+        outError = g_strerror(writeErrno);
+        g_unlink(tmpFileStr.c_str());
+        return false;
+    }
+
+#ifndef _WIN32
+    if (targetMode != 0600) {
+        if (g_chmod(tmpFileStr.c_str(), static_cast<int>(targetMode)) != 0) {
+            g_warning("Settings::save: Failed to preserve permissions on %s: %s", tmpFileStr.c_str(),
+                      g_strerror(errno));
+        }
+    }
+#endif
+
+    const Util::GFilename targetG(targetPath);
+    if (g_rename(tmpFileStr.c_str(), targetG.c_str()) != 0) {
+        outError = g_strerror(errno);
+        g_unlink(tmpFileStr.c_str());
+        return false;
+    }
+
+    return true;
+}
+
+auto nodeSubtreeXml(xmlDocPtr doc, xmlNodePtr node) -> std::string {
+    xmlBufferPtr buf = xmlBufferCreate();
+    if (!buf) {
+        return {};
+    }
+    xmlNodeDump(buf, doc, node, 0, 0);
+    std::string out(reinterpret_cast<const char*>(xmlBufferContent(buf)), xmlBufferLength(buf));
+    xmlBufferFree(buf);
+    return out;
+}
+
+auto collectChildrenByName(xmlNodePtr parent, const char* tag) -> std::map<std::string, xmlNodePtr> {
+    std::map<std::string, xmlNodePtr> out;
+    for (xmlNodePtr n = parent->children; n != nullptr; n = n->next) {
+        if (n->type == XML_ELEMENT_NODE && xmlStrcmp(n->name, reinterpret_cast<const xmlChar*>(tag)) == 0) {
+            if (auto name = xmlPropStr(n, "name")) {
+                out[*name] = n;
+            }
+        }
+    }
+    return out;
+}
+
+auto propertyNodesEqual(xmlNodePtr a, xmlNodePtr b) -> bool {
+    const auto nameA = xmlPropStr(a, "name");
+    if (nameA && *nameA == "font") {
+        return xmlPropStr(a, "font") == xmlPropStr(b, "font") && xmlPropStr(a, "size") == xmlPropStr(b, "size");
+    }
+    return xmlPropStr(a, "value") == xmlPropStr(b, "value");
+}
+
+void copyPropertyAttributes(xmlNodePtr dst, xmlNodePtr src) {
+    const auto name = xmlPropStr(src, "name");
+    if (name && *name == "font") {
+        if (auto font = xmlPropStr(src, "font")) {
+            xmlSetProp(dst, reinterpret_cast<const xmlChar*>("font"), reinterpret_cast<const xmlChar*>(font->c_str()));
+        }
+        if (auto size = xmlPropStr(src, "size")) {
+            xmlSetProp(dst, reinterpret_cast<const xmlChar*>("size"), reinterpret_cast<const xmlChar*>(size->c_str()));
+        }
+    } else if (auto val = xmlPropStr(src, "value")) {
+        xmlSetProp(dst, reinterpret_cast<const xmlChar*>("value"), reinterpret_cast<const xmlChar*>(val->c_str()));
+    }
+}
+
+void mergeDataNodes(xmlDocPtr diskDoc, xmlNodePtr diskData, xmlDocPtr baseDoc, xmlNodePtr baseData, xmlDocPtr newDoc,
+                    xmlNodePtr newData) {
+    auto diskAttrs = collectChildrenByName(diskData, "attribute");
+    auto baseAttrs = collectChildrenByName(baseData, "attribute");
+    auto newAttrs = collectChildrenByName(newData, "attribute");
+
+    for (const auto& [name, newAttr]: newAttrs) {
+        auto baseIt = baseAttrs.find(name);
+        const bool changed = baseIt == baseAttrs.end() ||
+                             xmlPropStr(baseIt->second, "type") != xmlPropStr(newAttr, "type") ||
+                             xmlPropStr(baseIt->second, "value") != xmlPropStr(newAttr, "value");
+        if (!changed) {
+            continue;
+        }
+        auto diskIt = diskAttrs.find(name);
+        if (diskIt != diskAttrs.end()) {
+            if (auto t = xmlPropStr(newAttr, "type")) {
+                xmlSetProp(diskIt->second, reinterpret_cast<const xmlChar*>("type"),
+                           reinterpret_cast<const xmlChar*>(t->c_str()));
+            }
+            if (auto v = xmlPropStr(newAttr, "value")) {
+                xmlSetProp(diskIt->second, reinterpret_cast<const xmlChar*>("value"),
+                           reinterpret_cast<const xmlChar*>(v->c_str()));
+            }
+        } else if (xmlNodePtr copy = xmlDocCopyNode(newAttr, diskDoc, 1)) {
+            xmlAddChild(diskData, copy);
+        }
+    }
+    for (const auto& [name, baseAttr]: baseAttrs) {
+        if (newAttrs.find(name) == newAttrs.end()) {
+            if (auto diskIt = diskAttrs.find(name); diskIt != diskAttrs.end()) {
+                xmlUnlinkNode(diskIt->second);
+                xmlFreeNode(diskIt->second);
+            }
+        }
+    }
+
+    auto diskChildren = collectChildrenByName(diskData, "data");
+    auto baseChildren = collectChildrenByName(baseData, "data");
+    auto newChildren = collectChildrenByName(newData, "data");
+
+    for (const auto& [name, newChild]: newChildren) {
+        auto baseIt = baseChildren.find(name);
+        if (baseIt != baseChildren.end() &&
+            nodeSubtreeXml(baseDoc, baseIt->second) == nodeSubtreeXml(newDoc, newChild)) {
+            continue;
+        }
+        auto diskIt = diskChildren.find(name);
+        if (baseIt != baseChildren.end() && diskIt != diskChildren.end()) {
+            mergeDataNodes(diskDoc, diskIt->second, baseDoc, baseIt->second, newDoc, newChild);
+        } else {
+            if (diskIt != diskChildren.end()) {
+                xmlUnlinkNode(diskIt->second);
+                xmlFreeNode(diskIt->second);
+            }
+            if (xmlNodePtr copy = xmlDocCopyNode(newChild, diskDoc, 1)) {
+                xmlAddChild(diskData, copy);
+            }
+        }
+    }
+    for (const auto& [name, baseChild]: baseChildren) {
+        if (newChildren.find(name) == newChildren.end()) {
+            if (auto diskIt = diskChildren.find(name); diskIt != diskChildren.end()) {
+                xmlUnlinkNode(diskIt->second);
+                xmlFreeNode(diskIt->second);
+            }
+        }
+    }
+}
+
+void mergeSettingsDocs(xmlDocPtr diskDoc, xmlDocPtr baseDoc, xmlDocPtr newDoc) {
+    xmlNodePtr diskRoot = xmlDocGetRootElement(diskDoc);
+    xmlNodePtr baseRoot = xmlDocGetRootElement(baseDoc);
+    xmlNodePtr newRoot = xmlDocGetRootElement(newDoc);
+    if (!diskRoot || !baseRoot || !newRoot) {
+        return;
+    }
+
+    auto diskProps = collectChildrenByName(diskRoot, "property");
+    auto baseProps = collectChildrenByName(baseRoot, "property");
+    auto newProps = collectChildrenByName(newRoot, "property");
+
+    for (const auto& [name, newProp]: newProps) {
+        auto baseIt = baseProps.find(name);
+        if (baseIt != baseProps.end() && propertyNodesEqual(baseIt->second, newProp)) {
+            continue;
+        }
+        if (auto diskIt = diskProps.find(name); diskIt != diskProps.end()) {
+            copyPropertyAttributes(diskIt->second, newProp);
+        } else if (xmlNodePtr copy = xmlDocCopyNode(newProp, diskDoc, 1)) {
+            xmlAddChild(diskRoot, copy);
+        }
+    }
+    for (const auto& [name, baseProp]: baseProps) {
+        if (newProps.find(name) == newProps.end()) {
+            if (auto diskIt = diskProps.find(name); diskIt != diskProps.end()) {
+                xmlUnlinkNode(diskIt->second);
+                xmlFreeNode(diskIt->second);
+            }
+        }
+    }
+
+    auto diskData = collectChildrenByName(diskRoot, "data");
+    auto baseData = collectChildrenByName(baseRoot, "data");
+    auto newData = collectChildrenByName(newRoot, "data");
+
+    for (const auto& [name, newNode]: newData) {
+        auto baseIt = baseData.find(name);
+        if (baseIt != baseData.end() && nodeSubtreeXml(baseDoc, baseIt->second) == nodeSubtreeXml(newDoc, newNode)) {
+            continue;
+        }
+        auto diskIt = diskData.find(name);
+        if (baseIt != baseData.end() && diskIt != diskData.end()) {
+            mergeDataNodes(diskDoc, diskIt->second, baseDoc, baseIt->second, newDoc, newNode);
+        } else {
+            if (diskIt != diskData.end()) {
+                xmlUnlinkNode(diskIt->second);
+                xmlFreeNode(diskIt->second);
+            }
+            if (xmlNodePtr copy = xmlDocCopyNode(newNode, diskDoc, 1)) {
+                xmlAddChild(diskRoot, copy);
+            }
+        }
+    }
+    for (const auto& [name, baseNode]: baseData) {
+        if (newData.find(name) == newData.end()) {
+            if (auto diskIt = diskData.find(name); diskIt != diskData.end()) {
+                xmlUnlinkNode(diskIt->second);
+                xmlFreeNode(diskIt->second);
+            }
+        }
+    }
 }
 }  // namespace
 
@@ -472,11 +931,11 @@ void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("selectedToolbar")) == 0) {
         this->selectedToolbar = reinterpret_cast<const char*>(value);
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("lastSavePath")) == 0) {
-        this->lastSavePath = fs::path(xoj::util::utf8(value));
+        this->lastSavePath = decodePathFromXml(value);
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("lastOpenPath")) == 0) {
-        this->lastOpenPath = fs::path(xoj::util::utf8(value));
+        this->lastOpenPath = decodePathFromXml(value);
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("lastImagePath")) == 0) {
-        this->lastImagePath = fs::path(xoj::util::utf8(value));
+        this->lastImagePath = decodePathFromXml(value);
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("edgePanSpeed")) == 0) {
         this->edgePanSpeed = tempg_ascii_strtod(reinterpret_cast<const char*>(value), nullptr);
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("edgePanMaxMult")) == 0) {
@@ -602,7 +1061,7 @@ void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("sizeUnit")) == 0) {
         this->sizeUnit = reinterpret_cast<const char*>(value);
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("audioFolder")) == 0) {
-        this->audioFolder = fs::path(xoj::util::utf8(value));
+        this->audioFolder = decodePathFromXml(value);
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("autosaveEnabled")) == 0) {
         this->autosaveEnabled = xmlStrcmp(value, reinterpret_cast<const xmlChar*>("true")) == 0;
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("autosaveTimeout")) == 0) {
@@ -796,7 +1255,7 @@ void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("latexSettings.defaultText")) == 0) {
         this->latexSettings.defaultText = reinterpret_cast<char*>(value);
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("latexSettings.globalTemplatePath")) == 0) {
-        this->latexSettings.globalTemplatePath = fs::path(xoj::util::utf8(value));
+        this->latexSettings.globalTemplatePath = decodePathFromXml(value);
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("latexSettings.genCmd")) == 0) {
         this->latexSettings.genCmd = reinterpret_cast<char*>(value);
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("latexSettings.sourceViewThemeId")) == 0) {
@@ -881,7 +1340,7 @@ void Settings::parseItem(xmlDocPtr doc, xmlNodePtr cur) {
     } else if (xmlStrcmp(name, reinterpret_cast<const xmlChar*>("colorPalette")) == 0) {
         std::string_view paletteConfig = std::string_view{reinterpret_cast<const char*>(value)};
         if (!paletteConfig.empty()) {
-            this->colorPaletteSetting = fs::path(xoj::util::utf8(paletteConfig));
+            this->colorPaletteSetting = decodePathFromXml(value);
         }
     }
 }
@@ -973,37 +1432,89 @@ void Settings::loadButtonConfig() {
     }
 }
 
+void Settings::handleUnreadableSettingsFile(const char* reason) {
+    g_warning("Settings::load: Could not read \"%s\": %s", char_cast(loadPath.u8string().c_str()), reason);
+    this->data.clear();
+    loadDefault();
+    this->hasLoadedFromDisk = false;
+    this->diskDivergedFromMemory = false;
+
+    if (loadPath != savePath) {
+        return;
+    }
+
+    fs::path backupPath;
+    if (moveBrokenSettingsAside(savePath, backupPath)) {
+        this->brokenSettingsBackupPath = backupPath;
+        this->saveBlockedByUnreadableFile = false;
+        this->loadFailureNotice = FS(
+                _F("Your settings file could not be read and was kept at:\n{1}\n\nDefault settings are being used.") %
+                backupPath.u8string());
+    } else {
+        this->saveBlockedByUnreadableFile = true;
+        this->loadFailureNotice = FS(_F("Your settings file could not be read and could not be moved aside:\n{1}\n\n"
+                                        "Default settings are being used, and the file will not be overwritten.") %
+                                     savePath.u8string());
+    }
+}
+
+auto Settings::consumeBrokenSettingsBackupPath() -> std::optional<fs::path> {
+    return std::exchange(this->brokenSettingsBackupPath, std::nullopt);
+}
+
+auto Settings::consumeLoadFailureNotice() -> std::optional<std::string> {
+    return std::exchange(this->loadFailureNotice, std::nullopt);
+}
+
+auto Settings::getLastSaveError() const -> std::string const& { return this->lastSaveError; }
+
+void Settings::setSaveErrorCallback(std::function<void(const std::string&)> callback) {
+    this->saveErrorCallback = std::move(callback);
+}
+
 auto Settings::load() -> bool {
     xmlKeepBlanksDefault(0);
 
-    if (!fs::exists(loadPath)) {
+    std::error_code existsEc;
+    const bool existedBeforeLoad = fs::exists(loadPath, existsEc);
+    if (!existedBeforeLoad) {
         g_warning("Settings file %s does not exist. Regenerating. ", loadPath.string().c_str());
         save();
     }
 
-    xmlDocPtr doc = xmlParseFile(char_cast(loadPath.u8string().c_str()));
-
-    if (doc == nullptr) {
-        g_warning("Settings::load:: doc == null, could not load Settings!\n");
+    std::string rawDiskBytes;
+    if (!readFileBytes(loadPath, rawDiskBytes)) {
+        if (existedBeforeLoad) {
+            handleUnreadableSettingsFile("file could not be opened");
+        }
         return false;
     }
 
-    xmlNodePtr cur = xmlDocGetRootElement(doc);
-    if (cur == nullptr) {
-        g_message("The settings file \"%s\" is empty", loadPath.string().c_str());
-        xmlFreeDoc(doc);
+    if (rawDiskBytes.empty()) {
+        if (existedBeforeLoad) {
+            handleUnreadableSettingsFile("file is empty");
+        }
+        return false;
+    }
 
+    XmlDocUPtr doc(xmlReadMemory(rawDiskBytes.data(), static_cast<int>(rawDiskBytes.size()),
+                                 char_cast(loadPath.u8string().c_str()), nullptr, XML_PARSE_NONET));
+    if (!doc) {
+        handleUnreadableSettingsFile("XML parse error");
+        return false;
+    }
+
+    xmlNodePtr cur = xmlDocGetRootElement(doc.get());
+    if (cur == nullptr) {
+        handleUnreadableSettingsFile("file has no root element");
         return false;
     }
 
     if (xmlStrcmp(cur->name, reinterpret_cast<const xmlChar*>("settings"))) {
-        g_message("File \"%s\" is of the wrong type", loadPath.string().c_str());
-        xmlFreeDoc(doc);
-
+        handleUnreadableSettingsFile("root element is not <settings>");
         return false;
     }
 
-    cur = xmlDocGetRootElement(doc);
     cur = cur->xmlChildrenNode;
 
     // Files written before uiLayoutVersion existed have no such entry
@@ -1011,7 +1522,7 @@ auto Settings::load() -> bool {
 
     while (cur != nullptr) {
         try {
-            parseItem(doc, cur);
+            parseItem(doc.get(), cur);
         } catch (const std::exception& e) {
             g_warning("Settings::load: Ignoring invalid setting node: %s", e.what());
         }
@@ -1019,14 +1530,25 @@ auto Settings::load() -> bool {
         cur = cur->next;
     }
 
-    xmlFreeDoc(doc);
+    doc.reset();
 
     loadButtonConfig();
     loadDeviceClasses();
 
     // Must come after the loads above: migrating saves the file, and saving writes the current button
     // configuration and device classes
-    migrateUiLayout();
+    if (this->uiLayoutVersion < UI_LAYOUT_VERSION) {
+        migrateUiLayout();
+    } else {
+        if (loadPath == savePath) {
+            this->lastKnownDiskBytes = std::move(rawDiskBytes);
+            this->hasLoadedFromDisk = true;
+        }
+        XmlDocUPtr snapDoc(buildXmlDoc());
+        this->lastSerializedXml = snapDoc ? serializeXmlDoc(snapDoc.get()) : std::string{};
+        this->diskDivergedFromMemory = false;
+        this->saveBlockedByUnreadableFile = false;
+    }
 
     // This must be done before the color palette to ensure the color names are translated properly
 #ifdef _WIN32
@@ -1065,9 +1587,22 @@ auto Settings::saveProperty(const gchar* key, const gchar* value, xmlNodePtr par
 
     xmlSetProp(xmlNode, reinterpret_cast<const xmlChar*>("name"), reinterpret_cast<const xmlChar*>(key));
 
-    xmlSetProp(xmlNode, reinterpret_cast<const xmlChar*>("value"), reinterpret_cast<const xmlChar*>(value));
+    const std::string_view valView = value ? std::string_view(value) : std::string_view{};
+    if (isXmlSafeUtf8(valView)) {
+        xmlSetProp(xmlNode, reinterpret_cast<const xmlChar*>("value"),
+                   reinterpret_cast<const xmlChar*>(value ? value : ""));
+    } else {
+        const std::string safeVal = sanitizeForXml(valView);
+        xmlSetProp(xmlNode, reinterpret_cast<const xmlChar*>("value"),
+                   reinterpret_cast<const xmlChar*>(safeVal.c_str()));
+    }
 
     return xmlNode;
+}
+
+auto Settings::savePathProperty(const gchar* key, const fs::path& value, xmlNodePtr parent) -> xmlNodePtr {
+    const std::string encoded = encodePathForXml(value);
+    return saveProperty(key, encoded.c_str(), parent);
 }
 
 void Settings::saveDeviceClasses() {
@@ -1162,20 +1697,14 @@ void Settings::flushPendingSave() {
 
 auto Settings::hasPendingSave() const -> bool { return this->deferredSavePending; }
 
-void Settings::save() {
-    if (inTransaction) {
-        return;
-    }
-    this->deferredSaveTimer.cancel();
-    this->deferredSavePending = false;
-
+xmlDocPtr Settings::buildXmlDoc() {
     xmlDocPtr doc = nullptr;
     xmlNodePtr root = nullptr;
     xmlNodePtr xmlNode = nullptr;
 
     doc = xmlNewDoc(reinterpret_cast<const xmlChar*>("1.0"));
     if (doc == nullptr) {
-        return;
+        return nullptr;
     }
 
     saveButtonConfig();
@@ -1198,9 +1727,9 @@ void Settings::save() {
 
     SAVE_STRING_PROP(selectedToolbar);
 
-    saveProperty("lastSavePath", char_cast(this->lastSavePath.u8string().c_str()), root);
-    saveProperty("lastOpenPath", char_cast(this->lastOpenPath.u8string().c_str()), root);
-    saveProperty("lastImagePath", char_cast(this->lastImagePath.u8string().c_str()), root);
+    savePathProperty("lastSavePath", this->lastSavePath, root);
+    savePathProperty("lastOpenPath", this->lastOpenPath, root);
+    savePathProperty("lastImagePath", this->lastImagePath, root);
 
     SAVE_DOUBLE_PROP(edgePanSpeed);
     SAVE_DOUBLE_PROP(edgePanMaxMult);
@@ -1362,7 +1891,7 @@ void Settings::save() {
     SAVE_STRING_PROP(sizeUnit);
 
 #ifdef ENABLE_AUDIO
-    saveProperty("audioFolder", char_cast(this->audioFolder.u8string().c_str()), root);
+    savePathProperty("audioFolder", this->audioFolder, root);
     SAVE_INT_PROP(audioInputDevice);
     SAVE_INT_PROP(audioOutputDevice);
     SAVE_DOUBLE_PROP(audioSampleRate);
@@ -1414,18 +1943,14 @@ void Settings::save() {
     SAVE_BOOL_PROP(stabilizerFinalizeStroke);
 
     if (!this->colorPaletteSetting.empty()) {
-        saveProperty("colorPalette", char_cast(this->colorPaletteSetting.u8string().c_str()), root);
+        savePathProperty("colorPalette", this->colorPaletteSetting, root);
     }
 
     /**/
 
     SAVE_BOOL_PROP(latexSettings.autoCheckDependencies);
     SAVE_STRING_PROP(latexSettings.defaultText);
-    // Inline SAVE_STRING_PROP(latexSettings.globalTemplatePath) since it
-    // breaks on Windows due to the native character representation being
-    // wchar_t instead of char
-    fs::path& p = latexSettings.globalTemplatePath;
-    xmlNode = saveProperty("latexSettings.globalTemplatePath", p.empty() ? "" : char_cast(p.u8string().c_str()), root);
+    xmlNode = savePathProperty("latexSettings.globalTemplatePath", latexSettings.globalTemplatePath, root);
     SAVE_STRING_PROP(latexSettings.genCmd);
     SAVE_STRING_PROP(latexSettings.sourceViewThemeId);
     SAVE_FONT_PROP(latexSettings.editorFont);
@@ -1442,8 +1967,9 @@ void Settings::save() {
     xmlNodePtr xmlFont = nullptr;
     xmlFont = xmlNewChild(root, nullptr, reinterpret_cast<const xmlChar*>("property"), nullptr);
     xmlSetProp(xmlFont, reinterpret_cast<const xmlChar*>("name"), reinterpret_cast<const xmlChar*>("font"));
+    const std::string safeFontName = sanitizeForXml(this->font.getName());
     xmlSetProp(xmlFont, reinterpret_cast<const xmlChar*>("font"),
-               reinterpret_cast<const xmlChar*>(this->font.getName().c_str()));
+               reinterpret_cast<const xmlChar*>(safeFontName.c_str()));
 
     char sSize[G_ASCII_DTOSTR_BUF_SIZE];
 
@@ -1456,17 +1982,96 @@ void Settings::save() {
         saveData(root, p.first, p.second);
     }
 
-    xmlSaveFormatFileEnc(char_cast(savePath.u8string().c_str()), doc, "UTF-8", true);
-    xmlFreeDoc(doc);
-#ifndef _WIN32
-    g_chmod(char_cast(savePath.u8string().c_str()), 0600);
-#endif
+    return doc;
+}
+
+void Settings::save() {
+    if (inTransaction) {
+        return;
+    }
+    this->deferredSaveTimer.cancel();
+    this->deferredSavePending = false;
+
+    if (this->saveBlockedByUnreadableFile) {
+        g_warning("Settings::save: Refusing to overwrite unreadable settings file %s",
+                  char_cast(savePath.u8string().c_str()));
+        return;
+    }
+
+    XmlDocUPtr newDoc(buildXmlDoc());
+    if (!newDoc) {
+        return;
+    }
+    const std::string currentXml = serializeXmlDoc(newDoc.get());
+    if (currentXml.empty()) {
+        g_warning("Settings::save: Failed to serialize settings XML");
+        return;
+    }
+
+    const fs::path targetPath = resolveSymlinkTarget(savePath);
+    std::error_code existsEc;
+    const bool targetExists = fs::is_regular_file(targetPath, existsEc);
+
+    if (this->hasLoadedFromDisk && targetExists && currentXml == this->lastSerializedXml) {
+        return;
+    }
+
+    std::string bytesToWrite = currentXml;
+    bool merged = false;
+
+    if (this->hasLoadedFromDisk && targetExists) {
+        std::string currentDiskBytes;
+        if (readFileBytes(targetPath, currentDiskBytes) &&
+            (this->diskDivergedFromMemory || currentDiskBytes != this->lastKnownDiskBytes)) {
+            XmlDocUPtr diskDoc(xmlReadMemory(currentDiskBytes.data(), static_cast<int>(currentDiskBytes.size()),
+                                             char_cast(targetPath.u8string().c_str()), nullptr, XML_PARSE_NONET));
+            XmlDocUPtr baseDoc(xmlReadMemory(this->lastSerializedXml.data(),
+                                             static_cast<int>(this->lastSerializedXml.size()), "settings-base.xml",
+                                             nullptr, XML_PARSE_NONET));
+            if (diskDoc && baseDoc && xmlDocGetRootElement(diskDoc.get()) &&
+                xmlStrcmp(xmlDocGetRootElement(diskDoc.get())->name, reinterpret_cast<const xmlChar*>("settings")) ==
+                        0) {
+                mergeSettingsDocs(diskDoc.get(), baseDoc.get(), newDoc.get());
+                std::string mergedXml = serializeXmlDoc(diskDoc.get());
+                if (!mergedXml.empty()) {
+                    bytesToWrite = std::move(mergedXml);
+                    merged = true;
+                }
+            } else if (!diskDoc) {
+                fs::path backupPath;
+                moveBrokenSettingsAside(savePath, backupPath);
+            }
+        }
+    }
+
+    std::string writeError;
+    if (!writeFileAtomically(savePath, bytesToWrite, writeError)) {
+        this->lastSaveError = writeError;
+        g_warning("Settings::save: Failed to save settings to \"%s\": %s", char_cast(savePath.u8string().c_str()),
+                  writeError.c_str());
+        if (this->saveErrorCallback && !this->saveErrorReported) {
+            this->saveErrorReported = true;
+            const std::string msg = FS(_F("Could not save settings to {1}:\n{2}") % savePath.u8string() % writeError);
+            this->saveErrorCallback(msg);
+        }
+        return;
+    }
+
+    this->lastKnownDiskBytes = std::move(bytesToWrite);
+    this->lastSerializedXml = currentXml;
+    this->hasLoadedFromDisk = true;
+    if (merged) {
+        this->diskDivergedFromMemory = true;
+    }
+    this->saveErrorReported = false;
+    this->lastSaveError.clear();
 }
 
 void Settings::saveData(xmlNodePtr root, const string& name, SElement& elem) {
     xmlNodePtr xmlNode = xmlNewChild(root, nullptr, reinterpret_cast<const xmlChar*>("data"), nullptr);
 
-    xmlSetProp(xmlNode, reinterpret_cast<const xmlChar*>("name"), reinterpret_cast<const xmlChar*>(name.c_str()));
+    const std::string safeName = sanitizeForXml(name);
+    xmlSetProp(xmlNode, reinterpret_cast<const xmlChar*>("name"), reinterpret_cast<const xmlChar*>(safeName.c_str()));
 
     for (auto const& [aname, attrib]: elem.attributes()) {
         string type;
@@ -1509,12 +2114,15 @@ void Settings::saveData(xmlNodePtr root, const string& name, SElement& elem) {
         xmlNodePtr at = nullptr;
         at = xmlNewChild(xmlNode, nullptr, reinterpret_cast<const xmlChar*>("attribute"), nullptr);
 
-        xmlSetProp(at, reinterpret_cast<const xmlChar*>("name"), reinterpret_cast<const xmlChar*>(aname.c_str()));
+        const std::string safeAname = sanitizeForXml(aname);
+        const std::string safeValue = sanitizeForXml(value);
+        xmlSetProp(at, reinterpret_cast<const xmlChar*>("name"), reinterpret_cast<const xmlChar*>(safeAname.c_str()));
         xmlSetProp(at, reinterpret_cast<const xmlChar*>("type"), reinterpret_cast<const xmlChar*>(type.c_str()));
-        xmlSetProp(at, reinterpret_cast<const xmlChar*>("value"), reinterpret_cast<const xmlChar*>(value.c_str()));
+        xmlSetProp(at, reinterpret_cast<const xmlChar*>("value"), reinterpret_cast<const xmlChar*>(safeValue.c_str()));
 
         if (!attrib.comment.empty()) {
-            xmlNodePtr com = xmlNewComment(reinterpret_cast<const xmlChar*>(attrib.comment.c_str()));
+            const std::string safeComment = sanitizeForXml(attrib.comment);
+            xmlNodePtr com = xmlNewComment(reinterpret_cast<const xmlChar*>(safeComment.c_str()));
             xmlAddPrevSibling(xmlNode, com);
         }
     }
@@ -2282,6 +2890,9 @@ void Settings::setViewLayoutB2T(bool b2t) {
 auto Settings::getViewLayoutB2T() const -> bool { return this->layoutBottomToTop; }
 
 void Settings::setLastSavePath(fs::path p) {
+    if (this->lastSavePath == p) {
+        return;
+    }
     this->lastSavePath = std::move(p);
     save();
 }
@@ -2289,6 +2900,9 @@ void Settings::setLastSavePath(fs::path p) {
 auto Settings::getLastSavePath() const -> fs::path const& { return this->lastSavePath; }
 
 void Settings::setLastOpenPath(fs::path p) {
+    if (this->lastOpenPath == p) {
+        return;
+    }
     this->lastOpenPath = std::move(p);
     save();
 }
@@ -2412,6 +3026,9 @@ void Settings::setSidebarWidth(int width) {
 }
 
 void Settings::setMainWndSize(int width, int height) {
+    if (this->mainWndWidth == width && this->mainWndHeight == height) {
+        return;
+    }
     this->mainWndWidth = width;
     this->mainWndHeight = height;
 

@@ -11,9 +11,10 @@
 
 #pragma once
 
-#include <array>     // for array
-#include <cstddef>   // for size_t
-#include <map>       // for map
+#include <array>       // for array
+#include <cstddef>     // for size_t
+#include <functional>  // for function
+#include <map>         // for map
 #include <memory>    // for make_shared, shared_ptr
 #include <optional>  // for optional
 #include <string>    // for string, basic_string
@@ -131,16 +132,28 @@ public:
     /// Whether a debounced save is currently scheduled.
     bool hasPendingSave() const;
 
+    /// Returns the backup path if load() moved an unreadable settings file aside, clearing it once read.
+    std::optional<fs::path> consumeBrokenSettingsBackupPath();
+    /// Returns a one-time user-facing notice if load() could not read the settings file.
+    std::optional<std::string> consumeLoadFailureNotice();
+    /// Returns the last error from save(), or empty if the last save succeeded.
+    std::string const& getLastSaveError() const;
+    /// Sets an optional callback invoked once when save() starts failing.
+    void setSaveErrorCallback(std::function<void(const std::string&)> callback);
+
 private:
     /// Schedules a debounced save on the GLib main loop instead of writing synchronously.
     void scheduleSave();
     void loadDefault();
     void parseItem(xmlDocPtr doc, xmlNodePtr cur);
+    xmlDocPtr buildXmlDoc();
+    void handleUnreadableSettingsFile(const char* reason);
 
     static xmlNodePtr savePropertyDouble(const gchar* key, double value, xmlNodePtr parent);
     static xmlNodePtr saveProperty(const gchar* key, int value, xmlNodePtr parent);
     static xmlNodePtr savePropertyUnsigned(const gchar* key, unsigned int value, xmlNodePtr parent);
     static xmlNodePtr saveProperty(const gchar* key, const gchar* value, xmlNodePtr parent);
+    static xmlNodePtr savePathProperty(const gchar* key, const fs::path& value, xmlNodePtr parent);
 
     void saveData(xmlNodePtr root, const std::string& name, SElement& elem);
 
@@ -1317,4 +1330,15 @@ private:
     bool mcpAllowEdits{};
     int mcpPort{};
     std::string mcpToken;
+
+    bool hasLoadedFromDisk{};
+    bool diskDivergedFromMemory{};
+    bool saveBlockedByUnreadableFile{};
+    std::string lastKnownDiskBytes;
+    std::string lastSerializedXml;
+    std::optional<fs::path> brokenSettingsBackupPath;
+    std::optional<std::string> loadFailureNotice;
+    std::string lastSaveError;
+    bool saveErrorReported{};
+    std::function<void(const std::string&)> saveErrorCallback;
 };
