@@ -33,7 +33,7 @@ namespace StrokeStabilizer {
 struct Event {
     Event() = default;
     Event(double x, double y, double pressure): x(x), y(y), pressure(pressure) {}
-    Event(const PositionInputData& pos): x(pos.x), y(pos.y), pressure(pos.pressure) {}
+    Event(const PositionInputData& pos, double zoom): x(pos.x / zoom), y(pos.y / zoom), pressure(pos.pressure) {}
     bool operator!=(const Event& ev) { return (x != ev.x) || (y != ev.y) || (pressure != ev.pressure); }
     double x{};
     double y{};
@@ -56,15 +56,15 @@ public:
      */
     void initialize(StrokeHandler* sH, double zoomValue, const PositionInputData& pos) {
         strokeHandler = sH;
-        zoom = zoomValue;
-        recordFirstEvent(pos);
+        recordFirstEvent(Event(pos, zoomValue), pos.timestamp);
     }
 
     /**
      * @brief Compute stabilized coordinates for the event and paints the obtained point
      * @param pos The MotionNotify event information
+     * @param zoom The current zoom value
      */
-    virtual void processEvent(const PositionInputData& pos) {
+    virtual void processEvent(const PositionInputData& pos, double zoom) {
         strokeHandler->paintTo(Point(pos.x / zoom, pos.y / zoom, pos.pressure));
     }
 
@@ -80,21 +80,17 @@ public:
 protected:
     /**
      * @brief Upon initialization, record the first event for the stabilizer's benefits.
-     * @param pos The first event
+     * @param ev The first event in page coordinates
+     * @param timestamp The timestamp of that event
      *
      * Does nothing in the base class
      */
-    virtual inline void recordFirstEvent(const PositionInputData& pos){};
+    virtual inline void recordFirstEvent(const Event& ev, guint32 timestamp) {};
 
     /**
      * @brief Pointer to the StrokeHandler instance handling the stroke
      */
     StrokeHandler* strokeHandler;
-
-    /**
-     * @brief The zoom value to be applied on all painted points
-     */
-    double zoom;
 };
 
 /**
@@ -115,17 +111,17 @@ public:
      * @brief Compute stabilized coordinates for the event and paints the obtained point
      * @param pos The MotionNotify event information
      */
-    void processEvent(const PositionInputData& pos) override {
-        Event ev(pos);
-        averageAndPaint(ev, pos.timestamp);
+    void processEvent(const PositionInputData& pos, double zoom) override {
+        Event ev(pos, zoom);
+        averageAndPaint(ev, pos.timestamp, zoom);
     }
 
 protected:
     /**
      * @brief Add a segment to the stroke ending at the parameters coordinates
-     * @param ev The event whose coordinates determine the stroke's new endpoint
+     * @param ev The event in page coordinates whose coordinates determine the stroke's new endpoint
      */
-    inline void drawEvent(const Event& ev) { strokeHandler->paintTo(Point(ev.x / zoom, ev.y / zoom, ev.pressure)); }
+    inline void drawEvent(const Event& ev) { strokeHandler->paintTo(Point(ev.x, ev.y, ev.pressure)); }
 
     /**
      * @brief Record the event corresponding to last painted point
@@ -146,12 +142,13 @@ protected:
 
     /**
      * @brief On stabilizers with a buffer, use it to average the input's position and paint the resulting point
-     * @param ev An event to add to the mix
+     * @param ev An event in page coordinates to add to the mix
      * @param timestamp The event's timestamp
+     * @param zoom The current zoom value
      *
      * In the base class, simply paint the point corresponding to the given event
      */
-    virtual inline void averageAndPaint(const Event& ev, guint32 timestamp) {
+    virtual inline void averageAndPaint(const Event& ev, guint32 timestamp, double zoom) {
         setLastPaintedEvent(ev);
         drawEvent(ev);
     }
@@ -201,7 +198,7 @@ public:
      * @brief Compute stabilized coordinates for the event and paints the obtained point
      * @param pos The MotionNotify event information
      */
-    void processEvent(const PositionInputData& pos) override;
+    void processEvent(const PositionInputData& pos, double zoom) override;
 
     [[maybe_unused]] auto getInfo() -> std::string override {
         return "Deadzone stabilizer with deadzoneRadius = " + std::to_string(deadzoneRadius) +
@@ -211,9 +208,10 @@ public:
 protected:
     /**
      * @brief Upon initialization, record the first event for the stabilizer's benefits.
-     * @param pos The first event
+     * @param ev The first event in page coordinates
+     * @param timestamp The timestamp of that event
      */
-    void recordFirstEvent(const PositionInputData& pos) override;
+    void recordFirstEvent(const Event& ev, guint32 timestamp) override;
 
     /**
      * @brief Record the event corresponding to last painted point
@@ -282,7 +280,7 @@ public:
      * @brief Compute stabilized coordinates for the event and paints the obtained point
      * @param pos The MotionNotify event information
      */
-    void processEvent(const PositionInputData& pos) override;
+    void processEvent(const PositionInputData& pos, double zoom) override;
 
     [[maybe_unused]] auto getInfo() -> std::string override {
         return "Inertia stabilizer with mass = " + std::to_string(mass) +
@@ -292,9 +290,10 @@ public:
 protected:
     /**
      * @brief Upon initialization, record the first event for the stabilizer's benefits.
-     * @param pos The first event
+     * @param ev The first event in page coordinates
+     * @param timestamp The timestamp of that event
      */
-    void recordFirstEvent(const PositionInputData& pos) override;
+    void recordFirstEvent(const Event& ev, guint32 timestamp) override;
 
     /**
      * @brief Record the event corresponding to last painted point
@@ -362,16 +361,18 @@ public:
 protected:
     /**
      * @brief Upon initialization, record the first event for the stabilizer's benefits.
-     * @param pos The first event
+     * @param ev The first event in page coordinates
+     * @param timestamp The timestamp of that event
      */
-    void recordFirstEvent(const PositionInputData& pos) override;
+    void recordFirstEvent(const Event& ev, guint32 timestamp) override;
 
     /**
      * @brief Use the buffer to average the input's position and paint the resulting point
-     * @param ev An event to add to the mix
+     * @param ev An event in page coordinates to add to the mix
      * @param timestamp The event's timestamp
+     * @param zoom The current zoom value
      */
-    void averageAndPaint(const Event& ev, guint32 timestamp) override;
+    void averageAndPaint(const Event& ev, guint32 timestamp, double zoom) override;
 
     /**
      * @brief For stabilizers with a buffer, clear the buffer and reinitialize it with the provided data
@@ -387,7 +388,6 @@ protected:
         VelocityEvent() = default;
         VelocityEvent(double x, double y, double pressure, double velocity):
                 Event(x, y, pressure), velocity(velocity) {}
-        VelocityEvent(const PositionInputData& pos, double velocity = 0): Event(pos), velocity(velocity) {}
         VelocityEvent(const Event& ev, double velocity = 0): Event(ev), velocity(velocity) {}
         double velocity{};
     };
@@ -429,16 +429,18 @@ public:
 protected:
     /**
      * @brief Upon initialization, record the first event for the stabilizer's benefits.
-     * @param pos The first event
+     * @param ev The first event in page coordinates
+     * @param timestamp The timestamp of that event
      */
-    void recordFirstEvent(const PositionInputData& pos) override;
+    void recordFirstEvent(const Event& ev, guint32 timestamp) override;
 
     /**
      * @brief Use the buffer to average the input's position and paint the resulting point
-     * @param ev An event to add to the mix
+     * @param ev An event in page coordinates to add to the mix
      * @param timestamp The event's timestamp
+     * @param zoom The current zoom value
      */
-    void averageAndPaint(const Event& ev, guint32 timestamp) override;
+    void averageAndPaint(const Event& ev, guint32 timestamp, double zoom) override;
 
     /**
      * @brief For stabilizers with a buffer, clear the buffer and reinitialize it with the provided data
@@ -490,9 +492,9 @@ private:
      * @brief Upon initialization, record the first event for the stabilizer's benefits.
      * @param pos The first event
      */
-    inline void recordFirstEvent(const PositionInputData& pos) override {
-        Arithmetic::recordFirstEvent(pos);
-        Deadzone::recordFirstEvent(pos);
+    inline void recordFirstEvent(const Event& ev, guint32 timestamp) override {
+        Arithmetic::recordFirstEvent(ev, timestamp);
+        Deadzone::recordFirstEvent(ev, timestamp);
     }
     /**
      * @brief Get the last event received by the stabilizer
@@ -516,9 +518,9 @@ private:
      * @brief Upon initialization, record the first event for the stabilizer's benefits.
      * @param pos The first event
      */
-    inline void recordFirstEvent(const PositionInputData& pos) override {
-        Arithmetic::recordFirstEvent(pos);
-        Inertia::recordFirstEvent(pos);
+    inline void recordFirstEvent(const Event& ev, guint32 timestamp) override {
+        Arithmetic::recordFirstEvent(ev, timestamp);
+        Inertia::recordFirstEvent(ev, timestamp);
     }
     /**
      * @brief Get the last event received by the stabilizer
@@ -542,9 +544,9 @@ private:
      * @brief Upon initialization, record the first event for the stabilizer's benefits.
      * @param pos The first event
      */
-    inline void recordFirstEvent(const PositionInputData& pos) override {
-        VelocityGaussian::recordFirstEvent(pos);
-        Deadzone::recordFirstEvent(pos);
+    inline void recordFirstEvent(const Event& ev, guint32 timestamp) override {
+        VelocityGaussian::recordFirstEvent(ev, timestamp);
+        Deadzone::recordFirstEvent(ev, timestamp);
     }
     /**
      * @brief Get the last event received by the stabilizer
@@ -568,9 +570,9 @@ private:
      * @brief Upon initialization, record the first event for the stabilizer's benefits.
      * @param pos The first event
      */
-    inline void recordFirstEvent(const PositionInputData& pos) override {
-        VelocityGaussian::recordFirstEvent(pos);
-        Inertia::recordFirstEvent(pos);
+    inline void recordFirstEvent(const Event& ev, guint32 timestamp) override {
+        VelocityGaussian::recordFirstEvent(ev, timestamp);
+        Inertia::recordFirstEvent(ev, timestamp);
     }
     /**
      * @brief Get the last event received by the stabilizer

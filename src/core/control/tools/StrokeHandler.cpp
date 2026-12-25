@@ -80,7 +80,7 @@ auto StrokeHandler::onMotionNotifyEvent(const PositionInputData& pos, double zoo
         }
     }
 
-    stabilizer->processEvent(pos);
+    stabilizer->processEvent(pos, zoom);
     return true;
 }
 

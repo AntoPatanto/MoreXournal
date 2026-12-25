@@ -108,7 +108,7 @@ void StrokeStabilizer::Active::quadraticSplineTo(const Event& ev) {
     const Point A = stroke->getPoint(pointCount - 2);
 
     const bool usePressure = ev.pressure != Point::NO_PRESSURE && stroke->getToolType().isPressureSensitive();
-    const Point C(ev.x / zoom, ev.y / zoom, usePressure ? ev.pressure * stroke->getWidth() : Point::NO_PRESSURE);
+    const Point C(ev.x, ev.y, usePressure ? ev.pressure * stroke->getWidth() : Point::NO_PRESSURE);
 
     MathVect2 vAB(A, B);
     MathVect2 vBC(B, C);
@@ -167,22 +167,23 @@ void StrokeStabilizer::Active::quadraticSplineTo(const Event& ev) {
 /**
  * StrokeStabilizer::Deadzone
  */
-void StrokeStabilizer::Deadzone::recordFirstEvent(const PositionInputData& pos) {
-    lastEvent = Event(pos);
+void StrokeStabilizer::Deadzone::recordFirstEvent(const Event& ev, guint32) {
+    lastEvent = ev;
     lastPaintedEvent = lastEvent;
 }
 
-void StrokeStabilizer::Deadzone::processEvent(const PositionInputData& pos) {
+void StrokeStabilizer::Deadzone::processEvent(const PositionInputData& pos, double zoom) {
 
     /**
      * Record the event for the stroke finisher
      */
-    lastEvent = Event(pos);
+    lastEvent = Event(pos, zoom);
 
+    const double pageDeadzoneRadius = deadzoneRadius / zoom;
     MathVect2 movement = {lastEvent.x - lastPaintedEvent.x, lastEvent.y - lastPaintedEvent.y};
-    double ratio = deadzoneRadius / movement.norm();
+    double movementNorm = movement.norm();
 
-    if (ratio >= 1) {
+    if (movementNorm <= pageDeadzoneRadius) {
         /**
          * The event occurred inside the deadzone. Invalidate it.
          * Flush the contingent buffer for sharper change of directions
@@ -191,11 +192,21 @@ void StrokeStabilizer::Deadzone::processEvent(const PositionInputData& pos) {
         return;
     }
 
+    double ratio = pageDeadzoneRadius / movementNorm;
+
     if (cuspDetection && (MathVect2::scalarProduct(movement, lastLiveDirection) < 0)) {
         /**
          * lastLiveDirection != 0 and the angle between movement and lastLiveDirection is greater than 90°
          * We have a clear change of direction. This is a cusp. Draw the entire cusp
          */
+
+        MathVect2 diff = {lastEvent.x - lastLiveEvent.x, lastEvent.y - lastLiveEvent.y};
+        double diffNorm = diff.norm();
+        if (diffNorm <= pageDeadzoneRadius || diffNorm <= std::numeric_limits<double>::epsilon()) {
+            // Repeated or still-near-tip position after an averager jumped past lastLiveEvent: avoid NaN/overshoot
+            resetBuffer(lastPaintedEvent, pos.timestamp);
+            return;
+        }
 
         /**
          * Paint a segment from the stroke's last point to the tip of the cusp.
@@ -207,9 +218,7 @@ void StrokeStabilizer::Deadzone::processEvent(const PositionInputData& pos) {
          * Paint the way back from the tip of the cusp
          * To do so, we create an artificial point between lastEvent and lastLiveEvent
          */
-        MathVect2 diff = {lastEvent.x - lastLiveEvent.x, lastEvent.y - lastLiveEvent.y};
-        double diffNorm = diff.norm();
-        double coeff = deadzoneRadius / diffNorm;
+        double coeff = pageDeadzoneRadius / diffNorm;
 
         lastLiveDirection = coeff * diff;
 
@@ -233,7 +242,7 @@ void StrokeStabilizer::Deadzone::processEvent(const PositionInputData& pos) {
 
     Event ev(lastEvent.x - ratio * movement.dx, lastEvent.y - ratio * movement.dy, lastEvent.pressure);
 
-    averageAndPaint(ev, pos.timestamp);
+    averageAndPaint(ev, pos.timestamp, zoom);
 }
 
 void StrokeStabilizer::Deadzone::rebalanceStrokePressures() {
@@ -251,17 +260,17 @@ void StrokeStabilizer::Deadzone::rebalanceStrokePressures() {
 /**
  * StrokeStabilizer::Inertia
  */
-void StrokeStabilizer::Inertia::recordFirstEvent(const PositionInputData& pos) {
-    lastEvent = Event(pos);
+void StrokeStabilizer::Inertia::recordFirstEvent(const Event& ev, guint32) {
+    lastEvent = ev;
     lastPaintedEvent = lastEvent;
 }
 
-void StrokeStabilizer::Inertia::processEvent(const PositionInputData& pos) {
+void StrokeStabilizer::Inertia::processEvent(const PositionInputData& pos, double zoom) {
 
     /**
      * Record the event for the stroke finisher
      */
-    lastEvent = Event(pos);
+    lastEvent = Event(pos, zoom);
 
     /**
      * Compute the acceleration due to the spring action
@@ -273,7 +282,7 @@ void StrokeStabilizer::Inertia::processEvent(const PositionInputData& pos) {
 
     Event ev(lastPaintedEvent.x + speed.dx, lastPaintedEvent.y + speed.dy, lastEvent.pressure);
 
-    averageAndPaint(ev, pos.timestamp);
+    averageAndPaint(ev, pos.timestamp, zoom);
 }
 
 void StrokeStabilizer::Inertia::rebalanceStrokePressures() {
@@ -291,12 +300,12 @@ void StrokeStabilizer::Inertia::rebalanceStrokePressures() {
 /**
  * StrokeStabilizer::Arithmetic
  */
-void StrokeStabilizer::Arithmetic::recordFirstEvent(const PositionInputData& pos) {
-    eventBuffer.assign(Event(pos));  // Fill the buffer with copies of Event(pos)
+void StrokeStabilizer::Arithmetic::recordFirstEvent(const Event& ev, guint32) {
+    eventBuffer.assign(ev);  // Fill the buffer with copies of ev
     isUniform = true;
 }
 
-void StrokeStabilizer::Arithmetic::averageAndPaint(const Event& ev, guint32 timestamp) {
+void StrokeStabilizer::Arithmetic::averageAndPaint(const Event& ev, guint32 timestamp, double) {
     /**
      * Push the event and overwrite the oldest event in the buffer
      */
@@ -333,12 +342,12 @@ void StrokeStabilizer::Arithmetic::resetBuffer(Event& ev, guint32 timestamp) {
 /**
  * StrokeStabilizer::VelocityGaussian
  */
-void StrokeStabilizer::VelocityGaussian::recordFirstEvent(const PositionInputData& pos) {
-    eventBuffer.emplace_front(pos);
-    lastEventTimestamp = pos.timestamp;
+void StrokeStabilizer::VelocityGaussian::recordFirstEvent(const Event& ev, guint32 timestamp) {
+    eventBuffer.emplace_front(ev);
+    lastEventTimestamp = timestamp;
 }
 
-void StrokeStabilizer::VelocityGaussian::averageAndPaint(const Event& ev, guint32 timestamp) {
+void StrokeStabilizer::VelocityGaussian::averageAndPaint(const Event& ev, guint32 timestamp, double zoom) {
 
     /**
      * Compute the velocity (if possible) and push the event to eventBuffer
@@ -354,7 +363,7 @@ void StrokeStabilizer::VelocityGaussian::averageAndPaint(const Event& ev, guint3
         if (timelaps == 0) {
             timelaps = 1;
         }
-        eventBuffer.emplace_front(ev, std::hypot(ev.x - last.x, ev.y - last.y) / static_cast<double>(timelaps));
+        eventBuffer.emplace_front(ev, std::hypot(ev.x - last.x, ev.y - last.y) * zoom / static_cast<double>(timelaps));
     }
     lastEventTimestamp = timestamp;
 
