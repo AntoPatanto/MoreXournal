@@ -528,6 +528,20 @@ auto handleGetPageContent(Control* control, const nlohmann::json& args) -> ToolC
     return ToolCallResult::jsonText(out);
 }
 
+/// Nobody would see an edit on a hidden layer, and an assistant that looks at the page would add it again and again.
+auto checkLayerVisible(Document* doc, const PageRef& page, const Layer* layer, size_t pageIndex)
+        -> std::optional<ToolCallResult> {
+    std::shared_lock<Document> lock(*doc);
+    if (layer->isVisible()) {
+        return std::nullopt;
+    }
+    const size_t layerNo = std::max<size_t>(page->getSelectedLayerId(), 1);
+    return ToolCallResult::text("Layer " + std::to_string(layerNo) + " of page " + std::to_string(pageIndex + 1) +
+                                        " is selected but hidden, so nothing was added. Ask the user to show the "
+                                        "layer or to select a visible one.",
+                                true);
+}
+
 auto makePageSizeLookup(Document* doc) -> std::function<std::pair<double, double>(size_t)> {
     return [doc](size_t pageIdx) -> std::pair<double, double> {
         std::shared_lock<Document> lock(*doc);
@@ -565,6 +579,9 @@ auto handleAddText(Control* control, const nlohmann::json& args) -> ToolCallResu
     }
     if (!page || !layer) {
         return ToolCallResult::text("Target page or layer is unavailable", true);
+    }
+    if (auto hidden = checkLayerVisible(doc, page, layer, params.pageIndex); hidden.has_value()) {
+        return std::move(*hidden);
     }
 
     Settings* settings = control->getSettings();
@@ -633,6 +650,9 @@ auto handleAddStrokes(Control* control, const nlohmann::json& args) -> ToolCallR
     if (!page || !layer) {
         return ToolCallResult::text("Target page or layer is unavailable", true);
     }
+    if (auto hidden = checkLayerVisible(doc, page, layer, params.pageIndex); hidden.has_value()) {
+        return std::move(*hidden);
+    }
 
     Color defaultColor = Colors::black;
     double defaultWidth = 1.41;
@@ -700,6 +720,9 @@ auto handleAddShape(Control* control, const nlohmann::json& args) -> ToolCallRes
     }
     if (!page || !layer) {
         return ToolCallResult::text("Target page or layer is unavailable", true);
+    }
+    if (auto hidden = checkLayerVisible(doc, page, layer, params.pageIndex); hidden.has_value()) {
+        return std::move(*hidden);
     }
 
     Color defaultColor = Colors::black;

@@ -240,6 +240,28 @@ MCP_TEST(linksAreListed) {
     EXPECT_EQ(app.read("get_page_content")["selected_elements"]["links"].size(), 1U);
 }
 
+MCP_TEST(hiddenLayersAreNotChanged) {
+    Layer* layer = app.page()->getSelectedLayer();
+    const std::vector<std::pair<const char*, json>> edits = {
+            {"add_text", {{"page", 1}, {"x", 10}, {"y", 10}, {"text", "a"}}},
+            {"add_strokes", {{"page", 1}, {"strokes", {{{"points", {{10, 10}, {20, 20}}}}}}}},
+            {"add_shape", {{"page", 1}, {"type", "line"}, {"x1", 10}, {"y1", 10}, {"x2", 50}, {"y2", 50}}},
+    };
+    layer->setVisible(false);
+    for (const auto& [tool, args]: edits) {
+        const auto res = app.call(tool, args);
+        EXPECT_TRUE(res.isError);
+        EXPECT_NE(messageOf(res).find("Layer 1 of page 1 is selected but hidden"), std::string::npos);
+    }
+    EXPECT_EQ(layer->getElementsView().size(), 0U);
+
+    layer->setVisible(true);
+    for (const auto& [tool, args]: edits) {
+        EXPECT_FALSE(app.call(tool, args).isError) << tool;
+    }
+    EXPECT_EQ(layer->getElementsView().size(), 3U);
+}
+
 MCP_TEST(switchingEditsOffAppliesToRequestsThatHaveStarted) {
     const std::string token = generateToken();
     McpServer server(app.control.get());
