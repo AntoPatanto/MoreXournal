@@ -491,7 +491,7 @@ void McpServer::handleConnection(const std::shared_ptr<SharedState>& state, GSoc
         g_warning("MCP request dispatch threw: %s", e.what());
         nlohmann::json err = {
                 {"jsonrpc", "2.0"},
-                {"id", nullptr},
+                {"id", findRequestId(req.body).value_or(nullptr)},
                 {"error", {{"code", -32603}, {"message", std::string("Internal error: ") + e.what()}}},
         };
         outcome.response.status = 500;
@@ -502,7 +502,7 @@ void McpServer::handleConnection(const std::shared_ptr<SharedState>& state, GSoc
         g_warning("MCP request dispatch threw an unknown exception");
         nlohmann::json err = {
                 {"jsonrpc", "2.0"},
-                {"id", nullptr},
+                {"id", findRequestId(req.body).value_or(nullptr)},
                 {"error", {{"code", -32603}, {"message", "Internal error"}}},
         };
         outcome.response.status = 500;

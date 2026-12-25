@@ -6,15 +6,22 @@
  * @license GNU GPLv2 or later
  */
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #ifndef _WIN32
 #include <sys/stat.h>
@@ -88,6 +95,10 @@ auto sendRawHttp(uint16_t port, const std::string& rawRequest) -> std::string {
     }
     while (g_main_context_iteration(nullptr, FALSE)) {}
     return fut.get();
+}
+
+auto deeplyNested(const std::string& before, const std::string& after) -> std::string {
+    return before + std::string(100000, '[') + std::string(100000, ']') + after;
 }
 
 auto extractHttpStatus(const std::string& rawResponse) -> int {
@@ -720,6 +731,7 @@ TEST(McpServerLiveTest, handlerExceptionReturns500JsonRpcError) {
     EXPECT_EQ(extractHttpStatus(resp), 500);
     auto j = nlohmann::json::parse(extractHttpBody(resp));
     EXPECT_EQ(j["error"]["code"], -32603);
+    EXPECT_EQ(j["id"], 7);
     EXPECT_NE(j["error"]["message"].get<std::string>().find("simulated tool failure"), std::string::npos);
 
     server.stop();
@@ -740,3 +752,74 @@ TEST(McpServerLiveTest, bindAddressInUseReported) {
     second.stop();
     first.stop();
 }
+
+TEST(McpProtocolTest, findsTheIdOfMessagesThatAreNotParsed) {
+    EXPECT_EQ(findRequestId(R"({"id":7,"method":"x"})"), 7);
+    EXPECT_EQ(findRequestId(R"( { "params" : {"id": 1, "a": ["]", "\"id\":2"]}, "id" : "a\"b" })"), "a\"b");
+    EXPECT_EQ(findRequestId(R"({"id":18446744073709551615})"), 18446744073709551615ULL);
+    EXPECT_EQ(findRequestId(R"({"method":"id","params":{"id":1}})"), std::nullopt);
+    EXPECT_EQ(findRequestId(R"([{"id":1}])"), std::nullopt);
+    for (const char* broken:
+         {"", "{", R"({"id)", R"({"id":)", R"({"id":[1]})", R"({"id":1)", R"({"id":"a\)", "\"id\":1"}) {
+        EXPECT_EQ(findRequestId(broken), std::nullopt) << broken;
+    }
+}
+
+TEST(McpProtocolTest, hostileMessagesGetAnErrorWithTheirId) {
+    size_t calls = 0;
+    ToolCallHandler handler = [&](const std::string&, const nlohmann::json&) {
+        ++calls;
+        return ToolCallResult::text("ok");
+    };
+    auto post = [&](std::string body, const char* version = nullptr) {
+        HttpRequest req;
+        req.body = std::move(body);
+        if (version) {
+            req.headers["mcp-protocol-version"] = version;
+        }
+        return dispatchMcpRequest(req, handler, "1").response;
+    };
+    auto expectError = [](const HttpResponse& resp, int code, const nlohmann::json& id) {
+        EXPECT_EQ(resp.status, 400);
+        const auto j = nlohmann::json::parse(resp.body);
+        EXPECT_EQ(j["error"]["code"], code);
+        EXPECT_EQ(j["id"], id);
+    };
+
+    // Used to overflow the stack
+    expectError(post(deeplyNested(R"({"jsonrpc":"2.0","id":1,"method":"ping","params":)", "}")), -32600, 1);
+    expectError(post(deeplyNested(R"({"jsonrpc":"2.0","method":"ping","params":)", R"(,"id":"z"})")), -32600, "z");
+    expectError(post(std::string(100000, '[')), -32600, nullptr);
+    // Brackets in a string are not nested, and reasonable depth is fine
+    EXPECT_EQ(
+            post(R"({"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":")" + std::string(1000, '[') + "\"}}").status,
+            200);
+    EXPECT_EQ(post(R"({"jsonrpc":"2.0","id":1,"method":"ping","params":)" + std::string(60, '[') +
+                   std::string(60, ']') + "}")
+                      .status,
+              200);
+
+    // Too large for a double
+    expectError(
+            post(R"({"jsonrpc":"2.0","method":"tools/call","params":{"name":"add_text","arguments":{"x":1e999}},"id":5})"),
+            -32700, 5);
+    // A version from the future
+    expectError(post(R"({"jsonrpc":"2.0","id":8,"method":"ping"})", "2099-01-01"), -32600, 8);
+    EXPECT_EQ(calls, 0U);
+
+    // Without an id nobody waits for the result, so nothing is done
+    EXPECT_EQ(post(R"({"jsonrpc":"2.0","method":"tools/call","params":{"name":"add_text","arguments":{}}})").status,
+              202);
+    EXPECT_EQ(calls, 0U);
+}
+
+TEST(McpToolsValidationTest, hugeNumbersAreRefused) {
+    for (const auto& page: {nlohmann::json(18446744073709551615ULL), nlohmann::json(4294967297LL),
+                            nlohmann::json(std::numeric_limits<int64_t>::min()), nlohmann::json(1e300)}) {
+        EXPECT_TRUE(std::holds_alternative<std::string>(validateGoToPageArgs({{"page", page}}, 3))) << page;
+        EXPECT_TRUE(std::holds_alternative<std::string>(validateAddPageArgs({{"after", page}}, 3, 0))) << page;
+    }
+    EXPECT_TRUE(std::holds_alternative<std::string>(
+            validateAddTextArgs({{"page", 1}, {"x", 1e308}, {"y", 1}, {"text", "a"}}, 1, fixedPageSize())));
+}
+

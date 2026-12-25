@@ -24,6 +24,9 @@ namespace xoj::mcp {
 constexpr std::array<std::string_view, 3> SUPPORTED_PROTOCOL_VERSIONS = {"2025-06-18", "2025-11-25", "2026-07-28"};
 constexpr std::string_view DEFAULT_INITIALIZE_PROTOCOL_VERSION = "2025-11-25";
 
+/// Nested arrays and objects in a message. Copying JSON values is recursive, so the depth has to be limited.
+constexpr size_t MAX_JSON_DEPTH = 64;
+
 struct ToolCallResult {
     bool isError = false;
     nlohmann::json content = nlohmann::json::array();
@@ -40,6 +43,22 @@ struct McpDispatchOutcome {
     /// Populated when initialize provides clientInfo.name
     std::optional<std::string> clientName;
 };
+
+/// A JSON-RPC message, or the reason why it can't be read
+struct ParsedMessage {
+    nlohmann::json value;
+    int errorCode = 0;  ///< 0 if value is valid
+    std::string errorMessage;
+    bool malformed = false;  ///< Not valid JSON, so it is not known whether it is a request or a notification
+    /// The id of the request, also if the message can't be read otherwise. Unset for notifications.
+    std::optional<nlohmann::json> id;
+};
+
+/// Find the id of a JSON-RPC request without parsing the message, for answers to messages that are not parsed.
+auto findRequestId(std::string_view message) -> std::optional<nlohmann::json>;
+
+/// Parse a message from a client. Never throws.
+auto parseMessage(std::string_view message) -> ParsedMessage;
 
 /// Returns true if the protocol version string is in SUPPORTED_PROTOCOL_VERSIONS.
 auto isSupportedProtocolVersion(std::string_view version) -> bool;
