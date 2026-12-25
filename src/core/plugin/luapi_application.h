@@ -337,6 +337,26 @@ static int applib_fileDialogSave(lua_State* L) {
  *   path = app.getFilePath({'*.bmp', '*.png'})
  */
 static int applib_getFilePath(lua_State* L) {
+    // Discard extra arguments and validate the format table before constructing C++ objects
+    // so luaL_error's longjmp cannot leak them.
+    lua_settop(L, 1);
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_pushnil(L);
+    while (lua_next(L, 1) != 0) {
+        luaL_checkstring(L, -1);
+        lua_pop(L, 1);
+    }
+
+    // Get vector of supported formats from Lua stack
+    std::vector<std::string> formats;
+    lua_pushnil(L);
+    while (lua_next(L, 1) != 0) {
+        const char* value = lua_tostring(L, -1);
+        formats.emplace_back(value);
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);  // Stack is now the same as it was on entry to this function
+
     xoj::util::GObjectSPtr<GtkFileChooserNative> native(
             gtk_file_chooser_native_new(_("Open file"), nullptr, GTK_FILE_CHOOSER_ACTION_OPEN, nullptr, nullptr),
             xoj::util::adopt);
@@ -344,24 +364,10 @@ static int applib_getFilePath(lua_State* L) {
     int args_returned = 0;  // change to 1 if user chooses file
     char* filename;
 
-    // Get vector of supported formats from Lua stack
-    std::vector<std::string> formats;
-    // stack now contains: -1 => table
-    lua_pushnil(L);
-    // stack now contains: -1 => nil; -2 => table
-    while (lua_next(L, -2)) {
-        // stack now contains: -1 => value; -2 => key; -3 => table
-        const char* value = lua_tostring(L, -1);
-        formats.push_back(value);
-        lua_pop(L, 1);
-        // stack now contains: -1 => key; -2 => table
-    }
-    // stack now contains: -1 => table
-    lua_pop(L, 1);  // Stack is now the same as it was on entry to this function
-    if (formats.size() > 0) {
+    if (!formats.empty()) {
         GtkFileFilter* filterSupported = gtk_file_filter_new();
         gtk_file_filter_set_name(filterSupported, _("Supported files"));
-        for (std::string format: formats) {
+        for (const std::string& format: formats) {
             gtk_file_filter_add_pattern(filterSupported, format.c_str());
         }
         gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(native.get()), filterSupported);
@@ -372,9 +378,11 @@ static int applib_getFilePath(lua_State* L) {
     // Return the filename chosen to lua
     if (res == GTK_RESPONSE_ACCEPT) {
         filename = static_cast<char*>(gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(native.get())));
-        lua_pushlstring(L, filename, strlen(filename));
-        g_free(static_cast<gchar*>(filename));
-        args_returned = 1;
+        if (filename != nullptr) {
+            lua_pushlstring(L, filename, strlen(filename));
+            g_free(static_cast<gchar*>(filename));
+            args_returned = 1;
+        }
     }
     // Destroy the dialog and free memory
     return args_returned;
@@ -396,18 +404,22 @@ static int applib_fileDialogOpen(lua_State* L) {
     // discard any extra arguments passed in
     lua_settop(L, 2);
     const char* callback = luaL_checkstring(L, 1);
+    luaL_checktype(L, 2, LUA_TTABLE);
+
+    // Validate format entries before allocating std::vector so luaL_error cannot leak it.
+    lua_pushnil(L);
+    while (lua_next(L, 2) != 0) {
+        luaL_checkstring(L, -1);
+        lua_pop(L, 1);
+    }
 
     // Get vector of supported formats from Lua stack
     std::vector<std::string> formats;
-    // stack now contains: -1 => table
     lua_pushnil(L);
-    // stack now contains: -1 => nil; 2 => table, 1 => string
-    while (lua_next(L, 2)) {
-        // stack now contains: -1 => value; -2 => key; 2 => table, 1 => string
+    while (lua_next(L, 2) != 0) {
         const char* value = lua_tostring(L, -1);
-        formats.push_back(value);
+        formats.emplace_back(value);
         lua_pop(L, 1);
-        // stack now contains: -1 => key; 2 => table, 1 => string
     }
     lua_pop(L, 1);  // Stack is now the same as it was on entry to this function
 
@@ -3868,6 +3880,9 @@ static int applib_clearSelection(lua_State* L) {
  *
  */
 static int applib_addToSelection(lua_State* L) {
+    lua_settop(L, 1);
+    luaL_checktype(L, 1, LUA_TTABLE);
+
     Plugin* plugin = Plugin::getPluginFromLua(L);
     Control* control = plugin->getControl();
     PageRef page = control->getCurrentPage();
@@ -3876,17 +3891,12 @@ static int applib_addToSelection(lua_State* L) {
     XojPageView* view = xournal->getViewFor(control->getCurrentPageNo());
 
     std::unordered_set<void*> refs;
-    // stack now contains: -1 => table
     lua_pushnil(L);
-    // stack now contains: -1 => nil; -2 => table
-    while (lua_next(L, -2)) {
-        // stack now contains: -1 => value; -2 => key; -3 => table
+    while (lua_next(L, 1) != 0) {
         void* ref = lua_touserdata(L, -1);
         refs.emplace(ref);
         lua_pop(L, 1);
-        // stack now contains: -1 => key; -2 => table
     }
-    // stack now contains: -1 => table
     lua_pop(L, 1);  // Stack is now the same as it was on entry to this function
 
     InsertionOrderRef insertionOrder;
