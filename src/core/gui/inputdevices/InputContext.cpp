@@ -339,6 +339,11 @@ auto InputContext::isBlocked(InputContext::DeviceType deviceType) -> bool {
     return false;
 }
 
+auto InputContext::isInputRunning() const -> bool {
+    return this->stylusHandler->isInputRunning() || this->mouseHandler->isInputRunning() ||
+           (this->touchDrawingHandler && this->touchDrawingHandler->isInputRunning());
+}
+
 void InputContext::printDebug(GdkEvent* event) {
 #ifdef DEBUG_INPUT_GDK_PRINT_EVENTS
     gdk_set_show_events(true);

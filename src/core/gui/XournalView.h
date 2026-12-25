@@ -111,6 +111,9 @@ public:
     xoj::handles::DeviceKind getLastPressDeviceKind() const;
 
     TextEditor* getTextEditor() const;
+
+    /// Whether a stroke is being drawn, something is being dragged or a text is open
+    bool isUserWriting() const;
     std::vector<std::unique_ptr<XojPageView>> const& getViewPages() const;
 
     Control* getControl() const;

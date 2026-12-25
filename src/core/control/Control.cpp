@@ -183,10 +183,8 @@ Control::Control(GApplication* gtkApp, GladeSearchpath* gladeSearchPath): gtkApp
 
 Control::~Control() {
     setEmergencyControl(nullptr);
-    if (this->mcpServer) {
-        this->mcpServer->stop();
-        this->mcpServer.reset();
-    }
+    stopMcpServer();
+    this->mcpServer.reset();
     g_source_remove(this->changeTimout);
     this->enableAutosave(false);
 
@@ -3004,11 +3002,42 @@ auto Control::getPluginController() const -> PluginController* { return this->pl
 auto Control::getMcpServer() const -> xoj::mcp::McpServer* { return this->mcpServer.get(); }
 
 void Control::applyMcpSettings() {
-    if (this->mcpServer && this->settings) {
-        this->mcpServer->applySettings(*this->settings);
-        if (this->settings->isMcpEnabled() && this->mcpServer->isBindAddressInUse() && this->win) {
-            this->win->showMcpAddressInUseNoticeOnce();
+    if (!this->mcpServer || !this->settings) {
+        return;
+    }
+    this->mcpServer->applySettings(*this->settings);
+    if (!this->settings->isMcpEnabled() || !this->mcpServer->isBindAddressInUse()) {
+        this->mcpRetryTimer.cancel();
+        if (this->win) {
+            this->win->hideMcpAddressInUseNotice();
         }
+        return;
+    }
+    if (this->win) {
+        this->win->showMcpAddressInUseNoticeOnce();
+    }
+    if (!this->mcpRetryTimer) {
+        // The other window can be closed at any time, and then the assistants have to find this one
+        this->mcpRetryTimer = g_timeout_add_seconds(
+                5,
+                +[](gpointer self) -> gboolean {
+                    static_cast<Control*>(self)->retryMcpPort();
+                    return G_SOURCE_CONTINUE;
+                },
+                this);
+    }
+}
+
+void Control::retryMcpPort() {
+    if (this->mcpRetryTimer) {
+        applyMcpSettings();
+    }
+}
+
+void Control::stopMcpServer() {
+    this->mcpRetryTimer.cancel();
+    if (this->mcpServer) {
+        this->mcpServer->stop();
     }
 }
 

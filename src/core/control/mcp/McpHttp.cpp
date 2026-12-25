@@ -367,7 +367,7 @@ auto makeJsonErrorResponse(int status, std::string_view reason, std::string_view
     return resp;
 }
 
-auto validateHttpRequest(const HttpRequest& req, std::string_view expectedToken) -> std::optional<HttpResponse> {
+auto validateLocalCaller(const HttpRequest& req) -> std::optional<HttpResponse> {
     if (auto host = req.header("host"); host.has_value()) {
         if (!isAllowedHost(*host)) {
             return makeJsonErrorResponse(403, "Forbidden", "Forbidden Host header");
@@ -380,6 +380,13 @@ auto validateHttpRequest(const HttpRequest& req, std::string_view expectedToken)
         if (!isAllowedOrigin(*origin)) {
             return makeJsonErrorResponse(403, "Forbidden", "Forbidden Origin header");
         }
+    }
+    return std::nullopt;
+}
+
+auto validateHttpRequest(const HttpRequest& req, std::string_view expectedToken) -> std::optional<HttpResponse> {
+    if (auto err = validateLocalCaller(req); err.has_value()) {
+        return err;
     }
 
     auto auth = req.header("authorization");
@@ -408,13 +415,27 @@ auto serializeHttpResponse(const HttpResponse& resp) -> std::string {
     }
     out << "Content-Length: " << resp.body.size() << "\r\n";
     out << "Cache-Control: no-store\r\n";
-    out << "Connection: close\r\n";
+    out << "Connection: " << (resp.keepAlive ? "keep-alive" : "close") << "\r\n";
     for (const auto& [k, v]: resp.extraHeaders) {
         out << k << ": " << v << "\r\n";
     }
     out << "\r\n";
     out << resp.body;
     return out.str();
+}
+
+auto readUntilDeadline(GSocketConnection* connection, char* buffer, size_t size, Deadline deadline,
+                       GCancellable* cancellable) -> gssize {
+    const auto remaining =
+            std::chrono::duration_cast<std::chrono::microseconds>(deadline - std::chrono::steady_clock::now());
+    if (remaining.count() <= 0) {
+        return -1;
+    }
+    GSocket* sock = g_socket_connection_get_socket(connection);
+    if (!g_socket_condition_timed_wait(sock, G_IO_IN, remaining.count(), cancellable, nullptr)) {
+        return -1;
+    }
+    return g_socket_receive(sock, buffer, size, cancellable, nullptr);
 }
 
 }  // namespace xoj::mcp

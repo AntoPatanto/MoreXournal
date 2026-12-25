@@ -51,7 +51,104 @@ auto writeAnnotations(bool idempotent = false) -> nlohmann::json {
     };
 }
 
+struct MessageScan {
+    size_t depth = 0;
+    std::optional<nlohmann::json> id;
+};
+
+constexpr std::string_view JSON_WHITESPACE = " \t\r\n";
+
+/// The position after the string that starts at pos, or npos if it doesn't end
+auto skipJsonString(std::string_view s, size_t pos) -> size_t {
+    for (++pos; pos < s.size(); ++pos) {
+        if (s[pos] == '\\') {
+            ++pos;
+        } else if (s[pos] == '"') {
+            return pos + 1;
+        }
+    }
+    return std::string_view::npos;
+}
+
+/// The string or integer that starts at pos, the only types an id can have
+auto readIdAt(std::string_view s, size_t pos) -> std::optional<nlohmann::json> {
+    if (pos >= s.size()) {
+        return std::nullopt;
+    }
+    const size_t end = s[pos] == '"' ? skipJsonString(s, pos) : s.find_first_of(",} \t\r\n", pos);
+    if (end == std::string_view::npos || s[pos] == '[' || s[pos] == '{') {
+        return std::nullopt;
+    }
+    try {
+        auto id = nlohmann::json::parse(s.substr(pos, end - pos));
+        if (id.is_string() || id.is_number_integer()) {
+            return id;
+        }
+    } catch (const nlohmann::json::exception&) {
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+/// One pass over the brackets and strings of a message, without recursion and without building values
+auto scanMessage(std::string_view s) -> MessageScan {
+    MessageScan res;
+    size_t depth = 0;
+    for (size_t pos = 0; pos < s.size();) {
+        const char c = s[pos];
+        if (c == '"') {
+            const size_t end = skipJsonString(s, pos);
+            if (end == std::string_view::npos) {
+                break;
+            }
+            if (depth == 1 && s.front() != '[' && s.substr(pos, end - pos) == "\"id\"") {
+                const size_t colon = s.find_first_not_of(JSON_WHITESPACE, end);
+                if (colon != std::string_view::npos && s[colon] == ':') {
+                    res.id = readIdAt(s, s.find_first_not_of(JSON_WHITESPACE, colon + 1));
+                }
+            }
+            pos = end;
+            continue;
+        }
+        if (c == '[' || c == '{') {
+            res.depth = std::max(res.depth, ++depth);
+        } else if ((c == ']' || c == '}') && depth > 0) {
+            --depth;
+        }
+        ++pos;
+    }
+    return res;
+}
+
 }  // namespace
+
+auto findRequestId(std::string_view message) -> std::optional<nlohmann::json> { return scanMessage(message).id; }
+
+auto parseMessage(std::string_view message) -> ParsedMessage {
+    ParsedMessage res;
+    auto scan = scanMessage(message);
+    if (scan.depth > MAX_JSON_DEPTH) {
+        res.errorCode = -32600;
+        res.errorMessage = "Message has more than " + std::to_string(MAX_JSON_DEPTH) + " nested arrays and objects";
+    } else {
+        try {
+            res.value = nlohmann::json::parse(message);
+        } catch (const nlohmann::json::out_of_range&) {
+            res.errorCode = -32700;
+            res.errorMessage = "Parse error: a number is too large";
+        } catch (const nlohmann::json::exception&) {
+            res.errorCode = -32700;
+            res.errorMessage = "Parse error";
+            res.malformed = true;
+        }
+    }
+    if (res.errorCode != 0) {
+        res.id = std::move(scan.id);
+    } else if (res.value.is_object() && res.value.contains("id")) {
+        res.id = res.value["id"];
+    }
+    return res;
+}
 
 auto ToolCallResult::text(std::string message, bool error) -> ToolCallResult {
     ToolCallResult res;
@@ -93,7 +190,8 @@ auto buildToolListJson() -> nlohmann::json {
             {
                     {"name", "get_page_image"},
                     {"description",
-                     "Render a page of the open document (background and all visible layers) as a PNG image. Pages are "
+                     "Render a page of the open document (background, all visible layers, selected elements and the "
+                     "text being typed) as a PNG image. Pages are "
                      "1-based and default to the current page. max_size_px sets the longest edge in pixels (default "
                      "1600, clamped to 256..4096)."},
                     {"inputSchema",
@@ -123,8 +221,10 @@ auto buildToolListJson() -> nlohmann::json {
                     {"description",
                      "Return the structured elements on a page of the open document grouped by layer: text boxes, "
                      "editable shapes (line, polygon, rectangle, ellipse), freehand strokes (count and bounding boxes, "
-                     "plus points only when include_points is true), and image/LaTeX bounding boxes. Coordinates are "
-                     "in page points (1/72 inch) with origin at the top-left of the page. Pages are 1-based."},
+                     "plus points only when include_points is true), links (text and address), and image/LaTeX "
+                     "bounding boxes. Selected elements are listed apart in selected_elements, at their current "
+                     "position. A text the user is still typing has being_edited set. Coordinates are in page points "
+                     "(1/72 inch) with origin at the top-left of the page. Pages are 1-based."},
                     {"inputSchema",
                      {
                              {"type", "object"},
@@ -346,6 +446,12 @@ auto dispatchMcpRequest(const HttpRequest& req, const ToolCallHandler& toolHandl
         -> McpDispatchOutcome {
     McpDispatchOutcome outcome;
 
+    // Parsed before any other check, because a client can only use an error that has the id of its request
+    const ParsedMessage message = parseMessage(req.body);
+    const nlohmann::json& payload = message.value;
+    const bool hasId = message.id.has_value();
+    const nlohmann::json id = message.id.value_or(nullptr);
+
     std::string responseProtoHeader;
     auto protoHeader = req.header("mcp-protocol-version");
     if (protoHeader.has_value()) {
@@ -355,18 +461,15 @@ auto dispatchMcpRequest(const HttpRequest& req, const ToolCallHandler& toolHandl
                 supported.push_back(v);
             }
             nlohmann::json data = {{"error", "UnsupportedProtocolVersionError"}, {"supportedVersions", supported}};
-            outcome.response = makeJsonHttpResponse(
-                    400, makeJsonRpcError(nullptr, -32600, "Unsupported MCP-Protocol-Version", &data));
+            outcome.response =
+                    makeJsonHttpResponse(400, makeJsonRpcError(id, -32600, "Unsupported MCP-Protocol-Version", &data));
             return outcome;
         }
         responseProtoHeader = std::string(*protoHeader);
     }
 
-    nlohmann::json payload;
-    try {
-        payload = nlohmann::json::parse(req.body);
-    } catch (const nlohmann::json::parse_error&) {
-        outcome.response = makeJsonHttpResponse(400, makeJsonRpcError(nullptr, -32700, "Parse error"));
+    if (message.errorCode != 0) {
+        outcome.response = makeJsonHttpResponse(400, makeJsonRpcError(id, message.errorCode, message.errorMessage));
         return outcome;
     }
 
@@ -381,8 +484,6 @@ auto dispatchMcpRequest(const HttpRequest& req, const ToolCallHandler& toolHandl
         return outcome;
     }
 
-    const bool hasId = payload.contains("id");
-    const nlohmann::json id = hasId ? payload["id"] : nlohmann::json(nullptr);
     if (hasId && !(id.is_string() || id.is_number_integer() || id.is_number_unsigned() || id.is_null())) {
         outcome.response = makeJsonHttpResponse(400, makeJsonRpcError(nullptr, -32600, "Invalid Request id"));
         return outcome;

@@ -6,12 +6,15 @@
 #include <deque>
 #include <exception>
 #include <future>
+#include <list>
 #include <mutex>
 #include <unordered_map>
 #include <utility>
 
 #include "control/Control.h"
 #include "control/mcp/McpHttp.h"
+#include "control/mcp/McpProof.h"
+#include "control/mcp/McpToken.h"
 #include "control/mcp/McpTools.h"
 #include "control/settings/Settings.h"
 
@@ -29,41 +32,34 @@ struct PendingMainCall {
     std::atomic<bool> completed{false};
 };
 
+struct ClientConnection {
+    /// Ends the reads and writes of this connection
+    GCancellable* cancellable = g_cancellable_new();
+    bool authorized = false;
+
+    ClientConnection() = default;
+    ClientConnection(const ClientConnection&) = delete;
+    ClientConnection& operator=(const ClientConnection&) = delete;
+    ~ClientConnection() { g_object_unref(cancellable); }
+};
+
 // Reads up to the end of the headers and parses them within an overall deadline. The body is read separately, after
 // the request has passed the Host, Origin and token checks, so an unauthenticated client can't make the server
-// allocate or wait for a body of up to MAX_HTTP_BODY_BYTES.
-auto readHttpHeadersFromStream(GSocket* sock, GInputStream* in, GCancellable* cancellable, std::string& raw,
-                               HttpHeaderParseResult& outParsed, HttpResponse& outError) -> bool {
-    raw.reserve(2048);
+// allocate or wait for a body of up to MAX_HTTP_BODY_BYTES. On entry, raw contains bytes that were already received.
+auto readHttpHeaders(GSocketConnection* connection, GCancellable* cancellable, Deadline deadline, std::string& raw,
+                     HttpHeaderParseResult& outParsed, HttpResponse& outError) -> bool {
     char chunk[4096];
-    GError* err = nullptr;
-
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(HTTP_READ_TIMEOUT_SECONDS);
-    size_t headerEnd = std::string::npos;
-    while (headerEnd == std::string::npos) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= deadline) {
-            return false;
-        }
-        if (sock) {
-            auto remainingMs = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
-            unsigned int remainingSec = static_cast<unsigned int>((remainingMs + 999) / 1000);
-            g_socket_set_timeout(sock, std::max(1U, remainingSec));
-        }
-        gssize n = g_input_stream_read(in, chunk, sizeof(chunk), cancellable, &err);
-        if (n <= 0) {
-            if (err) {
-                g_error_free(err);
-            }
-            return false;
-        }
-        raw.append(chunk, static_cast<size_t>(n));
-        headerEnd = raw.find("\r\n\r\n");
-        if (headerEnd == std::string::npos && raw.size() > MAX_HTTP_HEADER_BYTES) {
+    while (raw.find("\r\n\r\n") == std::string::npos) {
+        if (raw.size() > MAX_HTTP_HEADER_BYTES) {
             outError = makeJsonErrorResponse(431, "Request Header Fields Too Large",
                                              "Request headers exceed 16 KiB limit");
             return false;
         }
+        const gssize n = readUntilDeadline(connection, chunk, sizeof(chunk), deadline, cancellable);
+        if (n <= 0) {
+            return false;
+        }
+        raw.append(chunk, static_cast<size_t>(n));
     }
 
     outParsed = parseHttpHeaders(raw);
@@ -75,26 +71,17 @@ auto readHttpHeadersFromStream(GSocket* sock, GInputStream* in, GCancellable* ca
 }
 
 // Reads the body announced by Content-Length, starting with the bytes that arrived together with the headers.
-auto readHttpBodyFromStream(GInputStream* in, GCancellable* cancellable, const std::string& raw,
-                            const HttpHeaderParseResult& parsed, HttpRequest& request) -> bool {
+auto readHttpBody(GSocketConnection* connection, GCancellable* cancellable, const std::string& raw,
+                  const HttpHeaderParseResult& parsed, HttpRequest& request) -> bool {
+    const Deadline deadline = std::chrono::steady_clock::now() + std::chrono::seconds(HTTP_BODY_TIMEOUT_SECONDS);
     char chunk[4096];
-    GError* err = nullptr;
+    request.body = raw.substr(parsed.headerEndOffset, parsed.contentLength);
     request.body.reserve(parsed.contentLength);
 
-    if (raw.size() > parsed.headerEndOffset) {
-        size_t alreadyRead = raw.size() - parsed.headerEndOffset;
-        size_t toCopy = std::min(alreadyRead, parsed.contentLength);
-        request.body.append(raw.data() + parsed.headerEndOffset, toCopy);
-    }
-
     while (request.body.size() < parsed.contentLength) {
-        size_t remaining = parsed.contentLength - request.body.size();
-        size_t want = std::min(remaining, sizeof(chunk));
-        gssize n = g_input_stream_read(in, chunk, want, cancellable, &err);
+        const size_t want = std::min(parsed.contentLength - request.body.size(), sizeof(chunk));
+        const gssize n = readUntilDeadline(connection, chunk, want, deadline, cancellable);
         if (n <= 0) {
-            if (err) {
-                g_error_free(err);
-            }
             return false;
         }
         request.body.append(chunk, static_cast<size_t>(n));
@@ -134,16 +121,56 @@ struct McpServer::SharedState {
 
     // Shutdown / cancellation coordination
     std::atomic<bool> stopped{false};
-    GCancellable* cancellable = nullptr;
     std::mutex pendingMutex;
     std::vector<std::shared_ptr<PendingMainCall>> pendingCalls;
 
-    SharedState(): cancellable(g_cancellable_new()) {}
-    ~SharedState() {
-        if (cancellable) {
-            g_object_unref(cancellable);
-            cancellable = nullptr;
+    /// Open connections, the oldest first
+    std::mutex connectionsMutex;
+    std::list<std::shared_ptr<ClientConnection>> connections;
+
+    /// Register a new connection. If too many have not shown the token yet, closes the oldest of them, so that silent
+    /// clients can't keep the others out. Returns nullptr when the server is stopping.
+    auto admitConnection() -> std::shared_ptr<ClientConnection> {
+        std::lock_guard lock(connectionsMutex);
+        if (stopped.load()) {
+            return nullptr;
         }
+        const auto isUnauthorized = [](const auto& c) { return !c->authorized; };
+        if (std::count_if(connections.begin(), connections.end(), isUnauthorized) >=
+            static_cast<std::ptrdiff_t>(MAX_UNAUTHORIZED_CONNECTIONS)) {
+            auto oldest = std::find_if(connections.begin(), connections.end(), isUnauthorized);
+            g_cancellable_cancel((*oldest)->cancellable);
+            connections.erase(oldest);
+        }
+        return connections.emplace_back(std::make_shared<ClientConnection>());
+    }
+
+    /// Returns false if too many requests are running
+    auto authorizeConnection(ClientConnection& connection) -> bool {
+        std::lock_guard lock(connectionsMutex);
+        if (std::count_if(connections.begin(), connections.end(), [](const auto& c) { return c->authorized; }) >=
+            static_cast<std::ptrdiff_t>(MAX_AUTHORIZED_CONNECTIONS)) {
+            return false;
+        }
+        connection.authorized = true;
+        return true;
+    }
+
+    void releaseConnection(const std::shared_ptr<ClientConnection>& connection) {
+        std::lock_guard lock(connectionsMutex);
+        connections.remove(connection);
+    }
+
+    void cancelAllConnections() {
+        std::lock_guard lock(connectionsMutex);
+        for (const auto& c: connections) {
+            g_cancellable_cancel(c->cancellable);
+        }
+    }
+
+    auto currentToken() const -> std::string {
+        std::lock_guard lock(mutex);
+        return token;
     }
 
     void recordClientActivity(const std::optional<std::string>& initClientName,
@@ -215,6 +242,7 @@ McpServer::McpServer(ToolCallHandler directToolHandler, std::string serverVersio
 McpServer::~McpServer() { stop(); }
 
 auto McpServer::start(uint16_t port, const std::string& token, bool allowEdits) -> bool {
+    const bool wasInUse = isBindAddressInUse();
     stop();
 
     auto nextState = std::make_shared<SharedState>();
@@ -225,7 +253,9 @@ auto McpServer::start(uint16_t port, const std::string& token, bool allowEdits) 
     nextState->allowEdits = allowEdits;
     state = nextState;
 
-    GSocketService* threaded = g_threaded_socket_service_new(MAX_CONCURRENT_CONNECTIONS);
+    // Without a limit: GLib keeps its limit by stopping and starting the service from the worker threads, which can
+    // start it again after stop() has closed it, and then it never stops again. admitConnection() has the limit.
+    GSocketService* threaded = g_threaded_socket_service_new(-1);
     if (!threaded) {
         std::lock_guard lock(state->mutex);
         state->lastError = "Could not create local socket service.";
@@ -246,7 +276,10 @@ auto McpServer::start(uint16_t port, const std::string& token, bool allowEdits) 
         const bool addrInUse = err != nullptr && g_error_matches(err, G_IO_ERROR, G_IO_ERROR_ADDRESS_IN_USE);
         std::string msg = "Could not listen on port " + std::to_string(port) + ". Another program may be using it.";
         if (err) {
-            g_warning("MCP server failed to bind 127.0.0.1:%u: %s", static_cast<unsigned>(port), err->message);
+            // The port is tried again every few seconds while another window has it
+            if (!wasInUse) {
+                g_warning("MCP server failed to bind 127.0.0.1:%u: %s", static_cast<unsigned>(port), err->message);
+            }
             g_error_free(err);
         }
         g_socket_listener_close(G_SOCKET_LISTENER(threaded));
@@ -288,9 +321,7 @@ auto McpServer::start(uint16_t port, const std::string& token, bool allowEdits) 
 void McpServer::stop() {
     if (state) {
         state->stopped.store(true);
-        if (state->cancellable) {
-            g_cancellable_cancel(state->cancellable);
-        }
+        state->cancelAllConnections();
         state->cancelAllPendingMainCalls();
         std::lock_guard lock(state->mutex);
         state->running = false;
@@ -381,50 +412,77 @@ void McpServer::handleConnection(const std::shared_ptr<SharedState>& state, GSoc
         return;
     }
 
-    GSocket* sock = g_socket_connection_get_socket(connection);
-    if (sock) {
-        g_socket_set_timeout(sock, HTTP_READ_TIMEOUT_SECONDS);
+    const auto client = state->admitConnection();
+    if (!client) {
+        return;
     }
+    handleRequest(state, connection, client->cancellable, [&] { return state->authorizeConnection(*client); });
+    state->releaseConnection(client);
+}
 
-    GInputStream* in = g_io_stream_get_input_stream(G_IO_STREAM(connection));
+void McpServer::handleRequest(const std::shared_ptr<SharedState>& state, GSocketConnection* connection,
+                              GCancellable* cancellable, const std::function<bool()>& authorize) {
+    const Deadline headerDeadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(HTTP_HEADER_TIMEOUT_SECONDS);
+    g_socket_set_timeout(g_socket_connection_get_socket(connection), HTTP_BODY_TIMEOUT_SECONDS);
+
     GOutputStream* out = g_io_stream_get_output_stream(G_IO_STREAM(connection));
 
     std::string raw;
     HttpHeaderParseResult parsed;
     HttpResponse parseErr;
     parseErr.status = 0;
-
-    if (!readHttpHeadersFromStream(sock, in, state->cancellable, raw, parsed, parseErr)) {
-        if (parseErr.status != 0 && !state->stopped.load()) {
-            writeHttpResponseToStream(out, state->cancellable, parseErr);
+    auto readHeaders = [&] {
+        if (readHttpHeaders(connection, cancellable, headerDeadline, raw, parsed, parseErr)) {
+            return true;
         }
+        if (parseErr.status != 0) {
+            writeHttpResponseToStream(out, cancellable, parseErr);
+        }
+        return false;
+    };
+
+    if (!readHeaders()) {
         return;
     }
 
-    if (sock) {
-        g_socket_set_timeout(sock, HTTP_READ_TIMEOUT_SECONDS);
-    }
-
-    std::string currentToken;
-    bool currentAllowEdits = false;
-    {
-        std::lock_guard lock(state->mutex);
-        currentToken = state->token;
-        currentAllowEdits = state->allowEdits;
+    if (parsed.request.path == IDENTITY_PATH) {
+        // The client wants to know who we are before it sends the token. The real request follows on this connection.
+        const HttpResponse proof = answerIdentityRequest(connection, parsed.request, state->currentToken());
+        writeHttpResponseToStream(out, cancellable, proof);
+        if (!proof.keepAlive) {
+            return;
+        }
+        raw.erase(0, parsed.headerEndOffset);
+        if (!readHeaders()) {
+            return;
+        }
     }
 
     HttpRequest req = std::move(parsed.request);
-    if (auto errResp = validateHttpRequest(req, currentToken); errResp.has_value()) {
-        writeHttpResponseToStream(out, state->cancellable, *errResp);
+    if (auto errResp = validateHttpRequest(req, state->currentToken()); errResp.has_value()) {
+        writeHttpResponseToStream(out, cancellable, *errResp);
+        return;
+    }
+    if (!authorize()) {
+        writeHttpResponseToStream(out, cancellable,
+                                  makeJsonErrorResponse(503, "", "Too many requests at the same time. Try again."));
         return;
     }
 
-    if (!readHttpBodyFromStream(in, state->cancellable, raw, parsed, req)) {
+    if (!readHttpBody(connection, cancellable, raw, parsed, req)) {
         return;
     }
 
-    ToolCallHandler toolHandler = [state, currentAllowEdits](const std::string& name,
-                                                             const nlohmann::json& arguments) -> ToolCallResult {
+    // The user may have made a new token while the client held back the body
+    const std::string token = state->currentToken();
+    if (auto errResp = validateHttpRequest(req, token); errResp.has_value()) {
+        writeHttpResponseToStream(out, cancellable, *errResp);
+        return;
+    }
+
+    ToolCallHandler toolHandler = [state, token](const std::string& name,
+                                                 const nlohmann::json& arguments) -> ToolCallResult {
         if (state->directToolHandler) {
             return state->directToolHandler(name, arguments);
         }
@@ -447,20 +505,33 @@ void McpServer::handleConnection(const std::shared_ptr<SharedState>& state, GSoc
             std::shared_ptr<PendingMainCall> call;
             std::string name;
             nlohmann::json arguments;
-            bool allowEdits;
+            std::string token;
         };
 
-        auto* invoke = new InvokeData{state, call, name, arguments, currentAllowEdits};
-        g_main_context_invoke_full(
-                nullptr, G_PRIORITY_DEFAULT,
+        // Not g_main_context_invoke(): while the application closes, nobody owns the main context, and that function
+        // would then run the tool on this thread.
+        GSource* source = g_idle_source_new();
+        g_source_set_priority(source, G_PRIORITY_DEFAULT);
+        g_source_set_callback(
+                source,
                 +[](gpointer data) -> gboolean {
                     auto* d = static_cast<InvokeData*>(data);
                     ToolCallResult res;
+                    // The settings change on this thread, so they can't change any more before the tool runs
+                    std::string currentToken;
+                    bool allowEdits = false;
+                    {
+                        std::lock_guard lock(d->state->mutex);
+                        currentToken = d->state->token;
+                        allowEdits = d->state->allowEdits;
+                    }
                     if (d->state->stopped.load() || !d->state->control) {
                         res = ToolCallResult::text("MCP server is stopping", true);
+                    } else if (!constantTimeEquals(currentToken, d->token)) {
+                        res = ToolCallResult::text("The access token has changed", true);
                     } else {
                         try {
-                            res = executeMcpToolOnMainThread(d->state->control, d->name, d->arguments, d->allowEdits);
+                            res = executeMcpToolOnMainThread(d->state->control, d->name, d->arguments, allowEdits);
                         } catch (const std::exception& e) {
                             g_warning("MCP tool '%s' threw: %s", d->name.c_str(), e.what());
                             res = ToolCallResult::text(std::string("Internal error: ") + e.what(), true);
@@ -479,9 +550,13 @@ void McpServer::handleConnection(const std::shared_ptr<SharedState>& state, GSoc
                     }
                     return G_SOURCE_REMOVE;
                 },
-                invoke, +[](gpointer data) { delete static_cast<InvokeData*>(data); });
+                new InvokeData{state, call, name, arguments, token},
+                +[](gpointer data) { delete static_cast<InvokeData*>(data); });
+        g_source_attach(source, nullptr);
+        g_source_unref(source);
 
-        return future.get();
+        ToolCallResult res = future.get();
+        return res.finish ? res.finish() : res;
     };
 
     McpDispatchOutcome outcome;
@@ -491,7 +566,7 @@ void McpServer::handleConnection(const std::shared_ptr<SharedState>& state, GSoc
         g_warning("MCP request dispatch threw: %s", e.what());
         nlohmann::json err = {
                 {"jsonrpc", "2.0"},
-                {"id", nullptr},
+                {"id", findRequestId(req.body).value_or(nullptr)},
                 {"error", {{"code", -32603}, {"message", std::string("Internal error: ") + e.what()}}},
         };
         outcome.response.status = 500;
@@ -502,7 +577,7 @@ void McpServer::handleConnection(const std::shared_ptr<SharedState>& state, GSoc
         g_warning("MCP request dispatch threw an unknown exception");
         nlohmann::json err = {
                 {"jsonrpc", "2.0"},
-                {"id", nullptr},
+                {"id", findRequestId(req.body).value_or(nullptr)},
                 {"error", {{"code", -32603}, {"message", "Internal error"}}},
         };
         outcome.response.status = 500;
@@ -513,7 +588,7 @@ void McpServer::handleConnection(const std::shared_ptr<SharedState>& state, GSoc
     state->recordClientActivity(outcome.clientName, req.header("user-agent"));
 
     if (!state->stopped.load()) {
-        writeHttpResponseToStream(out, state->cancellable, outcome.response);
+        writeHttpResponseToStream(out, cancellable, outcome.response);
     }
 }
 

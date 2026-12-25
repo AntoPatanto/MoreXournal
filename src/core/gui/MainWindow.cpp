@@ -17,6 +17,7 @@
 #include "control/actions/ActionDatabase.h"                // for ActionDatabase
 #include "control/jobs/XournalScheduler.h"                 // for XournalScheduler
 #include "control/layer/LayerController.h"                 // for LayerController
+#include "control/mcp/McpProof.h"                          // for isMoreXournalOnPort
 #include "control/settings/Settings.h"                     // for Settings
 #include "control/settings/SettingsEnums.h"                // for SCROLLBAR_HIDE_HO...
 #include "control/zoom/ZoomControl.h"                      // for ZoomControl
@@ -154,6 +155,8 @@ MainWindow::MainWindow(GladeSearchpath* gladeSearchPath, Control* control, GtkAp
                                  win->altArmed = false;
                                  win->setMenubarTemporarilyVisible(false);
                              }
+                         } else {
+                             win->control->retryMcpPort();
                          }
                      }),
                      this);
@@ -409,20 +412,38 @@ void MainWindow::showMcpAddressInUseNoticeOnce() {
     gtk_info_bar_set_show_close_button(GTK_INFO_BAR(bar), TRUE);
     gtk_style_context_add_class(gtk_widget_get_style_context(bar), "mx-notice");
 
-    GtkWidget* label = gtk_label_new(_(
-            "AI assistants are connected to another MoreXournal window. They read and edit the document open there."));
+    const Settings* settings = control->getSettings();
+    const int port = settings->getMcpPort();
+    // Don't call just any program on the port a MoreXournal window: it may be there to collect the access token
+    const std::string message =
+            xoj::mcp::isMoreXournalOnPort(static_cast<uint16_t>(port), settings->getMcpToken()) ?
+                    _("AI assistants are connected to another MoreXournal window. They read and edit the document open "
+                      "there.") :
+                    FS(_F("AI assistants can't reach this window, because another program is using port {1}. If no "
+                          "other MoreXournal window is open, create a new token in Preferences > AI assistants, "
+                          "because that program may have received the current one.") %
+                       port);
+    GtkWidget* label = gtk_label_new(message.c_str());
     gtk_label_set_xalign(GTK_LABEL(label), 0.0F);
     gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
     gtk_container_add(GTK_CONTAINER(gtk_info_bar_get_content_area(GTK_INFO_BAR(bar))), label);
 
-    g_signal_connect(bar, "response",
-                     G_CALLBACK(+[](GtkInfoBar* infoBar, gint, gpointer) { gtk_widget_destroy(GTK_WIDGET(infoBar)); }),
-                     nullptr);
+    g_signal_connect(bar, "response", G_CALLBACK(+[](GtkInfoBar*, gint, gpointer self) {
+                         static_cast<MainWindow*>(self)->hideMcpAddressInUseNotice();
+                     }),
+                     this);
 
     gtk_box_pack_start(GTK_BOX(this->windowBox), bar, FALSE, FALSE, 0);
     // Position directly after inlineBar (0) and menubarRevealer (1), right above mainOverlay
     gtk_box_reorder_child(GTK_BOX(this->windowBox), bar, 2);
     gtk_widget_show_all(bar);
+    this->mcpPortNotice.reset(bar, xoj::util::ref);
+}
+
+void MainWindow::hideMcpAddressInUseNotice() {
+    if (const auto notice = std::move(this->mcpPortNotice)) {
+        gtk_widget_destroy(notice.get());
+    }
 }
 
 void MainWindow::createTopBar() {

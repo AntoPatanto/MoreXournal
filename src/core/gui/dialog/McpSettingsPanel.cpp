@@ -251,6 +251,14 @@ GtkWidget* McpSettingsPanel::buildSetupCommandsGroup() {
 
     GtkWidget* switcher = gtk_stack_switcher_new();
     gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(switcher), setupStack);
+    // The style that shows which button is active
+    gtk_style_context_add_class(gtk_widget_get_style_context(switcher), "mx-prefs-seg");
+    gtk_container_foreach(
+            GTK_CONTAINER(switcher),
+            +[](GtkWidget* button, gpointer) {
+                gtk_style_context_add_class(gtk_widget_get_style_context(button), "mx-prefs-seg-btn");
+            },
+            nullptr);
     gtk_widget_set_halign(switcher, GTK_ALIGN_START);
     gtk_widget_set_margin_start(switcher, 10);
     gtk_widget_set_margin_end(switcher, 10);
@@ -508,6 +516,20 @@ void McpSettingsPanel::refreshConnectedClients() {
     }
 }
 
+bool McpSettingsPanel::isOwnAppImage(const char* appImage, const char* appDir, const fs::path& exeDir) {
+    if (!appImage || *appImage == '\0' || !appDir || *appDir == '\0') {
+        return false;
+    }
+    // The path of the running program has no symbolic links, the one in APPDIR can have some
+    std::error_code ec;
+    const fs::path root = fs::canonical(appDir, ec);
+    if (ec) {
+        return false;
+    }
+    const fs::path relative = exeDir.lexically_relative(root);
+    return !relative.empty() && *relative.begin() != "..";
+}
+
 std::string McpSettingsPanel::resolveBridgeExecutablePath() {
 #ifdef _WIN32
     fs::path bridgePath = Util::getExePath() / "morexournal-mcp.exe";
@@ -533,7 +555,8 @@ std::string McpSettingsPanel::buildCurrentSnippet(bool includeSecret) const {
         case SetupTab::CLAUDE_DESKTOP: {
             std::string cmd;
             std::vector<std::string> prefixArgs;
-            if (const char* appImage = std::getenv("APPIMAGE"); appImage != nullptr && *appImage != '\0') {
+            if (const char* appImage = std::getenv("APPIMAGE");
+                isOwnAppImage(appImage, std::getenv("APPDIR"), Util::getExePath())) {
                 cmd = appImage;
                 prefixArgs.emplace_back("--mcp-bridge");
             } else {

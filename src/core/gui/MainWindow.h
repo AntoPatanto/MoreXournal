@@ -89,6 +89,7 @@ public:
 
     /// Shows a dismissible notice once when another MoreXournal window already holds the MCP port
     void showMcpAddressInUseNoticeOnce();
+    void hideMcpAddressInUseNotice();
 
     void setMaximized(bool maximized);
     bool isMaximized() const;
@@ -242,6 +243,7 @@ private:
     GtkWidget* menubarRevealer = nullptr;  ///< Owned by the window
     GtkWidget* menubarWidget = nullptr;    ///< Owned by menubarRevealer
     bool mcpPortNoticeShown = false;
+    xoj::util::WidgetSPtr mcpPortNotice;  ///< Set until the notice is closed
 
     bool menubarPinned = false;     ///< The menu bar is always shown
     bool menubarTemporary = false;  ///< Shown by a lone Alt press

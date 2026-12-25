@@ -221,18 +221,19 @@ void ImageExport::exportImagePage(size_t pageId, size_t id, double zoomRatio, Ex
     }
 }
 
-bool ImageExport::renderPageToPngBytes(Document* doc, size_t pageId, int maxSizePx,
-                                       ExportBackgroundType exportBackground, std::vector<uint8_t>& outPng,
-                                       std::string& outError) {
+xoj::util::CairoSurfaceSPtr ImageExport::renderPageToSurface(Document* doc, size_t pageId, int maxSizePx,
+                                                             ExportBackgroundType exportBackground,
+                                                             const std::vector<const Element*>& floating,
+                                                             std::string& outError) {
     if (!doc) {
         outError = "No document is open";
-        return false;
+        return {};
     }
 
     std::shared_lock<Document> lock(*doc);
     if (pageId >= doc->getPageCount()) {
         outError = "Page index out of range";
-        return false;
+        return {};
     }
 
     ConstPageRef page = doc->getPage(pageId);
@@ -240,7 +241,7 @@ bool ImageExport::renderPageToPngBytes(Document* doc, size_t pageId, int maxSize
     const double height = page->getHeight();
     if (width <= 0.0 || height <= 0.0) {
         outError = "Invalid page dimensions";
-        return false;
+        return {};
     }
 
     const double maxDim = std::max(width, height);
@@ -248,36 +249,33 @@ bool ImageExport::renderPageToPngBytes(Document* doc, size_t pageId, int maxSize
     const int pixelWidth = std::max(1, static_cast<int>(std::round(width * scale)));
     const int pixelHeight = std::max(1, static_cast<int>(std::round(height * scale)));
 
-    cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pixelWidth, pixelHeight);
-    if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
-        cairo_surface_destroy(surf);
+    xoj::util::CairoSurfaceSPtr surf(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pixelWidth, pixelHeight),
+                                     xoj::util::adopt);
+    if (cairo_surface_status(surf.get()) != CAIRO_STATUS_SUCCESS) {
         outError = "Failed to allocate Cairo surface for page render";
-        return false;
+        return {};
     }
 
-    cairo_t* context = cairo_create(surf);
-    cairo_scale(context, scale, scale);
+    xoj::util::CairoSPtr context(cairo_create(surf.get()), xoj::util::adopt);
+    cairo_scale(context.get(), scale, scale);
 
     DocumentView view;
-    std::string renderErr;
-    renderPageOntoContext(doc, page, context, EXPORT_GRAPHICS_PNG, exportBackground, nullptr, view, renderErr);
+    renderPageOntoContext(doc, page, context.get(), EXPORT_GRAPHICS_PNG, exportBackground, nullptr, view, outError);
+    if (!outError.empty()) {
+        return {};
+    }
 
-    cairo_destroy(context);
+    auto viewContext = xoj::view::Context::createDefault(context.get());
+    viewContext.highlighterOperator = page->getHighlighterOperator();
+    for (const Element* e: floating) {
+        xoj::view::ElementView::createFromElement(e)->draw(viewContext);
+    }
+    return surf;
+}
 
+bool ImageExport::surfaceToPngBytes(cairo_surface_t* surface, std::vector<uint8_t>& outPng) {
     outPng.clear();
-    cairo_status_t writeStatus = cairo_surface_write_to_png_stream(surf, pngStreamWriteCallback, &outPng);
-    cairo_surface_destroy(surf);
-
-    if (writeStatus != CAIRO_STATUS_SUCCESS) {
-        outPng.clear();
-        outError = "Failed to encode rendered page as PNG";
-        return false;
-    }
-    if (!renderErr.empty()) {
-        outError = std::move(renderErr);
-        return false;
-    }
-    return true;
+    return cairo_surface_write_to_png_stream(surface, pngStreamWriteCallback, &outPng) == CAIRO_STATUS_SUCCESS;
 }
 
 /**

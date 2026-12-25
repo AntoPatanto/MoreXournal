@@ -14,6 +14,8 @@
 
 #include "util/raii/GSourceURef.h"
 
+#include "filesystem.h"
+
 class Control;
 class Settings;
 
@@ -30,6 +32,10 @@ public:
 
     void load(const Settings& settings);
     void save(Settings& settings) const;
+
+    /// Whether the variables APPIMAGE and APPDIR are about the program in exeDir. Every program that is started from an
+    /// AppImage inherits them, for example from the terminal of an editor.
+    static bool isOwnAppImage(const char* appImage, const char* appDir, const fs::path& exeDir);
 
 private:
     enum class SetupTab { CLAUDE_CODE, CODEX, CLAUDE_DESKTOP };

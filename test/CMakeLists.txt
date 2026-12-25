@@ -61,6 +61,9 @@ add_executable (test-units EXCLUDE_FROM_ALL ${test-units-sources})
 target_link_libraries (test-units xoj::core xoj::util gtest)
 target_compile_features(test-units PRIVATE cxx_std_20)
 target_include_directories(test-units PRIVATE "${PROJECT_BINARY_DIR}/test")
+# McpBridgeTest starts the real bridge
+add_dependencies(test-units morexournal-mcp)
+target_compile_definitions(test-units PRIVATE MCP_BRIDGE_PATH="$<TARGET_FILE:morexournal-mcp>")
 
 ###############################################################################
 # Define test-gtk-integration
