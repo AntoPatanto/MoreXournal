@@ -494,6 +494,10 @@ auto PenInputHandler::actionEnd(InputEvent const& event) -> bool {
     // Selections and single-page elements will always work on one page so we need to handle them differently
     if (this->sequenceStartPage && toolHandler->isSinglePageTool()) {
         PositionInputData pos = getInputDataRelativeToCurrentPage(this->sequenceStartPage, event);
+        if (!toolHandler->acceptsOutOfPageEvents()) {
+            pos.x = std::clamp(pos.x, 0.0, static_cast<double>(this->sequenceStartPage->getDisplayWidth()));
+            pos.y = std::clamp(pos.y, 0.0, static_cast<double>(this->sequenceStartPage->getDisplayHeight()));
+        }
         pos.pressure = this->filterPressure(pos, this->sequenceStartPage);
 
         this->sequenceStartPage->onButtonReleaseEvent(pos);
