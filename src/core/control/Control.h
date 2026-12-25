@@ -33,6 +33,7 @@
 #include "model/GeometryTool.h"                     // for GeometryTool
 #include "model/PageRef.h"                          // for PageRef
 #include "undo/UndoRedoHandler.h"                   // for UndoRedoHandler (ptr only)
+#include "util/raii/GSourceURef.h"                  // for GSourceURef
 
 #include "ClipboardHandler.h"  // for ClipboardListener
 #include "ToolHandler.h"       // for ToolListener
@@ -331,6 +332,8 @@ public:
     PluginController* getPluginController() const;
     xoj::mcp::McpServer* getMcpServer() const;
     void applyMcpSettings();
+    /// If another program has the port of the MCP server, try again to get it
+    void retryMcpPort();
     void stopMcpServer();
     bool isBusy() const;
     const Palette& getPalette() const;
@@ -583,4 +586,6 @@ private:
     std::unique_ptr<AudioController> audioController;
 
     std::unique_ptr<xoj::mcp::McpServer> mcpServer;
+    /// Runs while another program has the port of the MCP server
+    xoj::util::GSourceURef mcpRetryTimer;
 };

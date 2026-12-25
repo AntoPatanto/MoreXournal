@@ -311,3 +311,27 @@ MCP_TEST(switchingEditsOffAppliesToRequestsThatHaveStarted) {
     EXPECT_NE(reply.get().find(EDITS_DISABLED_ERROR), std::string::npos);
     EXPECT_EQ(app.page()->getSelectedLayer()->getElementsView().size(), 0U);
 }
+
+MCP_TEST(aSecondWindowTakesOverThePort) {
+    const std::string token = generateToken();
+    auto first = std::make_unique<McpServer>(app.control.get());
+    ASSERT_TRUE(first->start(0, token, false)) << first->getLastError();
+
+    Settings* settings = app.control->getSettings();
+    const int oldPort = settings->getMcpPort();
+    settings->setMcpToken(token);
+    settings->setMcpPort(first->getBoundPort());
+    settings->setMcpEnabled(true);
+    app.control->applyMcpSettings();
+    EXPECT_FALSE(app.control->getMcpServer()->isRunning());
+
+    first.reset();
+    pump(100);
+    app.control->retryMcpPort();  // what the timer and the activation of the window do
+    EXPECT_TRUE(app.control->getMcpServer()->isRunning());
+
+    settings->setMcpEnabled(false);
+    settings->setMcpPort(oldPort);
+    app.control->applyMcpSettings();
+    EXPECT_FALSE(app.control->getMcpServer()->isRunning());
+}

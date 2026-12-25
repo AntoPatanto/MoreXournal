@@ -242,6 +242,7 @@ McpServer::McpServer(ToolCallHandler directToolHandler, std::string serverVersio
 McpServer::~McpServer() { stop(); }
 
 auto McpServer::start(uint16_t port, const std::string& token, bool allowEdits) -> bool {
+    const bool wasInUse = isBindAddressInUse();
     stop();
 
     auto nextState = std::make_shared<SharedState>();
@@ -275,7 +276,10 @@ auto McpServer::start(uint16_t port, const std::string& token, bool allowEdits) 
         const bool addrInUse = err != nullptr && g_error_matches(err, G_IO_ERROR, G_IO_ERROR_ADDRESS_IN_USE);
         std::string msg = "Could not listen on port " + std::to_string(port) + ". Another program may be using it.";
         if (err) {
-            g_warning("MCP server failed to bind 127.0.0.1:%u: %s", static_cast<unsigned>(port), err->message);
+            // The port is tried again every few seconds while another window has it
+            if (!wasInUse) {
+                g_warning("MCP server failed to bind 127.0.0.1:%u: %s", static_cast<unsigned>(port), err->message);
+            }
             g_error_free(err);
         }
         g_socket_listener_close(G_SOCKET_LISTENER(threaded));
