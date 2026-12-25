@@ -8,11 +8,23 @@
 
 #pragma once
 
+#include <cstdint>   // for uintmax_t
 #include <optional>  // for optional
 
-#include "filesystem.h"  // for path, perms
+#include "filesystem.h"  // for path, file_time_type
 
 namespace xoj::util {
+
+/// What tells one version of a file on disk from another
+struct FileStamp {
+    fs::file_time_type mtime;
+    std::uintmax_t size;
+
+    /// @return nullopt if there is no such file
+    static std::optional<FileStamp> of(const fs::path& path);
+
+    bool operator==(const FileStamp& other) const;
+};
 
 /**
  * Write to getTempPath(), then call commit(). Until then the target keeps its old content. If commit() is never called,
@@ -34,7 +46,8 @@ public:
     const fs::path& getTempPath() const { return tempPath; }
 
     /// Flushes the temporary file to disk and puts it in place of the target
-    void commit();
+    /// @return the stamp of the new file
+    std::optional<FileStamp> commit();
 
 private:
     void replaceTarget();

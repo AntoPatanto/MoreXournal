@@ -294,6 +294,40 @@ SAVE_TEST(failedSaveAsLeavesTheDocumentWhereItWas) {
     EXPECT_EQ(strokesIn(path), (Xs{10, 20}));
 }
 
+SAVE_TEST(asksBeforeOverwritingTheChangesOfAnotherWindow) {
+    enum { OVERWRITE = 1 };
+    const auto path = app.dir / "a.xopp";
+    app.setPath(path);
+    app.draw(10);
+    ASSERT_TRUE(app.save());
+    app.draw(20);
+    std::ofstream(path, std::ios::binary) << "written by another window";
+
+    std::optional<bool> result;
+    app.control->save([&](bool ok) { result = ok; });
+    App::respond(GTK_RESPONSE_DELETE_EVENT);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_FALSE(*result);
+    EXPECT_EQ(read(path), "written by another window");
+    EXPECT_TRUE(app.changed());
+
+    // The autosave neither asks nor touches the file
+    app.control->autosave();
+    const auto autosave = app.dir / ".a.autosave.xopp";
+    ASSERT_TRUE(App::pumpUntil([&] { return fs::exists(autosave); }));
+    App::pump(20);
+    EXPECT_EQ(App::findDialog(), nullptr);
+    EXPECT_EQ(read(path), "written by another window");
+    EXPECT_EQ(strokesIn(autosave), (Xs{10, 20}));
+
+    result.reset();
+    app.control->save([&](bool ok) { result = ok; });
+    App::respond(OVERWRITE);
+    ASSERT_TRUE(App::pumpUntil([&] { return result.has_value(); }));
+    EXPECT_TRUE(*result);
+    EXPECT_EQ(strokesIn(path), (Xs{10, 20}));
+}
+
 SAVE_TEST(autosaveKeepsTheSelectionAndWritesIt) {
     app.setPath(app.dir / "a.xopp");
     app.draw(10);

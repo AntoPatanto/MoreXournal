@@ -6,6 +6,7 @@
  * @license GNU GPLv2 or later
  */
 
+#include <chrono>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -19,6 +20,7 @@
 #include "filesystem.h"
 
 using xoj::util::AtomicFile;
+using xoj::util::FileStamp;
 
 namespace {
 class AtomicFileTest: public ::testing::Test {
@@ -62,9 +64,11 @@ TEST_F(AtomicFileTest, replacesOnlyOnCommit) {
     AtomicFile file(target);
     write(file.getTempPath(), "new content");
     EXPECT_EQ(read(target), "old");
-    file.commit();
+    const auto stamp = file.commit();
     EXPECT_EQ(read(target), "new content");
     EXPECT_EQ(countFiles(), 1U);
+    ASSERT_TRUE(stamp);
+    EXPECT_EQ(stamp, FileStamp::of(target));
 }
 
 TEST_F(AtomicFileTest, createsANewFile) {
@@ -88,6 +92,22 @@ TEST_F(AtomicFileTest, keepsTheOldFileIfItCannotBeReplaced) {
     fs::create_directories(target / "child");
     EXPECT_THROW(file.commit(), fs::filesystem_error);
     EXPECT_TRUE(fs::exists(target / "child"));
+}
+
+TEST_F(AtomicFileTest, stampTellsVersionsApart) {
+    const auto path = dir / "a.xopp";
+    EXPECT_FALSE(FileStamp::of(path));
+    write(path, "one");
+    const auto first = FileStamp::of(path);
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first, FileStamp::of(path));
+
+    write(path, "longer");
+    EXPECT_NE(first, FileStamp::of(path));
+
+    write(path, "two");
+    fs::last_write_time(path, first->mtime + std::chrono::seconds(10));
+    EXPECT_NE(first, FileStamp::of(path));
 }
 
 #ifndef _WIN32

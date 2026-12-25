@@ -494,7 +494,7 @@ void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
         for (auto& attachment: attachments) {
             attachment.commit();
         }
-        file.commit();
+        this->savedStamp = file.commit();
     } catch (const fs::filesystem_error& e) {
         addErrorMessage(getWriteErrorMessage(filepath, e));
     }

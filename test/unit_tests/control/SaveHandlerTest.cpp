@@ -67,6 +67,7 @@ protected:
         if (handler.getErrorMessage().empty()) {
             handler.updateDocumentInfo(&doc);
             doc.setFilepath(path);
+            doc.setFileStamp(handler.getSavedStamp());
         }
         return handler.getErrorMessage();
     }
@@ -215,4 +216,28 @@ TEST_F(SaveHandlerTest, selectedElementsAreSavedInTheirPlace) {
     }
     // The document itself is untouched
     EXPECT_EQ(layer->getElementsView().size(), 2U);
+}
+
+TEST_F(SaveHandlerTest, noticesThatSomebodyElseWroteTheFile) {
+    Document doc(&documentHandler);
+    doc.addPage(std::make_shared<XojPage>(100, 100));
+    EXPECT_FALSE(doc.isFileChangedOnDisk());
+
+    const auto target = dir / "notes.xopp";
+    EXPECT_EQ(save(doc, target), "");
+    EXPECT_FALSE(doc.isFileChangedOnDisk());
+    EXPECT_EQ(save(doc, target), "");
+    EXPECT_FALSE(doc.isFileChangedOnDisk());
+
+    std::ofstream(target, std::ios::app) << "x";
+    EXPECT_TRUE(doc.isFileChangedOnDisk());
+
+    // Nothing to overwrite
+    fs::remove(target);
+    EXPECT_FALSE(doc.isFileChangedOnDisk());
+
+    // A path that was given to the document without loading or saving it
+    std::ofstream(dir / "other.xopp") << "x";
+    doc.setFilepath(dir / "other.xopp");
+    EXPECT_TRUE(doc.isFileChangedOnDisk());
 }

@@ -72,6 +72,9 @@ public:
 
     const std::string& getErrorMessage();
 
+    /// The version of the file that saveTo() has written
+    const std::optional<xoj::util::FileStamp>& getSavedStamp() const { return savedStamp; }
+
     /// Where the attached background PDF of a document is stored. Must match LoadHandler::getAbsoluteFilepath()
     static fs::path getAttachedPdfPath(const fs::path& document);
     /// Deletes a document that was only a temporary copy, together with its attached background files
@@ -107,6 +110,7 @@ private:
     /// The attached background PDF, unless its file is already in place
     std::optional<XojPdfDocument> attachedPdf;
     fs::path writtenPdfPath;
+    std::optional<xoj::util::FileStamp> savedStamp;
 
 protected:
     std::unique_ptr<XmlNode> root{};

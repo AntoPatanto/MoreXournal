@@ -2,6 +2,7 @@
 
 #include <array>         // for array
 #include <cerrno>        // for errno
+#include <chrono>        // for abs, seconds
 #include <cstdio>        // for snprintf
 #include <fstream>       // for ofstream
 #include <system_error>  // for error_code, generic_category
@@ -21,6 +22,24 @@
 #include "util/StringUtils.h"  // for char_cast
 
 using namespace xoj::util;
+
+std::optional<FileStamp> FileStamp::of(const fs::path& path) {
+    std::error_code ec;
+    const auto mtime = fs::last_write_time(path, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    const auto size = fs::file_size(path, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    return FileStamp{mtime, size};
+}
+
+bool FileStamp::operator==(const FileStamp& other) const {
+    // Some file systems (FAT, network shares) round the time once the file has left the cache, by up to 2 seconds
+    return size == other.size && std::chrono::abs(mtime - other.mtime) <= std::chrono::seconds(2);
+}
 
 /// Like fs::canonical(), but only for the last component, and the file at the end does not need to exist
 static fs::path followSymlinks(fs::path path) {
@@ -128,16 +147,19 @@ void AtomicFile::replaceTarget() {
     }
 }
 
-void AtomicFile::commit() {
+std::optional<FileStamp> AtomicFile::commit() {
     if (this->tempPath == this->target) {
-        return;
+        return std::nullopt;
     }
 
     flushToDisk(this->tempPath);
+    // Taken before the file gets its final name: from then on somebody else may change it
+    const auto stamp = FileStamp::of(this->tempPath);
     if (this->permissions) {
         std::error_code ec;
         fs::permissions(this->tempPath, *this->permissions, ec);  // a failure was already reported
     }
     replaceTarget();
     this->tempPath.clear();
+    return stamp;
 }

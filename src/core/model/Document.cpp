@@ -93,6 +93,7 @@ void Document::clearDocument(bool destroy) {
     freeTreeContentModel();
 
     this->filepath = fs::path{};
+    this->fileStamp.reset();
     this->pdfFilepath = fs::path{};
     this->pdfCopies.clear();
 }
@@ -104,7 +105,17 @@ auto Document::getPageCount() const -> size_t { return this->pages.size(); }
 
 auto Document::getPdfPageCount() const -> size_t { return pdfDocument.getPageCount(); }
 
-void Document::setFilepath(fs::path filepath) { this->filepath = std::move(filepath); }
+void Document::setFilepath(fs::path filepath) {
+    this->filepath = std::move(filepath);
+    this->fileStamp.reset();
+}
+
+void Document::setFileStamp(std::optional<xoj::util::FileStamp> stamp) { this->fileStamp = stamp; }
+
+auto Document::isFileChangedOnDisk() const -> bool {
+    const auto current = xoj::util::FileStamp::of(this->filepath);
+    return current && current != this->fileStamp;
+}
 
 void Document::addPdfCopy(fs::path path) { this->pdfCopies.push_back(std::move(path)); }
 
@@ -474,6 +485,7 @@ auto Document::operator=(const Document& doc) -> Document& {
     this->pdfFilepath = doc.pdfFilepath;
     this->pdfCopies = doc.pdfCopies;
     this->filepath = doc.filepath;
+    this->fileStamp = doc.fileStamp;
     this->pages = doc.pages;
     this->attachPdf = doc.attachPdf;
     this->pathStorageMode = doc.pathStorageMode;

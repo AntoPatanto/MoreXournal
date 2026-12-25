@@ -122,6 +122,7 @@ void SaveJob::afterRun() {
                 this->handler.updateDocumentInfo(doc);
                 doc->setPreview(std::move(this->preview));
                 doc->setFilepath(this->target);
+                doc->setFileStamp(this->handler.getSavedStamp());
             }
             this->control->documentSaved(this->undoState);
         }
