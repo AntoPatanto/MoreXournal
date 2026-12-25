@@ -7,6 +7,7 @@
 #include "control/Control.h"                 // for Control
 #include "control/actions/ActionDatabase.h"  // for ActionDatabase
 #include "gui/MainWindow.h"                  // for MainWindow
+#include "util/Util.h"                       // for execInUiThread
 
 class Settings;
 
@@ -17,9 +18,11 @@ AudioPlayer::AudioPlayer(Control& control, const Settings& settings):
         portAudioConsumer(std::make_unique<PortAudioConsumer>(*this, *audioQueue)),
         vorbisProducer(std::make_unique<VorbisProducer>(*audioQueue)) {}
 
-AudioPlayer::~AudioPlayer() { this->stop(); }
+AudioPlayer::~AudioPlayer() { this->abortPlayback(); }
 
 auto AudioPlayer::start(fs::path const& file, unsigned int timestamp) -> bool {
+    this->currentPlayback = std::make_shared<char>();
+
     // Start the producer for reading the data
     bool status = this->vorbisProducer->start(file, timestamp);
 
@@ -51,20 +54,32 @@ auto AudioPlayer::play() -> bool {
 }
 
 void AudioPlayer::disableAudioPlaybackButtons() {
-    if (this->audioQueue->hasStreamEnded()) {
-        auto* actionDB = this->control.getActionDatabase();
-        actionDB->enableAction(Action::AUDIO_PAUSE_PLAYBACK, false);
-        actionDB->enableAction(Action::AUDIO_STOP_PLAYBACK, false);
-        actionDB->enableAction(Action::AUDIO_SEEK_FORWARDS, false);
-        actionDB->enableAction(Action::AUDIO_SEEK_BACKWARDS, false);
-        actionDB->setActionState(Action::AUDIO_PAUSE_PLAYBACK, false);
-    }
+    auto* actionDB = this->control.getActionDatabase();
+    actionDB->enableAction(Action::AUDIO_PAUSE_PLAYBACK, false);
+    actionDB->enableAction(Action::AUDIO_STOP_PLAYBACK, false);
+    actionDB->enableAction(Action::AUDIO_SEEK_FORWARDS, false);
+    actionDB->enableAction(Action::AUDIO_SEEK_BACKWARDS, false);
+    actionDB->setActionState(Action::AUDIO_PAUSE_PLAYBACK, false);
+}
+
+void AudioPlayer::playbackEnded() {
+    // GTK may only be used from the main thread. By then, the player may be gone or play something else.
+    Util::execInUiThread([this, playback = std::weak_ptr<char>(this->currentPlayback)]() {
+        if (!playback.expired()) {
+            disableAudioPlaybackButtons();
+        }
+    });
 }
 
 void AudioPlayer::stop() {
+    abortPlayback();
     disableAudioPlaybackButtons();
+}
+
+void AudioPlayer::abortPlayback() {
     // Stop playing audio
     this->portAudioConsumer->stopPlaying();
+    this->currentPlayback.reset();  // playbackEnded() is not called any more
 
     this->audioQueue->signalEndOfStream();
 
