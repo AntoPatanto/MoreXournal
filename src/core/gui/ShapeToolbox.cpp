@@ -303,13 +303,17 @@ void ShapeToolbox::setTouchLayout(bool touch) {
 }
 
 void ShapeToolbox::build() {
+    GtkWidget* pill = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    this->box.reset(pill, xoj::util::refsink);
+    gtk_widget_set_name(pill, "shapeToolbox");
+    addClass(pill, "mx-pill");
+    addClass(pill, "mx-float");
+    gtk_widget_set_halign(pill, GTK_ALIGN_START);
+    gtk_widget_set_valign(pill, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(pill), this->scroller.getWidget(), true, true, 0);
+
     GtkWidget* root = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    this->box.reset(root, xoj::util::refsink);
-    gtk_widget_set_name(root, "shapeToolbox");
-    addClass(root, "mx-pill");
-    addClass(root, "mx-float");
-    gtk_widget_set_halign(root, GTK_ALIGN_START);
-    gtk_widget_set_valign(root, GTK_ALIGN_START);
+    this->scroller.setContent(root);
 
     // Stroke color
     this->strokeColorButton = prepareFlatButton(gtk_menu_button_new(), nullptr);
@@ -489,7 +493,7 @@ void ShapeToolbox::build() {
     gtk_box_pack_start(GTK_BOX(root), convBtn, false, false, 0);
 
     rebuildPalettes();
-    gtk_widget_show_all(root);
+    gtk_widget_show_all(pill);
 }
 
 auto ShapeToolbox::getShapeSelection() const -> EditSelection* {
@@ -639,15 +643,19 @@ auto ShapeToolbox::getOverlayPosition(GtkOverlay* overlay, GtkWidget* widget, Gd
         return false;
     }
 
-    GtkRequisition natural;
-    gtk_widget_get_preferred_size(widget, nullptr, &natural);
-    allocation->width = natural.width;
-    allocation->height = natural.height;
-
     XournalView* xournal = self->win->getXournal();
     GtkWidget* view = xournal->getWidget();
     const int viewWidth = gtk_widget_get_allocated_width(view);
     const int viewHeight = gtk_widget_get_allocated_height(view);
+
+    const int available = viewWidth - 2 * GAP;
+    self->scroller.fit(widget, available);
+    GtkRequisition minimum;
+    GtkRequisition natural;
+    gtk_widget_get_preferred_size(widget, &minimum, &natural);
+    const int width = std::max(minimum.width, std::min(natural.width, available));
+    allocation->width = width;
+    allocation->height = natural.height;
 
     // From the coordinates of the whole layout to the ones of the visible part
     const auto bbox = sel->getBoundingBoxInView();
@@ -657,8 +665,8 @@ auto ShapeToolbox::getOverlayPosition(GtkOverlay* overlay, GtkWidget* widget, Gd
     const double bottom = top + bbox.height;
 
     // Centred below the shape; above it if there is no room below; at the bottom of the view if neither fits
-    int x = static_cast<int>(std::lround(left + bbox.width / 2 - natural.width / 2.0));
-    x = std::clamp(x, GAP, std::max(GAP, viewWidth - natural.width - GAP));
+    int x = static_cast<int>(std::lround(left + bbox.width / 2 - width / 2.0));
+    x = std::clamp(x, GAP, std::max(GAP, viewWidth - width - GAP));
     int y = static_cast<int>(std::lround(bottom)) + GAP;
     if (y + natural.height + GAP > viewHeight) {
         y = static_cast<int>(std::lround(top)) - GAP - natural.height;

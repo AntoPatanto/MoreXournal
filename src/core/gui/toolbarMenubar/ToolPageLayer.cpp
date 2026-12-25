@@ -1,6 +1,7 @@
 #include "ToolPageLayer.h"
 
-#include <utility>  // for move
+#include <algorithm>  // for max
+#include <utility>    // for move
 
 #include <glib-object.h>  // for G_CALLBACK, g_signa...
 #include <glib.h>         // for g_warning
@@ -58,6 +59,27 @@ auto ShowLayerEntry::operator=(ShowLayerEntry&& e) noexcept -> ShowLayerEntry& {
 
 ShowLayerEntry::~ShowLayerEntry() noexcept = default;
 
+/// Longer names are cut with an ellipsis
+constexpr int MAX_CHIP_CHARS = 24;
+constexpr int MAX_LIST_CHARS = 40;
+
+/// Limits the width of `label` and shows its whole text in the tooltip of `widget` while it is cut
+static void limitWidth(GtkWidget* widget, GtkLabel* label, int maxChars) {
+    gtk_label_set_ellipsize(label, PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(label, maxChars);
+    gtk_widget_set_has_tooltip(widget, true);
+    g_signal_connect_object(
+            widget, "query-tooltip",
+            G_CALLBACK(+[](GtkWidget*, gint, gint, gboolean, GtkTooltip* tooltip, gpointer l) -> gboolean {
+                if (!pango_layout_is_ellipsized(gtk_label_get_layout(GTK_LABEL(l)))) {
+                    return false;  // Shows the tooltip text of the widget, if any
+                }
+                gtk_tooltip_set_text(tooltip, gtk_label_get_text(GTK_LABEL(l)));
+                return true;
+            }),
+            label, GConnectFlags(0));
+}
+
 /// @return The GtkWidget* is a floating ref
 static std::tuple<GtkWidget*, std::vector<ShowLayerEntry>, std::vector<std::pair<GtkWidget*, gulong>>> createGrid(
         LayerController* lc, GtkPopover* popover) {
@@ -68,6 +90,7 @@ static std::tuple<GtkWidget*, std::vector<ShowLayerEntry>, std::vector<std::pair
                                                     Layer::Index id) -> std::pair<GtkWidget*, gulong> {
         GtkWidget* btn = gtk_radio_button_new_with_label_from_widget(group, layerName.c_str());
         gtk_widget_set_can_focus(btn, false);
+        limitWidth(btn, GTK_LABEL(gtk_bin_get_child(GTK_BIN(btn))), MAX_LIST_CHARS);
         group = GTK_RADIO_BUTTON(btn);
 
         gtk_actionable_set_action_target_value(GTK_ACTIONABLE(btn), xoj::util::makeGVariantSPtr(id).get());
@@ -212,6 +235,7 @@ public:
             gtk_style_context_add_class(gtk_widget_get_style_context(menuButton), "flat");
             gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(this->popover)), "mx-popover");
             gtk_widget_set_tooltip_text(menuButton, _("Layer"));
+            limitWidth(menuButton, this->label, MAX_CHIP_CHARS);
             xoj::chrome::hideTooltipWhilePopupOpen(menuButton, GTK_WIDGET(this->popover));
             gtk_box_append(hbox, menuButton);
             gtk_menu_button_set_direction(GTK_MENU_BUTTON(menuButton), GTK_ARROW_UP);
@@ -257,10 +281,59 @@ public:
     }
 
 private:
+    /// The height left for the list of layers when the popover has to fit in the window
+    int getMaxListHeight() const {
+        constexpr int MARGIN = 16;  // Shadow and arrow of the popover
+        constexpr int MIN_HEIGHT = 80;
+        GtkWidget* button = gtk_popover_get_relative_to(popover);
+        GtkWidget* window = gtk_widget_get_toplevel(button);
+        GtkWidget* content = GTK_IS_WINDOW(window) ? gtk_bin_get_child(GTK_BIN(window)) : nullptr;
+        int y = 0;
+        if (!content || !gtk_widget_translate_coordinates(button, content, 0, 0, nullptr, &y)) {
+            return MIN_HEIGHT;
+        }
+        int space = gtk_widget_get_allocated_height(content);
+        const GtkPositionType side = gtk_popover_get_position(popover);
+        if (side == GTK_POS_TOP || side == GTK_POS_BOTTOM) {
+            // The popover flips to the other side if there is more room
+            space = std::max(y, space - y - gtk_widget_get_allocated_height(button));
+        }
+        int others = 0;
+        gtk_widget_get_preferred_height(GTK_WIDGET(popover), nullptr, &others);
+        return std::max(MIN_HEIGHT, space - others - MARGIN);
+    }
+
+    /// Puts the list of layers in a scrolled window that shows the current layer first
+    /// @return floating ref
+    GtkWidget* makeScrollable(GtkWidget* list) {
+        GtkWidget* scrolled = gtk_scrolled_window_new(nullptr, nullptr);
+        GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(scrolled);
+        gtk_scrolled_window_set_policy(sw, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        // An overlay scroll bar would lie over the visibility check boxes
+        gtk_scrolled_window_set_overlay_scrolling(sw, false);
+        gtk_scrolled_window_set_propagate_natural_height(sw, true);
+        gtk_scrolled_window_set_max_content_height(sw, getMaxListHeight());
+        gtk_container_add(GTK_CONTAINER(scrolled), list);
+
+        g_signal_connect(list, "size-allocate", G_CALLBACK(+[](GtkWidget* l, GtkAllocation* alloc, gpointer d) {
+                             auto* self = static_cast<InstanceData*>(d);
+                             g_signal_handlers_disconnect_by_data(l, d);
+                             const auto count = static_cast<double>(self->lc->getLayerCount());
+                             const double row = alloc->height / (count + 1);
+                             const double top = (count - static_cast<double>(self->lc->getCurrentLayerId())) * row;
+                             GtkWidget* parent = gtk_widget_get_ancestor(l, GTK_TYPE_SCROLLED_WINDOW);
+                             GtkAdjustment* adj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(parent));
+                             gtk_adjustment_set_value(adj, top + row / 2 - gtk_adjustment_get_page_size(adj) / 2);
+                         }),
+                         this);
+        gtk_widget_show_all(scrolled);
+        return scrolled;
+    }
+
     void setupLayersGrid() {
         auto [grid, entries, radioButtons] = createGrid(lc, popover);
-        this->grid = grid;
-        gtk_box_append(this->popoverBox, grid);
+        this->grid = makeScrollable(grid);
+        gtk_box_append(this->popoverBox, this->grid);
         this->showLayerItems = std::move(entries);
         for (auto [btn, sig]: radioButtons) {
             g_signal_handler_unblock(btn, sig);
@@ -300,7 +373,7 @@ private:
     GtkLabel* label;
     GtkBox* popoverBox;
     GtkPopover* popover;
-    GtkWidget* grid;
+    GtkWidget* grid;  ///< Scrolled window with the list of layers, while the popover is shown
 
     std::vector<ShowLayerEntry> showLayerItems;  ///< Widgets for the layer menu. Index = 0 is for background.
 };

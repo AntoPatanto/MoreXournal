@@ -273,6 +273,18 @@ constexpr Action TOOL_ACTIONS[] = {Action::SELECT_TOOL,
 /// Actions whose enabled flag changes when a selection enables or disables style editing
 constexpr Action SELECTION_CAP_ACTIONS[] = {Action::TOOL_COLOR, Action::TOOL_SIZE, Action::TOOL_FILL,
                                             Action::TOOL_PEN_LINE_STYLE};
+
+/// Sets the dot size of the color buttons in `parent`, which may be wrapped in flow box children
+void resizeSwatches(GtkWidget* parent, int dotSize) {
+    gtk_container_foreach(
+            GTK_CONTAINER(parent),
+            +[](GtkWidget* w, gpointer size) {
+                GtkWidget* btn = GTK_IS_FLOW_BOX_CHILD(w) ? gtk_bin_get_child(GTK_BIN(w)) : w;
+                gtk_widget_set_size_request(gtk_bin_get_child(GTK_BIN(btn)), GPOINTER_TO_INT(size),
+                                            GPOINTER_TO_INT(size));
+            },
+            GINT_TO_POINTER(dotSize));
+}
 }  // namespace
 
 ToolPill::ToolPill(Control* control): control(control) {
@@ -284,6 +296,7 @@ ToolPill::ToolPill(Control* control): control(control) {
     gtk_widget_set_halign(box, GTK_ALIGN_START);
     gtk_widget_set_valign(box, GTK_ALIGN_START);
     gtk_widget_set_no_show_all(box, true);
+    gtk_box_pack_start(GTK_BOX(box), scroller.getWidget(), true, true, 0);
 
     // The action callbacks change the tool after the state: coalesce multiple action updates at high idle priority
     // so the pill rebuilds before the next frame is drawn (avoiding starvation by button transition animations)
@@ -314,6 +327,8 @@ ToolPill::~ToolPill() {
 
 GtkWidget* ToolPill::getWidget() const { return pill.get(); }
 
+void ToolPill::fitWidth(int available) { scroller.fit(pill.get(), available); }
+
 void ToolPill::onSelectionChanged() { scheduleUpdate(); }
 
 void ToolPill::setVisible(bool visible) {
@@ -326,9 +341,13 @@ void ToolPill::setTouchLayout(bool touch) {
         return;
     }
     touchLayout = touch;
-    if (built) {
-        rebuild();
+    // Not a rebuild: it would close a popover opened with the tap that switches the layout
+    xoj::chrome::updateScalableIcons(pill.get(), xoj::chrome::chromeIconSize(touch));
+    if (swatchBox) {
+        resizeSwatches(swatchBox, xoj::chrome::chromeSwatchDotSize(touch));
+        resizeSwatches(paletteGrid, xoj::chrome::chromeSwatchDotSize(touch));
     }
+    queueRedraw();
 }
 
 void ToolPill::updateVisibility() {
@@ -409,6 +428,7 @@ void ToolPill::rebuild() {
     thicknessSample = nullptr;
     thicknessLabel = nullptr;
     swatchBox = nullptr;
+    paletteGrid = nullptr;
     shownColors.clear();
 
     const uint32_t s = shownSections;
@@ -440,7 +460,7 @@ void ToolPill::rebuild() {
         section(pill::IMAGE_PASTE, [&] { addImageOptions(box); });
         section(pill::SELECTION_ACTIONS, [&] { addSelectionActions(box); });
 
-        gtk_container_add(GTK_CONTAINER(pill.get()), content);
+        scroller.setContent(content);
         xoj::chrome::updateScalableIcons(content, xoj::chrome::chromeIconSize(touchLayout));
         gtk_widget_show_all(content);
         updateThickness();
@@ -616,6 +636,7 @@ void ToolPill::addColors(GtkBox* box) {
     GtkWidget* popover = GTK_WIDGET(gtk_menu_button_get_popover(GTK_MENU_BUTTON(more)));
     addPopoverTitle(pop, _("Colors"));
     GtkWidget* grid = gtk_flow_box_new();
+    paletteGrid = grid;
     gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(grid), GTK_SELECTION_NONE);
     gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(grid), static_cast<guint>(PILL_COLOR_COUNT));
     gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(grid),

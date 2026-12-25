@@ -216,6 +216,8 @@ public:
     void setViewLayoutB2T(bool b2t);
 
     void setFullscreen(bool enabled);
+    /// Loads the matching view mode if the window manager put the window in or out of fullscreen
+    void followFullscreenState(bool fullscreen);
     void setShowSidebar(bool enabled);
     void setShowToolbar(bool enabled);
     void setShowMenubar(bool enabled);

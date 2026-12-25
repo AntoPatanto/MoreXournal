@@ -1,7 +1,9 @@
 #include "MainWindow.h"
 
 #include <algorithm>  // for find_if
+#include <optional>   // for nullopt
 #include <regex>
+#include <utility>  // for exchange
 
 #include <gdk-pixbuf/gdk-pixbuf.h>  // for gdk_pixbuf_new_fr...
 #include <gdk/gdk.h>                // for gdk_screen_get_de...
@@ -23,6 +25,7 @@
 #include "gui/FloatingTools.h"                             // for FloatingTools
 #include "gui/GladeGui.h"                                  // for GladeGui
 #include "gui/PdfFloatingToolbox.h"                        // for PdfFloatingToolbox
+#include "gui/PointerPressTracker.h"                       // for PointerPressTracker
 #include "gui/SearchBar.h"                                 // for SearchBar
 #include "gui/ShapeToolbox.h"                              // for ShapeToolbox
 #include "gui/TopBar.h"                                    // for TopBar
@@ -131,17 +134,8 @@ MainWindow::MainWindow(GladeSearchpath* gladeSearchPath, Control* control, GtkAp
     g_signal_connect(this->window, "key-release-event", G_CALLBACK(onKeyEvent), this);
 
     // Observe mouse, pen and touchscreen presses anywhere in the window (capture phase, before buttons consume them)
-    pointerGesture.reset(gtk_gesture_multi_press_new(this->window), xoj::util::adopt);
-    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(pointerGesture.get()), 0);
-    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(pointerGesture.get()), GTK_PHASE_CAPTURE);
-    g_signal_connect(pointerGesture.get(), "pressed",
-                     G_CALLBACK(+[](GtkGestureMultiPress* gesture, gint, gdouble, gdouble, gpointer self) {
-                         GdkEventSequence* seq = gtk_gesture_single_get_current_sequence(GTK_GESTURE_SINGLE(gesture));
-                         if (const GdkEvent* ev = gtk_gesture_get_last_event(GTK_GESTURE(gesture), seq)) {
-                             static_cast<MainWindow*>(self)->onPointerInput(ev);
-                         }
-                     }),
-                     this);
+    pressTracker = std::make_unique<PointerPressTracker>(
+            this->window, [this](const GdkEvent* ev) { onPointerInput(ev); }, [this]() { onPressSettled(); });
     g_signal_connect(this->window, "notify::is-active", G_CALLBACK(+[](GObject* w, GParamSpec*, gpointer self) {
                          auto* win = static_cast<MainWindow*>(self);
                          // An open menu of the menu bar grabs the keyboard, which also makes the window inactive
@@ -167,7 +161,8 @@ MainWindow::MainWindow(GladeSearchpath* gladeSearchPath, Control* control, GtkAp
             this->window, "window-state-event",
             G_CALLBACK(+[](GtkWidget*, GdkEventWindowState* e, gpointer self) -> gboolean {
                 if (e->changed_mask & GDK_WINDOW_STATE_FULLSCREEN) {
-                    static_cast<MainWindow*>(self)->placeTopBar(e->new_window_state & GDK_WINDOW_STATE_FULLSCREEN);
+                    static_cast<MainWindow*>(self)->onFullscreenChanged(e->new_window_state &
+                                                                        GDK_WINDOW_STATE_FULLSCREEN);
                 }
                 return false;
             }),
@@ -325,7 +320,7 @@ MainWindow::~MainWindow() {
 
     // First, so that the selection deleted with the view does not update it, and floating listeners detach cleanly
     this->vscrollbarReveal.reset();
-    this->pointerGesture.reset();
+    this->pressTracker.reset();
     this->floatingTools.reset();
     this->shapeToolbox.reset();
 
@@ -640,7 +635,24 @@ bool MainWindow::handleMenubarKey(GdkEventKey* event) {
 
 void MainWindow::onPagePressed() {
     altArmed = false;
-    setMenubarTemporarilyVisible(false);
+    if (menubarTemporary && pressTracker->isUnsettled()) {
+        // Hiding the menu bar moves the page, which would bend the stroke that starts with this press
+        menubarHidePending = true;
+    } else {
+        setMenubarTemporarilyVisible(false);
+    }
+}
+
+void MainWindow::onPressSettled() {
+    if (std::exchange(menubarHidePending, false) && menubarTemporary) {
+        // Without the animation, or the page would still be moving when the next stroke starts
+        gtk_revealer_set_transition_type(GTK_REVEALER(menubarRevealer), GTK_REVEALER_TRANSITION_TYPE_NONE);
+        setMenubarTemporarilyVisible(false);
+        gtk_revealer_set_transition_type(GTK_REVEALER(menubarRevealer), GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
+    }
+    if (auto touch = std::exchange(pendingTouchLayout, std::nullopt)) {
+        setTouchLayout(*touch);
+    }
 }
 
 void MainWindow::setMenubarTemporarilyVisible(bool visible) {
@@ -665,6 +677,7 @@ void MainWindow::updateMenubarReveal() {
 
 void MainWindow::updateTouchMode() {
     const TouchMode mode = control->getSettings()->getTouchMode();
+    pendingTouchLayout.reset();
     setTouchLayout(xoj::chrome::resolveTouchLayout(mode, xoj::chrome::PointerKind::Other, this->touchLayout));
 }
 
@@ -689,7 +702,8 @@ void MainWindow::onPointerInput(const GdkEvent* event) {
         }
     }
     const TouchMode mode = control->getSettings()->getTouchMode();
-    setTouchLayout(xoj::chrome::resolveTouchLayout(mode, kind, this->touchLayout));
+    // Not now: the pressed button would move or change size before the release, and a stroke would bend
+    pendingTouchLayout = xoj::chrome::resolveTouchLayout(mode, kind, pendingTouchLayout.value_or(this->touchLayout));
 }
 
 bool MainWindow::isTouchLayout() const { return this->touchLayout; }
@@ -776,7 +790,8 @@ static ThemeProperties getThemeProperties(GtkWidget* w) {
     g_debug("Extracted theme info: Name = %s, rootname = %s, dark = %s", name.get(), props.rootname.c_str(),
             dark ? "true" : "false");
 
-    props.dark = props.darkSuffix || dark;  // Some themes handle their dark variant via this setting
+    // Some themes handle their dark variant via this setting, others are dark without telling it in the name's suffix
+    props.dark = props.darkSuffix || dark || xoj::chrome::hasDarkThemeColors(gtk_widget_get_style_context(w));
 
     return props;
 }
@@ -1219,7 +1234,17 @@ void MainWindow::setMaximized(bool maximized) { this->maximized = maximized; }
 
 auto MainWindow::isMaximized() const -> bool { return this->maximized; }
 
+void MainWindow::onFullscreenChanged(bool fullscreen) {
+    placeTopBar(fullscreen);
+    followingFullscreen = true;
+    control->followFullscreenState(fullscreen);
+    followingFullscreen = false;
+}
+
 auto MainWindow::setFullscreen(bool enabled) const -> void {
+    if (followingFullscreen) {
+        return;
+    }
     if (enabled) {
         gtk_window_fullscreen(GTK_WINDOW(this->getWindow()));
     } else {
