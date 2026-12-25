@@ -187,8 +187,9 @@ void LayerController::addNewLayer(bool belowCurrentLayer) {
     }
 
     auto* l = new Layer();
-    xoj_assert(p->getSelectedLayerId() > 0);
-    auto layerPos = belowCurrentLayer ? p->getSelectedLayerId() - 1 : p->getSelectedLayerId();
+    // The id is 0 for the background: nothing goes below it, so the new layer becomes the lowest one
+    const auto currentId = p->getSelectedLayerId();
+    const auto layerPos = belowCurrentLayer && currentId > 0 ? currentId - 1 : currentId;
     p->insertLayer(l, layerPos);
     lock.unlock();
 
