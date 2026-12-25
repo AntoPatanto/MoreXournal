@@ -1,6 +1,6 @@
 #include "VorbisProducer.h"
 
-#include <algorithm>  // for fill_n, max
+#include <algorithm>  // for clamp, fill_n, max
 #include <cstdio>     // for size_t, SEEK_CUR, SEEK_SET
 #include <iterator>   // for begin, end
 #include <memory>     // for unique_ptr
@@ -28,13 +28,15 @@ auto VorbisProducer::start(fs::path const& file, unsigned int timestamp) -> bool
         return false;
     }
 
-    sf_count_t seekPosition = sfInfo.samplerate / 1000 * sf_count_t(timestamp);
+    sf_count_t seekPosition = sf_count_t(timestamp) * sfInfo.samplerate / 1000;
 
     if (seekPosition < sfInfo.frames) {
         sf_seek(sfFile.get(), seekPosition, SEEK_SET);
     } else {
         g_warning("VorbisProducer: Seeking outside of audio file extent");
     }
+
+    this->seekSeconds = 0;  // Not for this file
 
     this->audioQueue.setAudioAttributes(sfInfo.samplerate, static_cast<unsigned int>(sfInfo.channels));
 
@@ -55,7 +57,10 @@ auto VorbisProducer::start(fs::path const& file, unsigned int timestamp) -> bool
             }
 
             if (auto tmpSeekSeconds = this->seekSeconds.load(); tmpSeekSeconds != 0) {
-                sf_seek(sfFile.get(), tmpSeekSeconds * sfInfo.samplerate, SEEK_CUR);
+                // sf_seek() ignores a position outside of the file
+                const sf_count_t target =
+                        sf_seek(sfFile.get(), 0, SEEK_CUR) + sf_count_t(tmpSeekSeconds) * sfInfo.samplerate;
+                sf_seek(sfFile.get(), std::clamp<sf_count_t>(target, 0, sfInfo.frames), SEEK_SET);
                 this->seekSeconds -= tmpSeekSeconds;
             }
 
@@ -81,4 +86,4 @@ void VorbisProducer::stop() {
 }
 
 
-void VorbisProducer::seek(int seconds) { this->seekSeconds = seconds; }
+void VorbisProducer::seek(int seconds) { this->seekSeconds += seconds; }
