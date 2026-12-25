@@ -98,8 +98,13 @@ auto StylusInputHandler::handleImpl(InputEvent const& event) -> bool {
     }
 
     // Notify if pen enters/leaves widget
-    if (event.type == ENTER_EVENT && !this->inputRunning) {
-        this->actionEnterWindow(event);
+    if (event.type == ENTER_EVENT) {
+        this->modifier2 = (event.state & GDK_BUTTON2_MASK) != 0;
+        this->modifier3 = (event.state & GDK_BUTTON3_MASK) != 0;
+        if (!this->inputRunning) {
+            this->changeTool(event);
+            this->actionEnterWindow(event);
+        }
     }
     if (event.type == PROXIMITY_OUT_EVENT) {
         // Lifting the pen away without leaving the window sends no leave event
@@ -111,8 +116,10 @@ auto StylusInputHandler::handleImpl(InputEvent const& event) -> bool {
     if (event.type == LEAVE_EVENT) {
         this->inputContext->getHandRecognition()->unblock();
         this->actionLeaveWindow(event);
-        this->modifier2 = false;
-        this->modifier3 = false;
+        if (!this->deviceClassPressed && !this->inputRunning) {
+            this->modifier2 = false;
+            this->modifier3 = false;
+        }
     }
 
     // Trigger end of action if pen tip leaves screen or mouse button is released
