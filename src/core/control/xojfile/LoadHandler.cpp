@@ -263,7 +263,10 @@ void LoadHandler::loadBgPdf(bool attach, const fs::path& filename) {
 
         // pdfFilepath should point to the background PDF file
         if (fs::is_regular_file(pdfFilepath)) {
-            this->doc->readPdf(pdfFilepath, false, attach);
+            if (!this->doc->readPdf(pdfFilepath, false, attach)) {
+                // Keep the PDF attributes even when the file cannot be read so saving does not drop the link.
+                this->doc->setPdfAttributes(pdfFilepath, attach);
+            }
 
             if (!this->doc->getLastErrorMsg().empty()) {
                 logError(FS(_F("Error reading PDF: {1}") % this->doc->getLastErrorMsg()));
@@ -282,7 +285,9 @@ void LoadHandler::loadBgPdf(bool attach, const fs::path& filename) {
         // filename should point to an attachment inside the zip archive
         auto pdfBytes = readZipAttachment(filename);
         if (pdfBytes) {
-            this->doc->readPdf(filename, false, attach, std::move(pdfBytes));
+            if (!this->doc->readPdf(filename, false, attach, std::move(pdfBytes))) {
+                this->doc->setPdfAttributes(filename, attach);
+            }
 
             if (!this->doc->getLastErrorMsg().empty()) {
                 logError(FS(_F("Error reading PDF: {1}") % this->doc->getLastErrorMsg()));
