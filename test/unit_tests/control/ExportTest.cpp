@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include <glib.h>
 #include <gtest/gtest.h>
 
 #include "control/ExportHelper.h"
@@ -25,6 +26,7 @@
 #include "model/Point.h"
 #include "model/Stroke.h"
 #include "model/XojPage.h"
+#include "util/PathUtil.h"
 
 #include "config-features.h"  // for ENABLE_QPDF
 #include "filesystem.h"
@@ -39,10 +41,10 @@ auto readFile(const fs::path& path) -> std::string {
 class ExportTest: public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        dir = fs::temp_directory_path() / (std::string("xournalpp-test-units_ExportTest_") + info->name());
-        fs::remove_all(dir);
-        fs::create_directories(dir);
+        gchar* d = g_dir_make_tmp("xournalpp-test-units_ExportTest_XXXXXX", nullptr);
+        ASSERT_NE(d, nullptr);
+        dir = Util::fromGFilename(d);
+        g_free(d);
     }
     void TearDown() override { fs::remove_all(dir); }
 

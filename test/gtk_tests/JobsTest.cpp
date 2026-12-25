@@ -43,6 +43,7 @@
 #include "model/XojPage.h"
 #include "util/PathUtil.h"
 #include "util/Range.h"
+#include "util/XojMsgBox.h"
 #include "util/raii/CairoWrappers.h"
 #include "util/raii/GObjectSPtr.h"
 #include "view/overlays/OverlayView.h"
@@ -127,6 +128,7 @@ struct App {
     }
     ~App() {
         control->getScheduler()->stop();
+        XojMsgBox::setDefaultWindow(nullptr);  // Else the next App shows its first messages on the deleted window
         win.reset();
         control.reset();
     }
