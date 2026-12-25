@@ -508,6 +508,20 @@ void McpSettingsPanel::refreshConnectedClients() {
     }
 }
 
+bool McpSettingsPanel::isOwnAppImage(const char* appImage, const char* appDir, const fs::path& exeDir) {
+    if (!appImage || *appImage == '\0' || !appDir || *appDir == '\0') {
+        return false;
+    }
+    // The path of the running program has no symbolic links, the one in APPDIR can have some
+    std::error_code ec;
+    const fs::path root = fs::canonical(appDir, ec);
+    if (ec) {
+        return false;
+    }
+    const fs::path relative = exeDir.lexically_relative(root);
+    return !relative.empty() && *relative.begin() != "..";
+}
+
 std::string McpSettingsPanel::resolveBridgeExecutablePath() {
 #ifdef _WIN32
     fs::path bridgePath = Util::getExePath() / "morexournal-mcp.exe";
@@ -533,7 +547,8 @@ std::string McpSettingsPanel::buildCurrentSnippet(bool includeSecret) const {
         case SetupTab::CLAUDE_DESKTOP: {
             std::string cmd;
             std::vector<std::string> prefixArgs;
-            if (const char* appImage = std::getenv("APPIMAGE"); appImage != nullptr && *appImage != '\0') {
+            if (const char* appImage = std::getenv("APPIMAGE");
+                isOwnAppImage(appImage, std::getenv("APPDIR"), Util::getExePath())) {
                 cmd = appImage;
                 prefixArgs.emplace_back("--mcp-bridge");
             } else {

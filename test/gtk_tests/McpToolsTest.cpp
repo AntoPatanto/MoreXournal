@@ -34,6 +34,7 @@
 #include "gui/MainWindow.h"
 #include "gui/PageView.h"
 #include "gui/XournalView.h"
+#include "gui/dialog/McpSettingsPanel.h"
 #include "gui/inputdevices/PositionInputData.h"
 #include "model/Document.h"
 #include "model/Layer.h"
@@ -44,6 +45,7 @@
 #include "util/PathUtil.h"
 
 #include "config-test.h"
+#include "filesystem.h"
 
 using namespace xoj::mcp;
 using nlohmann::json;
@@ -334,4 +336,23 @@ MCP_TEST(aSecondWindowTakesOverThePort) {
     settings->setMcpPort(oldPort);
     app.control->applyMcpSettings();
     EXPECT_FALSE(app.control->getMcpServer()->isRunning());
+}
+
+TEST(McpSettingsPanelTest, recognisesItsOwnAppImage) {
+    const fs::path root = fs::canonical(fs::temp_directory_path()) / ("morexournal-appdir-" + generateRandomHex());
+    fs::create_directories(root / "own" / "usr" / "bin");
+    fs::create_directories(root / "other");
+    const std::string own = (root / "own").string();
+    const std::string other = (root / "other").string();
+    const fs::path exeDir = root / "own" / "usr" / "bin";
+
+    EXPECT_TRUE(McpSettingsPanel::isOwnAppImage("/x/MoreXournal.AppImage", own.c_str(), exeDir));
+    EXPECT_TRUE(McpSettingsPanel::isOwnAppImage("/x/MoreXournal.AppImage", (own + "/").c_str(), exeDir));
+    // Started from the terminal of another program
+    EXPECT_FALSE(McpSettingsPanel::isOwnAppImage("/opt/Cursor.AppImage", other.c_str(), exeDir));
+    EXPECT_FALSE(McpSettingsPanel::isOwnAppImage("/opt/Cursor.AppImage", (other + "/gone").c_str(), exeDir));
+    EXPECT_FALSE(McpSettingsPanel::isOwnAppImage("/opt/Cursor.AppImage", nullptr, exeDir));
+    EXPECT_FALSE(McpSettingsPanel::isOwnAppImage(nullptr, own.c_str(), exeDir));
+    EXPECT_FALSE(McpSettingsPanel::isOwnAppImage("", own.c_str(), exeDir));
+    fs::remove_all(root);
 }
