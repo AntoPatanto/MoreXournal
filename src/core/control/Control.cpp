@@ -452,10 +452,21 @@ bool Control::toggleGeometryTool() {
 }
 
 void Control::resetGeometryTool() {
+    if (!this->geometryToolController) {
+        return;
+    }
     this->geometryToolController.reset();
     this->geometryTool.reset();
     auto* xournal = GTK_XOURNAL(this->win->getXournal()->getWidget());
     xournal->input->resetGeometryToolInputHandler();
+    this->actionDB->setActionState(Action::COMPASS, false);
+    this->actionDB->setActionState(Action::SETSQUARE, false);
+}
+
+void Control::resetGeometryToolOn(const XojPageView* view) {
+    if (this->geometryToolController && this->geometryToolController->getView() == view) {
+        resetGeometryTool();
+    }
 }
 
 void Control::showFloatingToolbox(int x, int y) {
@@ -703,16 +714,7 @@ void Control::updatePageActions() {
 void Control::deletePage() {
     clearSelectionEndText();
 
-    // if the current page contains the geometry tool, reset it
     size_t pNr = getCurrentPageNo();
-    if (geometryToolController) {
-        doc->lock_shared();
-        auto page = doc->indexOf(geometryToolController->getPage());
-        doc->unlock_shared();
-        if (page == pNr) {
-            resetGeometryTool();
-        }
-    }
     // don't allow delete pages if we have less than 2 pages,
     // so we can be (more or less) sure there is at least one page.
     if (this->doc->getPageCount() < 2) {

@@ -638,7 +638,7 @@ void XournalView::pageChanged(size_t page) {
 }
 
 void XournalView::pageDeleted(size_t page) {
-    const size_t currentPageNo = control->getCurrentPageNo();
+    control->resetGeometryToolOn(viewPages[page].get());
 
     viewPages.erase(begin(viewPages) + static_cast<long>(page));
 
@@ -847,6 +847,7 @@ void XournalView::documentChanged(DocumentChangeType type) {
     scheduler->removeAllJobs();
 
     clearSelection();
+    control->resetGeometryTool();
 
     recreatePdfCache();
 
