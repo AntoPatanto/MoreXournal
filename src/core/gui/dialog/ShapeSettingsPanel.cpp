@@ -591,10 +591,7 @@ void ShapeSettingsPanel::onAdvancedParamChanged() {
 void ShapeSettingsPanel::onRestoreDefaults() {
     updatingSliders = true;
 
-    gtk_range_set_value(GTK_RANGE(delayScale), 400.0);
-    gtk_range_set_value(GTK_RANGE(jitterScale), xoj::shapes::HOLD_TOLERANCE_PX_RANGE.def);
     gtk_range_set_value(GTK_RANGE(sensitivityScale), xoj::shapes::SHAPE_SENSITIVITY_DEFAULT);
-    gtk_range_set_value(GTK_RANGE(minSizeScale), xoj::shapes::STROKE_MIN_SIZE_RANGE.def);
     applyParamsToAdvancedSliders(ShapeRecognizerParams{});
     customThresholds = false;
 
