@@ -74,6 +74,9 @@ auto ElementCompareFunc(const Element* a, const Element* b) -> bool {
 static GdkAtom atomSvg1 = gdk_atom_intern_static_string("image/svg");
 static GdkAtom atomSvg2 = gdk_atom_intern_static_string("image/svg+xml");
 
+/// What a target of the clipboard is served with
+enum TargetInfo : guint { TARGET_TEXT, TARGET_IMAGE, TARGET_SVG, TARGET_XOURNAL };
+
 // The contents of the clipboard
 class ClipboardContents {
 public:
@@ -94,18 +97,23 @@ public:
                             ClipboardContents* contents) {
         GdkAtom target = gtk_selection_data_get_target(selection);
 
-        if (target == gdk_atom_intern_static_string("UTF8_STRING")) {
-            gtk_selection_data_set_text(selection, contents->text.c_str(), -1);
-        } else if (target == gdk_atom_intern_static_string("image/png") ||
-                   target == gdk_atom_intern_static_string("image/jpeg") ||
-                   target == gdk_atom_intern_static_string("image/gif")) {
-            gtk_selection_data_set_pixbuf(selection, contents->image);
-        } else if (atomSvg1 == target || atomSvg2 == target) {
-            gtk_selection_data_set(selection, target, 8, reinterpret_cast<guchar const*>(contents->svg.c_str()),
-                                   static_cast<gint>(contents->svg.length()));
-        } else if (atomXournal == target) {
-            gtk_selection_data_set(selection, target, 8, reinterpret_cast<guchar*>(contents->str->str),
-                                   static_cast<gint>(contents->str->len));
+        switch (info) {
+            case TARGET_TEXT:  // GTK converts to the encoding of the target
+                gtk_selection_data_set_text(selection, contents->text.c_str(), -1);
+                break;
+            case TARGET_IMAGE:  // GTK converts to the format of the target
+                gtk_selection_data_set_pixbuf(selection, contents->image);
+                break;
+            case TARGET_SVG:
+                gtk_selection_data_set(selection, target, 8, reinterpret_cast<guchar const*>(contents->svg.c_str()),
+                                       static_cast<gint>(contents->svg.length()));
+                break;
+            case TARGET_XOURNAL:
+                gtk_selection_data_set(selection, target, 8, reinterpret_cast<guchar*>(contents->str->str),
+                                       static_cast<gint>(contents->str->len));
+                break;
+            default:
+                g_warning("ClipboardHandler: unknown target %u", info);
         }
     }
 
@@ -229,13 +237,13 @@ auto ClipboardHandler::copy() -> bool {
 
     // if we have text elements...
     if (!text.empty()) {
-        gtk_target_list_add_text_targets(list, 0);
+        gtk_target_list_add_text_targets(list, TARGET_TEXT);
     }
     // we always copy an image to clipboard
-    gtk_target_list_add_image_targets(list, 0, true);
-    gtk_target_list_add(list, atomSvg1, 0, 0);
-    gtk_target_list_add(list, atomSvg2, 0, 0);
-    gtk_target_list_add(list, atomXournal, 0, 0);
+    gtk_target_list_add_image_targets(list, TARGET_IMAGE, true);
+    gtk_target_list_add(list, atomSvg1, 0, TARGET_SVG);
+    gtk_target_list_add(list, atomSvg2, 0, TARGET_SVG);
+    gtk_target_list_add(list, atomXournal, 0, TARGET_XOURNAL);
 
     targets = gtk_target_table_new_from_list(list, &n_targets);
 
