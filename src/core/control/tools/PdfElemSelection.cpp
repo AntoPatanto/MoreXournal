@@ -55,6 +55,9 @@ auto PdfElemSelection::finalizeSelectionAndRepaint(XojPdfPageSelectionStyle styl
 
 bool PdfElemSelection::finalizeSelection(XojPdfPageSelectionStyle style) {
     this->finalized = true;
+    if (!this->pdf) {
+        return false;
+    }
 
     XojPdfPage::TextSelection selection = this->pdf->selectTextLines(this->bounds, style);
     this->selectedTextRegion = std::move(selection.region);

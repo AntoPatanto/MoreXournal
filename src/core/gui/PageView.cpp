@@ -416,10 +416,16 @@ auto XojPageView::onButtonPressEvent(const PositionInputData& pos) -> bool {
             }
 
             if (this->page->getPdfPageNr() != npos && !pdfToolbox->hasSelection()) {
-                pdfToolbox->selectionStyle = PdfElemSelection::selectionStyleForToolType(h->getToolType());
-                auto sel = pdfToolbox->newSelection(x, y);
-                this->overlayViews.emplace_back(
-                        std::make_unique<xoj::view::PdfElementSelectionView>(sel, this, settings->getSelectionColor()));
+                auto* doc = this->xournal->getDocument();
+                doc->lock_shared();
+                const bool hasPdfPage = doc->getPdfPage(this->page->getPdfPageNr()) != nullptr;
+                doc->unlock_shared();
+                if (hasPdfPage) {
+                    pdfToolbox->selectionStyle = PdfElemSelection::selectionStyleForToolType(h->getToolType());
+                    auto sel = pdfToolbox->newSelection(x, y);
+                    this->overlayViews.emplace_back(std::make_unique<xoj::view::PdfElementSelectionView>(
+                            sel, this, settings->getSelectionColor()));
+                }
             }
         } else if (h->getToolType() == TOOL_SELECT_OBJECT) {
             SelectObject select(this, pos.deviceKind);
@@ -779,14 +785,17 @@ auto XojPageView::onButtonReleaseEvent(const PositionInputData& pos) -> bool {
     if (xoj::tool::isPdfSelectionTool(toolType)) {
         const double zoom = xournal->getZoom();
         // Attempt PDF selection
-        auto& pdfDoc = this->xournal->getDocument()->getPdfDocument();
         if (this->getPage()->getPdfPageNr() != npos) {
-            auto page = pdfDoc.getPage(this->getPage()->getPdfPageNr());
+            auto* doc = this->xournal->getDocument();
+            doc->lock_shared();
+            auto page = doc->getPdfPage(this->getPage()->getPdfPageNr());
+            doc->unlock_shared();
+            if (page) {
+                const double pageX = pos.x / zoom;
+                const double pageY = pos.y / zoom;
 
-            const double pageX = pos.x / zoom;
-            const double pageY = pos.y / zoom;
-
-            displayLinkPopover(page, pageX, pageY);
+                displayLinkPopover(page, pageX, pageY);
+            }
         }
     }
 
@@ -1046,6 +1055,9 @@ void XojPageView::drawLoadingPage(cairo_t* cr) {
 }
 
 bool XojPageView::displayLinkPopover(std::shared_ptr<XojPdfPage> page, double pageX, double pageY) {
+    if (!page) {
+        return false;
+    }
     // Search for selected link
     const auto links = page->getLinks();
 
