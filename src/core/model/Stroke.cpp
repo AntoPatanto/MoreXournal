@@ -114,9 +114,9 @@ auto Stroke::cloneStroke() const -> std::unique_ptr<Stroke> {
     s->applyStyleFrom(this);
     s->points = this->points;
     s->shape = this->shape;
+    s->sizeCalculated = this->sizeCalculated;  // before the boxes, see SizeFlag
     s->boundingBox = this->boundingBox;
     s->snappedBounds = this->snappedBounds;
-    s->sizeCalculated = this->sizeCalculated;
     return s;
 }
 
