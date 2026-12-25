@@ -18,6 +18,7 @@
 #include <memory>   // for make_unique, unique_ptr
 #include <vector>   // for vector
 
+#include <glib.h>                         // for gboolean, guint
 #include <portaudiocpp/PortAudioCpp.hxx>  // for AutoSystem
 
 #include "filesystem.h"  // for path
@@ -53,6 +54,11 @@ public:
     std::vector<DeviceInfo> getInputDevices() const;
 
 private:
+    /// PortAudio just ends the stream when the device is unplugged
+    static gboolean checkInputDevice(AudioController* self);
+    void stopWatchingInputDevice();
+
+private:
     const Settings& settings;
     Control& control;
 
@@ -66,6 +72,7 @@ private:
 
     fs::path audioFilename;
     size_t timestamp = 0;
+    guint inputDeviceWatch = 0;
 };
 #else
 class AudioController final {};

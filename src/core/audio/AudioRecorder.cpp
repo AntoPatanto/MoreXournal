@@ -13,9 +13,17 @@ AudioRecorder::AudioRecorder(const Settings& settings):
 AudioRecorder::~AudioRecorder() { this->stop(); }
 
 auto AudioRecorder::start(fs::path const& file) -> bool {
+    if (this->isRecording()) {
+        return false;
+    }
+    this->stop();  // Closes a recording whose input device went away
+
     bool status = this->portAudioProducer->startRecording();
     // Start the consumer for writing the data
     status = status && this->vorbisConsumer->start(file);
+    if (!status) {
+        this->stop();  // Nobody would read what the microphone delivers
+    }
     return status;
 }
 
