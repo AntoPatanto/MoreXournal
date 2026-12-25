@@ -321,6 +321,14 @@ SELECTION_TEST(shapeHandlesDoNotJumpToThePointer, 1) {
     EXPECT_NEAR(minY, 200, 1e-6);
 }
 
+SELECTION_TEST(duplicatingAPageCopiesTheSelection, 1) {
+    app.select(0, app.addRect(0, 100, 100));
+    app.control->duplicatePage();
+    app.deselect();
+    EXPECT_EQ(app.elements(0).size(), 1U);
+    EXPECT_EQ(app.elements(1).size(), 1U);
+}
+
 namespace {
 /// A pen that sends its events directly to the input handler of the application
 class Pen {
