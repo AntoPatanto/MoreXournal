@@ -2106,7 +2106,7 @@ void Control::unblock() {
     }
 
     this->win->setDynamicallyGeneratedSubmenuDisabled(false);
-    actionDB->resetEnableStatus();
+    actionDB->restoreEnableStatus();
     getCursor()->setCursorBusy(false);
     disableSidebarTmp(false);
 
