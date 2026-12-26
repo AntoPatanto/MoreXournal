@@ -1008,6 +1008,73 @@ SELECTION_TEST(aMoveToTheSamePlaceOnAnotherPageCanBeUndone, 2) {
     EXPECT_EQ(app.elements(1), Elements{s});
 }
 
+SELECTION_TEST(droppingASelectionOffThePageIsOneUndoStep, 1) {
+    const Stroke* s = app.addRect(0, 100, 100);
+    for (bool deselectFirst: {true, false}) {
+        app.select(0, s);
+        app.drag(CURSOR_SELECTION_MOVE, {110, 110}, {-390, 210});
+        if (deselectFirst) {
+            app.deselect();
+        }
+        app.undo();
+        app.deselect();
+        expectPoint(s, 0, 100, 100);
+        EXPECT_FALSE(app.undoStack()->canUndo());
+        app.redo();
+        app.deselect();
+        expectPoint(s, 0, 0, 200);
+        EXPECT_FALSE(app.undoStack()->canRedo());
+        app.undo();
+        app.deselect();
+    }
+
+    // A change made after the drop is undone alone, and the elements stay on the page
+    app.select(0, s);
+    app.drag(CURSOR_SELECTION_MOVE, {110, 110}, {-390, 210});
+    app.undoStack()->addUndoAction(app.sel()->setColor(Colors::red));
+    app.deselect();
+    app.undo();
+    expectPoint(s, 0, 0, 200);
+    app.undo();
+    expectPoint(s, 0, 100, 100);
+    EXPECT_FALSE(app.undoStack()->canUndo());
+}
+
+SELECTION_TEST(resizingASelectionOffThePageIsOneUndoStep, 1) {
+    // Only the right end is on the page, and the left side stays where it is
+    const Stroke* s = app.addRect(0, -100, 100, 110, 40);
+    app.select(0, s);
+    const auto r = app.sel()->getRect();
+    const P handle(r.x + r.width, r.y + r.height / 2);
+    app.drag(CURSOR_SELECTION_RIGHT, handle, handle - P(60, 0));
+    app.deselect();
+    EXPECT_NEAR(s->getPoint(0).x, 0, 1e-6);
+    const auto dropped = s->cloneStroke();
+    app.undo();
+    expectPoint(s, 0, -100, 100);
+    expectPoint(s, 2, 10, 140);
+    EXPECT_FALSE(app.undoStack()->canUndo());
+    app.redo();
+    expectSamePoints(s, dropped.get());
+}
+
+SELECTION_TEST(arrowKeysOffThePageAreUndoneOneByOne, 1) {
+    const Stroke* s = app.addRect(0, 5, 100);
+    app.select(0, s);
+    app.sel()->moveSelection(-30, 0, true);
+    app.sel()->moveSelection(-30, 0, true);
+    app.deselect();
+    expectPoint(s, 0, 0, 100);
+    app.undo();
+    expectPoint(s, 0, -25, 100);
+    app.undo();
+    expectPoint(s, 0, 5, 100);
+    EXPECT_FALSE(app.undoStack()->canUndo());
+    app.redo();
+    app.redo();
+    expectPoint(s, 0, 0, 100);
+}
+
 SELECTION_TEST(redoOfACopyRestoresTheOrder, 1) {
     const Stroke* a = app.addRect(0, 100, 100);
     const Stroke* b = app.addRect(0, 110, 110);

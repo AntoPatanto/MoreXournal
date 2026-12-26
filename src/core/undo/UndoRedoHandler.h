@@ -43,6 +43,8 @@ public:
     bool isRunning() const;
 
     void addUndoAction(UndoActionPtr action);
+    /// Turn the last two actions into one step. Call it right after adding the second one.
+    void mergeLastTwoActions();
 
     std::string undoDescription();
     std::string redoDescription();

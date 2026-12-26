@@ -267,10 +267,7 @@ void EditSelection::finalizeSelection() {
     }
 
     // The elements land on the page of this->view: every move keeps it up to date
-    if (!this->contents->getInsertionOrder().empty() &&
-        (this->movedBeforeFontChange || this->getRect() != this->contents->getOriginalBounds())) {
-        this->bringBackOntoPage();
-    }
+    this->bringBackOntoPage();
 
     auto insertOrder = this->makeMoveEffective();
 
@@ -304,6 +301,12 @@ void EditSelection::finalizeSelection() {
 }
 
 void EditSelection::bringBackOntoPage() {
+    if (this->contents->getInsertionOrder().empty() ||
+        (!this->movedBeforeFontChange && this->getRect() == this->contents->getOriginalBounds())) {
+        // Elements that the user did not move stay where they are
+        return;
+    }
+
     const PageRef page = this->view->getPage();
     const double sin = std::abs(std::sin(this->rotation));
     const double cos = std::abs(std::cos(this->rotation));
@@ -322,9 +325,11 @@ void EditSelection::bringBackOntoPage() {
     this->y += dy;
     this->snappedBounds.x += dx;
     this->snappedBounds.y += dy;
-    // This move needs its own undo action: the undo stack only knows the position off the page
+    // The undo stack only knows the position off the page. The user did not ask for this move, so it is undone together
+    // with the change that made it necessary.
     this->contents->updateContent(this->getRect(), this->snappedBounds, this->rotation, page->getSelectedLayer(), page,
                                   this->undo, CURSOR_SELECTION_MOVE);
+    this->undo->mergeLastTwoActions();
 }
 
 auto EditSelection::makeMoveEffective() -> InsertionOrder {
@@ -601,6 +606,8 @@ void EditSelection::mouseUp() {
 
     this->contents->updateContent(this->getRect(), this->snappedBounds, this->rotation, layer, page, this->undo,
                                   this->mouseDownType);
+    // Not only when the selection ends: a change made in between would be undone together with this move
+    this->bringBackOntoPage();
 
     this->mouseDownType = CURSOR_SELECTION_NONE;
 

@@ -11,6 +11,7 @@
 
 #include "control/Control.h"  // for Control
 #include "model/Document.h"   // for Document
+#include "undo/GroupUndoAction.h"  // for GroupUndoAction
 #include "undo/UndoAction.h"  // for UndoActionPtr, UndoAction
 #include "util/Assert.h"      // for xoj_assert
 #include "util/XojMsgBox.h"   // for XojMsgBox
@@ -193,6 +194,26 @@ void UndoRedoHandler::addUndoAction(UndoActionPtr action) {
     }
 
     fireUpdateUndoRedoButtons(a.getPages());
+
+    printContents();
+}
+
+void UndoRedoHandler::mergeLastTwoActions() {
+    if (stack.head == stack.start || stack.prev(stack.head) == stack.start) {
+        return;
+    }
+    xoj_assert(stack.head == stack.end);
+
+    const auto last = stack.prev(stack.head);
+    const auto first = stack.prev(last);
+    auto group = std::make_unique<GroupUndoAction>();
+    group->addAction(std::move(*first));
+    group->addAction(std::move(*last));
+    *first = std::move(group);
+    stack.head = last;
+    stack.end = last;
+
+    fireUpdateUndoRedoButtons((*first)->getPages());
 
     printContents();
 }
