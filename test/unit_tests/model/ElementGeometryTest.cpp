@@ -172,3 +172,13 @@ TEST(ElementGeometry, searchMarksStayAlignedWhenLowerCaseChangesLength) {
         }
     }
 }
+
+TEST(ElementGeometry, searchFindsEveryFormOfTheGreekSigma) {
+    Text t;
+    t.setText("ΟΔΟΣ ΣΑΣ οδός σας");
+    EXPECT_EQ(t.findText("οδος").size(), 1U);
+    EXPECT_EQ(t.findText("ΟΔΟΣ").size(), 1U);
+    EXPECT_EQ(t.findText("σας").size(), 2U);
+    EXPECT_EQ(t.findText("ΣΑ").size(), 2U);
+    EXPECT_EQ(t.findText("Σ").size(), 6U);
+}

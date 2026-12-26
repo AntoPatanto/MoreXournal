@@ -2,19 +2,20 @@
 
 #include <cstring>
 #include <memory>
+#include <string_view>
 #include <utility>  // for move
 
 #include <glib.h>  // for g_warning
 #include <pango/pangocairo.h>
 
-#include "model/AudioContent.h"  // for AudioContent
+#include "model/AudioContent.h"   // for AudioContent
 #include "model/Element.h"        // for ELEMENT_TEXT, Eleme...
 #include "model/Font.h"           // for XojFont
 #include "pdf/base/XojPdfPage.h"  // for XojPdfRectangle
 #include "util/Rectangle.h"       // for Rectangle
 #include "util/Stacktrace.h"      // for Stacktrace
-#include "util/StringUtils.h"
 #include "util/matrix/RectangleMultiply.h"
+#include "util/raii/CStringWrapper.h"
 #include "util/raii/GObjectSPtr.h"
 #include "util/safe_casts.h"                      // for round_cast
 #include "util/serializing/ObjectInputStream.h"   // for ObjectInputStream
@@ -180,12 +181,39 @@ void Text::readSerialized(ObjectInputStream& in) {
     in.endObject();
 }
 
+/**
+ * @return the text in lower case, and for each of its bytes the offset in the original text of the character it comes
+ *         from. Lower case can have another length in UTF-8 (e.g. İ, ẞ and the Kelvin sign).
+ */
+static auto toSearchable(const std::string& text) -> std::pair<std::string, std::vector<size_t>> {
+    std::pair<std::string, std::vector<size_t>> result;
+    auto& [lower, offsets] = result;
+    lower.reserve(text.size());
+    offsets.reserve(text.size());
+
+    const char* const begin = text.c_str();
+    const char* const end = begin + text.size();
+    for (const char* p = begin; p < end;) {
+        const char* next = g_utf8_find_next_char(p, end);
+        if (!next) {
+            next = end;
+        }
+        auto down = xoj::util::OwnedCString::assumeOwnership(g_utf8_strdown(p, static_cast<gssize>(next - p)));
+        // The lower case of a sigma depends on its place in the word, which is unknown for a single character
+        const std::string_view c = std::strcmp(down.get(), "ς") == 0 ? "σ" : down.get();
+        lower.append(c);
+        offsets.insert(offsets.end(), c.size(), static_cast<size_t>(p - begin));
+        p = next;
+    }
+    return result;
+}
+
 auto Text::findText(const std::string& search) const -> std::vector<XojPdfRectangle> {
     if (search.empty() || this->text.empty()) {
         return {};
     }
 
-    const std::string pattern = StringUtils::toLowerCase(search);
+    const std::string pattern = toSearchable(search).first;
     if (pattern.empty()) {
         return {};
     }
@@ -193,28 +221,7 @@ auto Text::findText(const std::string& search) const -> std::vector<XojPdfRectan
     auto layout = this->createPangoLayout();
     pango_layout_set_text(layout.get(), this->text.c_str(), static_cast<int>(this->text.length()));
 
-    // Lower-casing in UTF-8 can change byte lengths (e.g. İ, ẞ, K), so map each lowered byte back to its
-    // original character offset in this->text.
-    std::string lowerText;
-    lowerText.reserve(this->text.size());
-    std::vector<size_t> origByteOffset;
-    origByteOffset.reserve(this->text.size());
-
-    const char* const base = this->text.c_str();
-    const char* const end = base + this->text.size();
-    for (const char* p = base; p < end;) {
-        const char* next = g_utf8_find_next_char(p, end);
-        if (!next) {
-            next = end;
-        }
-        const auto charStart = static_cast<size_t>(p - base);
-        char* down = g_utf8_strdown(p, static_cast<gssize>(next - p));
-        const size_t downLen = std::strlen(down);
-        lowerText.append(down, downLen);
-        origByteOffset.insert(origByteOffset.end(), downLen, charStart);
-        g_free(down);
-        p = next;
-    }
+    const auto [lowerText, origByteOffset] = toSearchable(this->text);
 
     std::vector<XojPdfRectangle> list;
 

@@ -29,8 +29,9 @@ AudioController::AudioController(const Settings& settings, Control& control):
         audioPlayer(std::make_unique<AudioPlayer>(control, settings)) {}
 
 AudioController::~AudioController() {
-    this->alive.reset();
     stopWatchingInputDevice();
+    this->audioRecorder.reset();  // Joins the thread that calls handleWriteError()
+    this->alive.reset();
 }
 
 
