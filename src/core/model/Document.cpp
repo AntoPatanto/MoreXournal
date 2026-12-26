@@ -94,6 +94,7 @@ void Document::clearDocument(bool destroy) {
     this->filepath = fs::path{};
     this->fileStamp.reset();
     this->pdfFilepath = fs::path{};
+    this->pdfFilepathIsTemporary = false;
     this->pdfCopies.clear();
 }
 
@@ -131,16 +132,30 @@ auto Document::isPdfCopyChangedOnDisk(const fs::path& path) const -> bool {
     return this->pdfCopies.contains(path) && xoj::util::FileStamp::of(path) && !hasPdfCopyAt(path);
 }
 
+void Document::forgetFilepath() {
+    setFilepath({});
+    this->pdfFilepathIsTemporary = this->attachPdf;
+}
+
+void Document::setAttachedPdfFilepath(fs::path path) {
+    this->pdfFilepath = std::move(path);
+    this->pdfFilepathIsTemporary = false;
+}
+
 auto Document::getFilepath() const -> fs::path { return filepath; }
 
 auto Document::getPdfFilepath() const -> fs::path { return pdfFilepath; }
+
+auto Document::getPdfFilepathForNaming() const -> fs::path {
+    return this->pdfFilepathIsTemporary ? fs::path{} : this->pdfFilepath;
+}
 
 auto Document::createSaveFoldername(const fs::path& lastSavePath) const -> fs::path {
     if (!filepath.empty()) {
         return filepath.parent_path();
     }
-    if (!pdfFilepath.empty()) {
-        return pdfFilepath.parent_path();
+    if (const auto pdf = getPdfFilepathForNaming(); !pdf.empty()) {
+        return pdf.parent_path();
     }
 
 
@@ -183,6 +198,7 @@ static std::u8string preprocessFormatString(std::u8string formatStr) {
 
 auto Document::createSaveFilename(DocumentType type, std::u8string_view defaultSaveName,
                                   std::u8string_view defaultPdfName, bool rethrowExceptions) const -> fs::path {
+    const fs::path pdf = getPdfFilepathForNaming();
     std::u8string wildcardString;
     if (type != Document::PDF) {
         if (!filepath.empty()) {
@@ -191,13 +207,13 @@ auto Document::createSaveFilename(DocumentType type, std::u8string_view defaultS
             Util::clearExtensions(p);
             return p;
         }
-        if (!pdfFilepath.empty()) {
-            fs::path p = pdfFilepath.filename();
+        if (!pdf.empty()) {
+            fs::path p = pdf.filename();
             Util::clearExtensions(p, ".pdf");
             return p;
         }
-    } else if (!pdfFilepath.empty()) {
-        wildcardString = SaveNameUtils::parseFilenameFromWildcardString(defaultPdfName, this->pdfFilepath.filename(),
+    } else if (!pdf.empty()) {
+        wildcardString = SaveNameUtils::parseFilenameFromWildcardString(defaultPdfName, pdf.filename(),
                                                                         this->filepath.filename());
     } else if (!filepath.empty()) {
         wildcardString = SaveNameUtils::parseFilenameFromWildcardString(defaultPdfName, this->filepath.filename(),
@@ -241,10 +257,7 @@ auto Document::getEvMetadataFilename() const -> fs::path {
     if (!this->filepath.empty()) {
         return this->filepath;
     }
-    if (!this->pdfFilepath.empty()) {
-        return this->pdfFilepath;
-    }
-    return fs::path{};
+    return getPdfFilepathForNaming();
 }
 
 auto Document::isAttachPdf() const -> bool { return this->attachPdf; }
@@ -357,6 +370,7 @@ void Document::updateIndexPageNumbers() {
 
 void Document::setPdfAttributes(const fs::path& filename, bool attachToDocument) {
     this->pdfFilepath = filename;
+    this->pdfFilepathIsTemporary = false;
     this->pdfCopies.clear();
     this->attachPdf = attachToDocument;
 }
@@ -494,6 +508,7 @@ auto Document::operator=(const Document& doc) -> Document& {
 
     this->password = doc.password;
     this->pdfFilepath = doc.pdfFilepath;
+    this->pdfFilepathIsTemporary = doc.pdfFilepathIsTemporary;
     this->pdfCopies = doc.pdfCopies;
     this->filepath = doc.filepath;
     this->fileStamp = doc.fileStamp;

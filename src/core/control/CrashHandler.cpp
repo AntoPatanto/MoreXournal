@@ -13,6 +13,7 @@
 #ifndef _WIN32
 #include <fcntl.h>     // for open
 #include <sys/file.h>  // for flock
+#include <sys/stat.h>  // for fstat
 #include <unistd.h>    // for close
 #endif
 
@@ -37,18 +38,36 @@ extern "C" void forceClose(int sig) {
 
 void setEmergencyControl(const Control* ctrl) { control = ctrl; }
 
+#ifndef _WIN32
+static int claimedRecoveryFile = -1;
+#endif
+
+void releaseRecoveryFile() {
+#ifndef _WIN32
+    if (claimedRecoveryFile != -1) {
+        close(claimedRecoveryFile);
+        claimedRecoveryFile = -1;
+    }
+#endif
+}
+
 bool claimRecoveryFile(const fs::path& file) {
 #ifdef _WIN32
     // shortcut: two windows may offer the same file here, use LockFileEx() if that turns out to be a problem
     return true;
 #else
-    static int claimed = -1;
-    if (claimed != -1) {
-        close(claimed);
-    }
+    releaseRecoveryFile();
     // The system releases the lock when this process ends, no matter how
-    claimed = open(file.c_str(), O_RDONLY | O_CLOEXEC);
-    return claimed == -1 || flock(claimed, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK;
+    claimedRecoveryFile = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+    if (claimedRecoveryFile == -1) {
+        return errno != ENOENT;
+    }
+    if (flock(claimedRecoveryFile, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) {
+        return false;
+    }
+    // The window that had the lock may have deleted the file just before it was released
+    struct stat st{};
+    return fstat(claimedRecoveryFile, &st) != 0 || st.st_nlink > 0;
 #endif
 }
 
