@@ -91,6 +91,20 @@ void XmlNode::insertChild(size_t index, XmlNode* node) {
     children.emplace(children.begin() + static_cast<std::ptrdiff_t>(index), node);
 }
 
+bool XmlNode::hasValidUtf8() const {
+    for (const auto& attrib: attributes) {
+        if (!attrib->hasValidUtf8()) {
+            return false;
+        }
+    }
+    for (const auto& child: children) {
+        if (!child->hasValidUtf8()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void XmlNode::putAttrib(XMLAttribute* a) {
     for (auto& attrib: attributes) {
         if (attrib->getName() == a->getName()) {

@@ -37,6 +37,8 @@
 
 static constexpr auto& TAG_NAMES = xoj::xml_tags::NAMES;
 using TagType = xoj::xml_tags::Type;
+// Valid notes nest at most 5 tags deep; cap nesting so crafted files cannot stall closeTopTag().
+constexpr size_t MAX_XML_NESTING_DEPTH = 100;
 
 
 static auto isAllWhitespace(std::string_view string) -> bool {
@@ -139,6 +141,11 @@ void XmlParser::parserStartElement(GMarkupParseContext* context, const gchar* el
                                    const gchar** attributeValues, gpointer userdata, GError** error) {
     auto self = static_cast<XmlParser*>(userdata);
     xoj_assert(self);
+
+    if (self->hierarchy.size() >= MAX_XML_NESTING_DEPTH) {
+        g_set_error_literal(error, G_MARKUP_ERROR, G_MARKUP_ERROR_PARSE, _("XML nesting depth limit exceeded"));
+        return;
+    }
 
     const auto tagType = self->getTagType(elementName | xoj::util::utf8);
 

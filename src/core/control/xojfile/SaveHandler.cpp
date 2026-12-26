@@ -64,6 +64,7 @@ void SaveHandler::prepareSave(const Document* doc, const fs::path& target, const
         // cleanup old data
         backgroundImages.clear();
     }
+    savedBackgroundImageIds.clear();
 
     this->firstPdfPageVisited = false;
     this->attachBgId = 1;
@@ -118,7 +119,7 @@ void SaveHandler::writeAudio(XmlNode* node, const AudioContent& audio) {
     if (!audio.getAudioFilename().empty()) {
         /** set stroke timestamp value to the XmlPointNode */
         node->setAttrib(xoj::xml_attrs::TIMESTAMP_STR, audio.getTimestamp());
-        auto audioFilename = audio.getAudioFilename().generic_u8string();
+        auto audioFilename = Util::encodeNonUtf8Path(audio.getAudioFilename().generic_u8string());
         node->setAttrib(xoj::xml_attrs::AUDIO_FILENAME_STR, audioFilename);
     }
 }
@@ -365,8 +366,8 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
             } else {
                 // "absolute" just means path. For backward compatibility, it is hard to change the word
                 background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ABSOLUTE]);
-                auto normalizedPath = Util::normalizeAssetPath(doc->getPdfFilepath(), target.parent_path(),
-                                                               doc->getPathStorageMode());
+                auto normalizedPath = Util::encodeNonUtf8Path(Util::normalizeAssetPath(
+                        doc->getPdfFilepath(), target.parent_path(), doc->getPathStorageMode()));
                 background->setAttrib(xoj::xml_attrs::FILENAME_STR, normalizedPath.c_str());
             }
         }
@@ -374,29 +375,40 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
     } else if (p->getBackgroundType().isImagePage()) {
         background->setAttrib(xoj::xml_attrs::TYPE_STR, BackgroundType::NAMES[BackgroundType::PIXMAP]);
 
-        int cloneId = p->getBackgroundImage().getCloneId();
+        const auto& bgImg = p->getBackgroundImage();
+        const GdkPixbuf* pixbuf = bgImg.getPixbuf();
+        int cloneId = bgImg.getCloneId();
+        if (cloneId == -1 && pixbuf) {
+            if (auto it = savedBackgroundImageIds.find(pixbuf); it != savedBackgroundImageIds.end()) {
+                cloneId = it->second;
+            }
+        }
         if (cloneId != -1) {
             background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::CLONE]);
             char* filename = g_strdup_printf("%i", cloneId);
             background->setAttrib(xoj::xml_attrs::FILENAME_STR, filename);
             g_free(filename);
-        } else if (p->getBackgroundImage().isAttached() && p->getBackgroundImage().getPixbuf()) {
+        } else if (bgImg.isAttached() && pixbuf) {
             char* filename = g_strdup_printf(ATTACHED_IMAGE_NAME, this->attachBgId++);
             background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ATTACH]);
             background->setAttrib(xoj::xml_attrs::FILENAME_STR, filename);
 
             // Store the changed info to update the document in updateDocumentInfo()
-            backgroundImages.emplace_back(ImageInfo{p->getBackgroundImage(), fs::path(filename), id});
+            savedBackgroundImageIds.emplace(pixbuf, id);
+            backgroundImages.emplace_back(ImageInfo{bgImg, fs::path(filename), id});
             g_free(filename);
         } else {
             // "absolute" just means path. For backward compatibility, it is hard to change the word
             background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ABSOLUTE]);
-            auto normalizedPath = Util::normalizeAssetPath(p->getBackgroundImage().getFilepath(), target.parent_path(),
-                                                           doc->getPathStorageMode());
+            auto normalizedPath = Util::encodeNonUtf8Path(
+                    Util::normalizeAssetPath(bgImg.getFilepath(), target.parent_path(), doc->getPathStorageMode()));
             background->setAttrib(xoj::xml_attrs::FILENAME_STR, normalizedPath.c_str());
 
             // Store the changed info to update the document in updateDocumentInfo()
-            backgroundImages.emplace_back(ImageInfo{p->getBackgroundImage(), std::nullopt, id});
+            if (pixbuf) {
+                savedBackgroundImageIds.emplace(pixbuf, id);
+            }
+            backgroundImages.emplace_back(ImageInfo{bgImg, std::nullopt, id});
         }
     } else {
         writeSolidBackground(background, p);
@@ -465,6 +477,11 @@ static std::string getWriteErrorMessage(const fs::path& path, const fs::filesyst
 }
 
 void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
+    if (!root || !root->hasValidUtf8()) {
+        addErrorMessage(_("Could not write document: invalid UTF-8 text."));
+        return;
+    }
+
     try {
         xoj::util::AtomicFile file(filepath);
         GzOutputStream out(file.getTempPath());
@@ -501,6 +518,14 @@ void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
 }
 
 void SaveHandler::saveTo(OutputStream* out, const fs::path& filepath, ProgressListener* listener) {
+    if (!root || !root->hasValidUtf8()) {
+        if (!this->errorMessage.empty()) {
+            this->errorMessage += "\n";
+        }
+        this->errorMessage += _("Could not write document: invalid UTF-8 text.");
+        return;
+    }
+
     out->write("<?xml version=\"1.0\" standalone=\"no\"?>\n");
     root->writeOut(out, listener);
 

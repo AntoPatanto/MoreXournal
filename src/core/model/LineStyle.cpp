@@ -1,5 +1,6 @@
 #include "LineStyle.h"
 
+#include <cmath>    // for isfinite
 #include <cstring>  // for memcpy
 #include <vector>   // for vector
 
@@ -29,6 +30,18 @@ void LineStyle::readSerialized(ObjectInputStream& in) {
     in.readData(dashes);
 
     in.endObject();
+
+    double sum = 0.0;
+    for (double value: dashes) {
+        if (!std::isfinite(value) || value < 0.0) {
+            dashes.clear();
+            return;
+        }
+        sum += value;
+    }
+    if (!dashes.empty() && (!std::isfinite(sum) || sum < 0.01)) {
+        dashes.clear();
+    }
 }
 
 auto LineStyle::getDashes() const -> const std::vector<double>& { return dashes; }

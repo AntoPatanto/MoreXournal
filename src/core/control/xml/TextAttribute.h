@@ -24,6 +24,7 @@ public:
 
 public:
     void writeOut(OutputStream* out) override;
+    bool hasValidUtf8() const override;
 
 private:
     std::u8string value;

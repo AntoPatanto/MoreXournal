@@ -1731,6 +1731,10 @@ void Control::openXoppFile(fs::path filepath, int scrollToPage, std::function<vo
                                 "<tt>{2}</tt>\n<b>{3}</b>") %
                              filepath.u8string() % formatErrorMessages(errorMessages) % e.what());
         XojMsgBox::showMarkupMessageToUser(this->getGtkWindow(), msg, "", GTK_MESSAGE_ERROR);
+        if (this->doc->getPageCount() == 0) {
+            // Avoid leaving the window with zero pages after a failed open at startup.
+            this->replaceDocument(createNewDocument(this, fs::path(), std::nullopt), -1);
+        }
         callback(false);
         return;
     }
@@ -1762,11 +1766,15 @@ void Control::openXoppFile(fs::path filepath, int scrollToPage, std::function<vo
                 this->getGtkWindow(), _("File version mismatch"),
                 _("The file being loaded has a file format version newer than the one currently supported by this "
                   "version of Xournal++, so it may not load properly. Open anyways?"),
-                buttons, [afterOpen = std::move(afterOpen), callback = std::move(callback)](int response) mutable {
+                buttons,
+                [this, afterOpen = std::move(afterOpen), callback = std::move(callback)](int response) mutable {
                     if (response == YES) {
                         afterOpen();
                         callback(true);
                     } else {
+                        if (this->doc->getPageCount() == 0) {
+                            this->replaceDocument(createNewDocument(this, fs::path(), std::nullopt), -1);
+                        }
                         callback(false);
                     }
                 });
@@ -1785,6 +1793,9 @@ bool Control::openPdfFile(fs::path filepath, bool attachToDocument, int scrollTo
     } else {
         std::string msg = FS(_F("Error reading PDF file \"{1}\"\n{2}") % filepath.u8string() % doc->getLastErrorMsg());
         XojMsgBox::showErrorToUser(this->getGtkWindow(), msg);
+        if (this->doc->getPageCount() == 0) {
+            this->replaceDocument(createNewDocument(this, fs::path(), std::nullopt), -1);
+        }
     }
     this->getCursor()->setCursorBusy(false);
     return success;
@@ -1839,6 +1850,9 @@ bool Control::openXoptFile(fs::path filepath) {
     if (!pageTemplate) {
         // Unable to read the template from the file
         // Error message has already been displayed
+        if (this->doc->getPageCount() == 0) {
+            this->replaceDocument(createNewDocument(this, fs::path(), std::nullopt), -1);
+        }
         return false;
     }
 
@@ -1846,6 +1860,9 @@ bool Control::openXoptFile(fs::path filepath) {
     if (!model.parse(*pageTemplate)) {
         const auto msg = FS(_F("Error reading template file \"{1}\"") % filepath.u8string());
         XojMsgBox::showErrorToUser(this->getGtkWindow(), msg);
+        if (this->doc->getPageCount() == 0) {
+            this->replaceDocument(createNewDocument(this, fs::path(), std::nullopt), -1);
+        }
         return false;
     }
 
@@ -1926,6 +1943,7 @@ void Control::fileLoaded(int scrollToPage) {
     auto filepath = this->doc->getEvMetadataFilename();
     this->doc->unlock_shared();
 
+    bool metadataScheduled = false;
     if (!filepath.empty()) {
         auto md = MetadataManager::getForFile(filepath);
         if (md) {
@@ -1933,6 +1951,7 @@ void Control::fileLoaded(int scrollToPage) {
                 md->page = scrollToPage;
             }
             loadMetadata(*md);
+            metadataScheduled = true;
         }
         RecentManager::addRecentFileFilename(filepath);
 
@@ -1944,6 +1963,11 @@ void Control::fileLoaded(int scrollToPage) {
     } else {
         zoom->updateZoomFitValue();
         zoom->setZoomFitMode(true);
+    }
+
+    if (!metadataScheduled && scrollToPage >= 0) {
+        // Defer scrolling until GTK finishes laying out the new document pages, matching loadMetadata().
+        Util::execInUiThread([this, page = as_unsigned(scrollToPage)]() { this->scrollHandler->scrollToPage(page); });
     }
 
     updateWindowTitle();

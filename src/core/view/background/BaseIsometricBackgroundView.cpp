@@ -24,6 +24,10 @@ void BaseIsometricBackgroundView::draw(cairo_t* cr) const {
     // Paint the background color
     PlainBackgroundView::draw(cr);
 
+    if (!(triangleSize >= 2.0) || !std::isfinite(triangleSize)) {
+        return;
+    }
+
     const double xstep = std::sqrt(3.0) / 2.0 * triangleSize;
     const double ystep = triangleSize / 2.0;
 
@@ -74,6 +78,9 @@ void BaseIsometricBackgroundView::draw(cairo_t* cr) const {
 
     cols = indexMaxX - indexMinX;
     rows = indexMaxY - indexMinY;
+    if (cols <= 0 || rows <= 0) {
+        return;
+    }
 
     paintGrid(cr, cols, rows, xstep, ystep, contentXOffset, contentYOffset);
 

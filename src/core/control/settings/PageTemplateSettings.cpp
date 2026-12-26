@@ -1,6 +1,8 @@
 #include "PageTemplateSettings.h"
 
-#include <sstream>  // for basic_istream, strings...
+#include <cmath>      // for isfinite
+#include <sstream>    // for basic_istream, strings...
+#include <stdexcept>  // for logic_error
 
 #include "control/pagetype/PageTypeHandler.h"  // for PageTypeHandler
 
@@ -69,32 +71,49 @@ auto PageTemplateSettings::parse(const std::string& tpl) -> bool {
         return false;
     }
 
-    while (std::getline(ss, line, '\n')) {
-        size_t pos = line.find('=');
-        if (pos == string::npos) {
-            continue;
-        }
+    PageTemplateSettings parsed = *this;
+    try {
+        while (std::getline(ss, line, '\n')) {
+            size_t pos = line.find('=');
+            if (pos == string::npos) {
+                continue;
+            }
 
-        string key = line.substr(0, pos);
-        string value = line.substr(pos + 1);
+            string key = line.substr(0, pos);
+            string value = line.substr(pos + 1);
 
-        if (key == "copyLastPageSettings") {
-            copyLastPageSettings = value == "true";
-        } else if (key == "copyLastPageSize") {
-            copyLastPageSize = value == "true";
-        } else if (key == "size") {
-            pos = value.find('x');
-            pageWidth = std::stod(value.substr(0, pos));
-            pageHeight = std::stod(value.substr(pos + 1));
-        } else if (key == "backgroundColor") {
-            backgroundColor = Color(static_cast<uint32_t>(std::stoul(value.substr(1), nullptr, 16)));
-        } else if (key == "backgroundType") {
-            this->backgroundType.format = PageTypeHandler::getPageTypeFormatForString(value);
-        } else if (key == "backgroundTypeConfig") {
-            this->backgroundType.config = value;
+            if (key == "copyLastPageSettings") {
+                parsed.copyLastPageSettings = value == "true";
+            } else if (key == "copyLastPageSize") {
+                parsed.copyLastPageSize = value == "true";
+            } else if (key == "size") {
+                pos = value.find('x');
+                if (pos == string::npos) {
+                    return false;
+                }
+                const double w = std::stod(value.substr(0, pos));
+                const double h = std::stod(value.substr(pos + 1));
+                if (!std::isfinite(w) || !std::isfinite(h) || w <= 0.0 || h <= 0.0) {
+                    return false;
+                }
+                parsed.pageWidth = w;
+                parsed.pageHeight = h;
+            } else if (key == "backgroundColor") {
+                if (value.size() < 2) {
+                    return false;
+                }
+                parsed.backgroundColor = Color(static_cast<uint32_t>(std::stoul(value.substr(1), nullptr, 16)));
+            } else if (key == "backgroundType") {
+                parsed.backgroundType.format = PageTypeHandler::getPageTypeFormatForString(value);
+            } else if (key == "backgroundTypeConfig") {
+                parsed.backgroundType.config = value;
+            }
         }
+    } catch (const std::logic_error&) {
+        return false;
     }
 
+    *this = std::move(parsed);
     return true;
 }
 

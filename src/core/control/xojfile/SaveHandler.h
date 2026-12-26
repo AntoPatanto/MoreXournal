@@ -14,8 +14,9 @@
 #include <list>    // for list
 #include <memory>  // for unique_ptr
 #include <optional>
-#include <string>  // for string
-#include <vector>  // for vector
+#include <string>         // for string
+#include <unordered_map>  // for unordered_map
+#include <vector>         // for vector
 
 #include "control/xml/XmlNode.h"             // for XmlNode
 #include "model/BackgroundImage.h"           // for BackgroundImage
@@ -125,4 +126,5 @@ protected:
         int newId;
     };
     std::vector<ImageInfo> backgroundImages{};
+    std::unordered_map<const GdkPixbuf*, int> savedBackgroundImageIds{};
 };

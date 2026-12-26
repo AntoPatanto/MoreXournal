@@ -5,6 +5,7 @@
 #include "control/settings/Settings.h"
 #include "util/PathUtil.h"            // for fromGFile, toGFile
 #include "util/PopupWindowWrapper.h"  // for PopupWindowWrapper
+#include "util/StringUtils.h"         // for iequals
 #include "util/Util.h"
 #include "util/XojMsgBox.h"
 #include "util/gtk4_helper.h"         // for gtk_file_chooser_set_current_folder
@@ -59,11 +60,22 @@ xoj::SaveExportDialog::SaveExportDialog(Settings* settings, fs::path suggestedPa
             this);
 }
 
+static fs::path appendExtensionIfMissing(fs::path suggestedPath, const char* extension) {
+    if (suggestedPath.empty() || !extension || extension[0] == '\0') {
+        return suggestedPath;
+    }
+    std::string dotExt = extension[0] == '.' ? std::string(extension) : std::string(".") + extension;
+    if (!StringUtils::iequals(suggestedPath.extension().string(), dotExt)) {
+        suggestedPath += dotExt;
+    }
+    return suggestedPath;
+}
+
 xoj::SaveExportDialog::SaveExportDialog(Settings* settings, fs::path suggestedPath, const char* windowTitle,
                                         const char* buttonLabel, const FileType& filetype,
                                         xoj::util::move_only_function<void(std::optional<fs::path>)> callback):
-        SaveExportDialog(settings, suggestedPath.replace_extension(filetype.extension), windowTitle, buttonLabel,
-                         std::move(callback)) {
+        SaveExportDialog(settings, appendExtensionIfMissing(std::move(suggestedPath), filetype.extension), windowTitle,
+                         buttonLabel, std::move(callback)) {
     xoj::addFilterForFile(getFileChooser(), filetype);
 }
 

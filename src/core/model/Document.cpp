@@ -363,8 +363,12 @@ auto Document::readPdf(const fs::path& filename, bool initPages, bool attachToDo
 
     if (data != nullptr) {
         if (!pdfDocument.load(std::move(data), password, &popplerError)) {
-            lastError = FS(_F("Document not loaded! ({1}), {2}") % filename.u8string() % popplerError->message);
-            g_error_free(popplerError);
+            if (popplerError) {
+                lastError = FS(_F("Document not loaded! ({1}), {2}") % filename.u8string() % popplerError->message);
+                g_error_free(popplerError);
+            } else {
+                lastError = FS(_F("Document not loaded! ({1}), {2}") % filename.u8string() % "");
+            }
             unlock();
 
             return false;

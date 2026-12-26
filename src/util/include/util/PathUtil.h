@@ -133,6 +133,12 @@ enum class PathStorageMode { AS_ABSOLUTE_PATH, AS_RELATIVE_PATH };
  */
 [[nodiscard]] std::u8string normalizeAssetPath(const fs::path& assetPath, const fs::path& base, PathStorageMode mode);
 
+/// Percent-encode raw non-UTF-8 paths for UTF-8 XML attributes; valid UTF-8 is returned unchanged.
+[[nodiscard]] std::u8string encodeNonUtf8Path(std::u8string_view path);
+
+/// Decode a percent-encoded path only when the decoded bytes are not valid UTF-8.
+[[nodiscard]] std::optional<fs::path> decodeNonUtf8Path(const fs::path& path);
+
 /**
  * Convert to platform compatible path. Call this before
  * passing a path to another program.

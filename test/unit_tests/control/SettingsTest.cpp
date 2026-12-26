@@ -1260,3 +1260,35 @@ TEST(SettingsTest, testEmptyDeviceClassEntryIsIgnoredAndCleanedUp) {
     const std::string savedXml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     EXPECT_EQ(savedXml.find("<data name=\"\">"), std::string::npos);
 }
+
+TEST(SettingsTest, testPageTemplateParseRejectsMalformedNumbers) {
+    PageTemplateSettings tpl;
+    const PageTemplateSettings initial = tpl;
+
+    EXPECT_FALSE(tpl.parse("xoj/template\nsize=A4\n"));
+    EXPECT_EQ(tpl, initial);
+
+    EXPECT_FALSE(tpl.parse("xoj/template\nsize=595\n"));
+    EXPECT_EQ(tpl, initial);
+
+    EXPECT_FALSE(tpl.parse("xoj/template\nsize=-10x100\n"));
+    EXPECT_EQ(tpl, initial);
+
+    EXPECT_FALSE(tpl.parse("xoj/template\nsize=nanx100\n"));
+    EXPECT_EQ(tpl, initial);
+
+    EXPECT_FALSE(tpl.parse("xoj/template\nbackgroundColor=\n"));
+    EXPECT_EQ(tpl, initial);
+
+    EXPECT_FALSE(tpl.parse("xoj/template\nbackgroundColor=#\n"));
+    EXPECT_EQ(tpl, initial);
+
+    EXPECT_FALSE(tpl.parse("xoj/template\nbackgroundColor=#zzzz\n"));
+    EXPECT_EQ(tpl, initial);
+
+    EXPECT_TRUE(tpl.parse("xoj/template\ncopyLastPageSettings=false\nsize=612x792\nbackgroundColor=#112233\n"));
+    EXPECT_FALSE(tpl.isCopyLastPageSettings());
+    EXPECT_DOUBLE_EQ(tpl.getPageWidth(), 612.0);
+    EXPECT_DOUBLE_EQ(tpl.getPageHeight(), 792.0);
+    EXPECT_EQ(tpl.getBackgroundColor(), Color(0x112233U));
+}

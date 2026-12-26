@@ -2,6 +2,8 @@
 
 #include <utility>  // for move
 
+#include <glib.h>
+
 #include "control/xml/Attribute.h"  // for XMLAttribute
 #include "util/OutputStream.h"      // for OutputStream
 #include "util/StringUtils.h"       // for replace_pair, StringUtils
@@ -23,4 +25,8 @@ void TextAttribute::writeOut(OutputStream* out) {
                                             replace_pair('\r', "&#13;"),
                                     });
     out->write(v);
+}
+
+bool TextAttribute::hasValidUtf8() const {
+    return g_utf8_validate(char_cast(this->value.data()), static_cast<gssize>(this->value.size()), nullptr) != FALSE;
 }
