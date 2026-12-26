@@ -19,6 +19,7 @@
 #include <cairo.h>  // for cairo_surface_t, cairo_t
 
 #include "control/jobs/ExportParameters.h"
+#include "model/PageRef.h"      // for ConstPageRef
 #include "util/ElementRange.h"  // for PageRangeVector, LayerRangeVector
 #include "util/raii/CairoWrappers.h"  // for CairoSurfaceSPtr
 
@@ -114,13 +115,14 @@ private:
 
     /**
      * @brief Export a single PNG/SVG page
-     * @param pageId The index of the page being exported
+     * @param page The page being exported
      * @param id The number of the page being exported
      * @param zoomRatio The zoom ratio for PNG exports with fixed DPI
      * @param format The format of the exported image
      * @param view A DocumentView for drawing the page
      */
-    void exportImagePage(size_t pageId, size_t id, double zoomRatio, ExportFormat format, DocumentView& view);
+    void exportImagePage(const ConstPageRef& page, size_t id, double zoomRatio, ExportFormat format,
+                         DocumentView& view);
 
     static constexpr size_t SINGLE_PAGE = size_t(-1);
 

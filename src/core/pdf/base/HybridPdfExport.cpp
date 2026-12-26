@@ -1,7 +1,8 @@
 #include "HybridPdfExport.h"
 
-#include <algorithm>  // for min
+#include <algorithm>  // for any_of
 #include <ctime>      // for time_t
+#include <shared_mutex>  // for shared_lock
 #include <sstream>    // for stringstream
 #include <vector>     // for vector
 
@@ -11,7 +12,7 @@
 #include "model/Document.h"                 // for Document
 #include "model/PageRef.h"                  // for PageRef
 #include "model/XojPage.h"                  // for XojPage
-#include "util/Assert.h"                    // for xoj_assert
+#include "util/AtomicFile.h"                // for AtomicFile
 #include "util/i18n.h"                      // for _
 #include "util/serdesstream.h"              // for serdes_stream
 
@@ -42,25 +43,19 @@ auto HybridPdfExport::createPdf(fs::path const& file, const PageRangeVector& ran
         // For progressive mode or without any background, cairo export seems enough.
         return XojCairoPdfExport::createPdf(file, range, progressiveMode);
     }
-    if (range.empty() || doc->getPageCount() == 0) {
+    const auto pages = getPages(range);
+    if (pages.empty()) {
         this->lastError = _("No pages to export!");
         return false;
     }
 
-    bool anyPdfBackgroundInRange = false;
-    for (const auto& e: range) {
-        auto max = std::min(e.last, doc->getPageCount() - 1);
-        for (size_t i = e.first; i <= max; i++) {
-            PageRef p = doc->getPage(i);
-            if (p && p->isLayerVisible(0) && p->getBackgroundType().isPdfPage() && p->getPdfPageNr() != npos) {
-                anyPdfBackgroundInRange = true;
-                break;
-            }
-        }
-        if (anyPdfBackgroundInRange) {
-            break;
-        }
-    }
+    auto visiblePdfPage = [](const PageRef& p) { return p->isLayerVisible(0) ? p->getPdfPageNr() : npos; };
+    const bool anyPdfBackgroundInRange = [&]() {
+        std::shared_lock lock(*doc);
+        return std::any_of(pages.begin(), pages.end(), [&](const PageRef& p) {
+            return p->getBackgroundType().isPdfPage() && visiblePdfPage(p) != npos;
+        });
+    }();
     if (!anyPdfBackgroundInRange) {
         return XojCairoPdfExport::createPdf(file, range, progressiveMode);
     }
@@ -75,41 +70,34 @@ auto HybridPdfExport::createPdf(fs::path const& file, const PageRangeVector& ran
         return false;
     }
 
-    size_t count = 0;
-    for (const auto& e: range) {
-        xoj_assert(e.last >= e.first);  // Ok, when the PageRangeVector was the result of parsing
-        count += e.last - e.first + 1;  // Not accurate, if e.last is > doc->getPageCount()
-    }
-
     if (this->progressListener) {
-        this->progressListener->setMaximumState(count);
+        this->progressListener->setMaximumState(pages.size());
     }
 
     size_t progress = 0;
     std::vector<OutputPageInfo> overlayToBackgroundIndex;
-    overlayToBackgroundIndex.reserve(count);
-    for (const auto& e: range) {
-        auto max = std::min(e.last, doc->getPageCount() - 1);  // Should be e.last for parsed PageRangeVector
-        for (size_t i = e.first; i <= max; i++) {
-
-            PageRef p = doc->getPage(i);
-            const size_t bgPdfPage = p->isLayerVisible(0) ? p->getPdfPageNr() : npos;
-            if (p->isAnnotated() || bgPdfPage == npos) {
-                // Pages with only a visible PDF background and no annotations will be copied directly
-                if (!exportPage(i, false /* omit background if PDF */)) {
-                    std::string err = this->lastError;
-                    endPdf();
-                    this->lastError = std::move(err);
-                    return false;
-                }
-                overlayToBackgroundIndex.push_back({true, bgPdfPage});
-            } else {
-                overlayToBackgroundIndex.push_back({false, bgPdfPage});
+    overlayToBackgroundIndex.reserve(pages.size());
+    for (const auto& p: pages) {
+        size_t bgPdfPage = npos;
+        bool hasOverlay = false;
+        {
+            std::shared_lock lock(*doc);  // The user can draw meanwhile
+            bgPdfPage = visiblePdfPage(p);
+            hasOverlay = p->isAnnotated() || bgPdfPage == npos;
+        }
+        if (hasOverlay) {
+            // Pages with only a visible PDF background and no annotations will be copied directly
+            if (!exportPage(p, false /* omit background if PDF */, layerRange.get())) {
+                std::string err = this->lastError;
+                endPdf();
+                this->lastError = std::move(err);
+                return false;
             }
+        }
+        overlayToBackgroundIndex.push_back({hasOverlay, bgPdfPage});
 
-            if (this->progressListener) {
-                this->progressListener->setCurrentState(++progress);
-            }
+        if (this->progressListener) {
+            this->progressListener->setCurrentState(++progress);
         }
     }
 
@@ -117,16 +105,17 @@ auto HybridPdfExport::createPdf(fs::path const& file, const PageRangeVector& ran
         return false;
     }
 
-    return overlayAndSave(file, stream, overlayToBackgroundIndex);
-}
-
-auto HybridPdfExport::createPdf(fs::path const& file, bool progressiveMode) -> bool {
-    if (doc->getPageCount() < 1) {
-        this->lastError = _("No pages to export!");
+    try {
+        xoj::util::AtomicFile output(file);
+        if (!overlayAndSave(output.getTempPath(), stream, overlayToBackgroundIndex)) {
+            return false;
+        }
+        output.commit();
+    } catch (const fs::filesystem_error& e) {
+        setWriteError(file, e);
         return false;
     }
-    PageRangeVector range = {{0, doc->getPageCount() - 1}};
-    return createPdf(file, range, progressiveMode);
+    return true;
 }
 
 auto HybridPdfExport::countOccurrences(size_t backgroundPageCount, const std::vector<OutputPageInfo>& outputPageInfos)

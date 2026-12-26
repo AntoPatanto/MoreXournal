@@ -22,6 +22,7 @@
 
 #include "control/Control.h"
 #include "control/ScrollHandler.h"
+#include "control/actions/ActionDatabase.h"
 #include "control/jobs/BaseExportJob.h"
 #include "control/jobs/CustomExportJob.h"
 #include "control/jobs/ExportParameters.h"
@@ -326,6 +327,26 @@ JOBS_TEST(aFailedExportShowsOneMessage) {
         pump(200);
         EXPECT_EQ(closeMessages(), 1) << "format " << format;
     }
+}
+
+JOBS_TEST(pagesCannotBeDeletedDuringAnExport) {
+    App app(gtkApp);
+    auto enabled = [&](Action a) { return app.control->getActionDatabase()->isActionEnabled(a); };
+    app.control->insertPage(makePage(5), 1, false);
+    ASSERT_TRUE(enabled(Action::DELETE_PAGE));
+    ASSERT_TRUE(enabled(Action::UNDO));
+    ASSERT_FALSE(enabled(Action::GOTO_PREVIOUS));
+
+    app.control->block("Export");
+    app.goTo(1);                     // The user scrolls
+    app.control->undoRedoChanged();  // The user draws
+    EXPECT_FALSE(enabled(Action::DELETE_PAGE));
+    EXPECT_FALSE(enabled(Action::UNDO));
+    app.control->unblock();
+
+    EXPECT_TRUE(enabled(Action::DELETE_PAGE));
+    EXPECT_TRUE(enabled(Action::UNDO));
+    EXPECT_TRUE(enabled(Action::GOTO_PREVIOUS));
 }
 
 JOBS_TEST(theThumbnailOmitsAHiddenPdfBackground) {
