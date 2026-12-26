@@ -628,8 +628,8 @@ void XojPageView::onPointerOutsidePage() {
 }
 
 void XojPageView::onSequenceCancelEvent(DeviceId deviceId) {
-    if (currentSequenceDeviceId != deviceId) {
-        // This motion event is not from the device which started the sequence: reject it
+    if (!deviceId || currentSequenceDeviceId != deviceId) {
+        // This event is not from the device which started the sequence: reject it
         return;
     }
     currentSequenceDeviceId.reset();
@@ -876,11 +876,12 @@ auto XojPageView::onButtonReleaseEvent(const PositionInputData& pos) -> bool {
     if (this->imageSizeSelection) {
         // size for image has been selected, now the image can be added
         auto spaceForImage = this->imageSizeSelection->getSelectedSpace();
+        // Before the dialog opens: its grab cancels the touch sequences, and with them this selection
+        this->imageSizeSelection->finalize();
+        this->imageSizeSelection.reset();
+
         ImageHandler imgHandler(control);
         imgHandler.insertImageWithSize(this->page, spaceForImage);
-
-        imageSizeSelection->finalize();
-        this->imageSizeSelection.reset();
     }
 
     return false;

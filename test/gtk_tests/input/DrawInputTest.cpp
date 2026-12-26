@@ -701,3 +701,80 @@ class PalmBlockedByPenTest: public GtkTest {
     }
 };
 TEST_F(PalmBlockedByPenTest, penDrawsAfterPalmSequenceIsBlocked) {}
+
+// Releasing the image tool opens a modal dialog. Its grab resets the touch input while the release is still handled.
+class TouchImageToolTest: public GtkTest {
+    static GtkWidget* findFileChooser() {
+        GList* windows = gtk_window_list_toplevels();
+        GtkWidget* res = nullptr;
+        for (GList* l = windows; l; l = l->next) {
+            if (GTK_IS_FILE_CHOOSER_DIALOG(l->data) && gtk_widget_get_visible(GTK_WIDGET(l->data))) {
+                res = GTK_WIDGET(l->data);
+            }
+        }
+        g_list_free(windows);
+        return res;
+    }
+
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.pointerDevice, nullptr);
+
+        // The messages about missing resource files hold a grab already, which would hide the one of the file dialog
+        while (GtkWidget* grab = gtk_grab_get_current()) {
+            ASSERT_TRUE(GTK_IS_MESSAGE_DIALOG(grab));
+            gtk_dialog_response(GTK_DIALOG(grab), GTK_RESPONSE_CLOSE);
+            TestHarness::pumpForMs(20);
+        }
+
+        // The events go through the widget, because only the handlers of its InputContext listen to "grab-notify"
+        Settings* settings = h.control.getSettings();
+        settings->setTouchDrawingEnabled(true);
+        settings->setDeviceClassForDevice(h.pointerDevice, InputDeviceTypeOption::Touchscreen);
+        h.control.selectTool(TOOL_IMAGE);
+
+        GtkWidget* widget = h.window.getXournal()->getWidget();
+        XojPageView* pv = h.pageView(0);
+        ASSERT_NE(pv, nullptr);
+
+        auto touch = [&](GdkEventType type, guint32 time) {
+            const auto pos = h.pageToLayout(pv, 100, 100);
+            GdkEvent* ev = gdk_event_new(type);
+            ev->touch.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(widget)));
+            ev->touch.time = time;
+            ev->touch.x = pos.x;
+            ev->touch.y = pos.y;
+            ev->touch.sequence = reinterpret_cast<GdkEventSequence*>(1);
+            ev->touch.device = h.pointerDevice;
+            gdk_event_set_source_device(ev, h.pointerDevice);
+            gtk_widget_event(widget, ev);
+            ev->touch.sequence = nullptr;  // Not a real one: GDK must not free it
+            gdk_event_free(ev);
+        };
+
+        int grabs = 0;
+        const gulong id = g_signal_connect(widget, "grab-notify",
+                                           G_CALLBACK(+[](GtkWidget*, gboolean wasGrabbed, gpointer count) {
+                                               *static_cast<int*>(count) += wasGrabbed ? 0 : 1;
+                                           }),
+                                           &grabs);
+        touch(GDK_TOUCH_BEGIN, 1000);
+        EXPECT_EQ(grabs, 0);
+        touch(GDK_TOUCH_END, 1300);
+        EXPECT_EQ(grabs, 1);
+        g_signal_handler_disconnect(widget, id);
+
+        GtkWidget* chooser = findFileChooser();
+        ASSERT_NE(chooser, nullptr);
+        gtk_dialog_response(GTK_DIALOG(chooser), GTK_RESPONSE_CANCEL);
+        TestHarness::pumpForMs(50);
+        EXPECT_EQ(findFileChooser(), nullptr);
+
+        // The page takes the next stroke
+        h.control.selectTool(TOOL_PEN);
+        touch(GDK_TOUCH_BEGIN, 2000);
+        touch(GDK_TOUCH_END, 2300);
+        EXPECT_EQ(pv->getPage()->getSelectedLayer()->getElements().size(), 1U);
+    }
+};
+TEST_F(TouchImageToolTest, releaseSurvivesTheGrabOfTheFileDialog) {}
