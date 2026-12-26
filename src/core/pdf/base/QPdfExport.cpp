@@ -67,7 +67,7 @@ static void updatePageLabels(QPDF& background, size_t originalPageCount,
         if (bgStart == npos) {
             // Give inserted non-PDF pages an empty label entry so following PDF pages keep their labels.
             newLabels.push_back(QPDFObjectHandle::newInteger(as_signed(i)));
-            newLabels.push_back(QPDFPageLabelDocumentHelper::pageLabelDict(pl_none, 1, ""));
+            newLabels.push_back(QPDFObjectHandle::newDictionary());
             while (i < outputPageInfos.size() && outputPageInfos[i].pdfBackgroundPageNumber == npos) {
                 ++i;
             }

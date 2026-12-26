@@ -35,7 +35,6 @@
 #endif
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFPageDocumentHelper.hh>
-#include <qpdf/QPDFPageLabelDocumentHelper.hh>
 #include <qpdf/QPDFWriter.hh>
 #endif
 
@@ -585,9 +584,9 @@ TEST(PdfExportAndViewTest, qpdfRebuildsPageLabelsAndWritesCleanModDate) {
         q.processFile(rawPdf.string().c_str());
         std::vector<QPDFObjectHandle> nums;
         nums.push_back(QPDFObjectHandle::newInteger(0));
-        nums.push_back(QPDFPageLabelDocumentHelper::pageLabelDict(pl_roman_lower, 1, ""));
+        nums.push_back(QPDFObjectHandle::parse("<< /S /r >>"));
         nums.push_back(QPDFObjectHandle::newInteger(2));
-        nums.push_back(QPDFPageLabelDocumentHelper::pageLabelDict(pl_digits, 1, ""));
+        nums.push_back(QPDFObjectHandle::parse("<< /S /D >>"));
         QPDFObjectHandle pl = QPDFObjectHandle::newDictionary();
         pl.replaceKey("/Nums", QPDFObjectHandle::newArray(nums));
         q.getRoot().replaceKey("/PageLabels", q.makeIndirectObject(pl));
