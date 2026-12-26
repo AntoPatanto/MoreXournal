@@ -117,7 +117,9 @@ void UndoRedoHandler::undo() {
     xoj_assert(*stack.head);
     auto& undoAction = *(*stack.head);
 
+    this->running = true;
     bool undoResult = undoAction.undo(this->control);
+    this->running = false;
 
     if (!undoResult) {
         std::string msg = FS(_F("Could not undo \"{1}\"\n"
@@ -141,7 +143,9 @@ void UndoRedoHandler::redo() {
     auto& redoAction = *(*stack.head);
     stack.head = stack.next(stack.head);
 
+    this->running = true;
     bool redoResult = redoAction.redo(this->control);
+    this->running = false;
 
     if (!redoResult) {
         std::string msg = FS(_F("Could not redo \"{1}\"\n"
@@ -158,6 +162,8 @@ void UndoRedoHandler::redo() {
 auto UndoRedoHandler::canUndo() -> bool { return stack.head != stack.start; }
 
 auto UndoRedoHandler::canRedo() -> bool { return stack.head != stack.end; }
+
+auto UndoRedoHandler::isRunning() const -> bool { return this->running; }
 
 /**
  * Adds an undo Action to the list, or if nullptr does nothing

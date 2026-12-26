@@ -29,8 +29,10 @@
 #include "control/jobs/XournalScheduler.h"
 #include "control/layer/LayerController.h"
 #include "control/layer/LayerCtrlListener.h"
+#include "control/settings/Settings.h"
 #include "control/tools/EditSelection.h"
 #include "control/tools/TextEditor.h"
+#include "control/zoom/ZoomControl.h"
 #include "gui/GladeSearchpath.h"
 #include "gui/Layout.h"
 #include "gui/MainWindow.h"
@@ -613,4 +615,54 @@ TEST_F(UndoPagesLayers, openingAnImageLaysOutItsSize) {
     ASSERT_EQ(page()->getWidth(), 3000);
     EXPECT_GE(view()->getLayout()->getTotalPixelWidth(), 3000 * view()->getZoom());
     EXPECT_GE(view()->getLayout()->getTotalPixelHeight(), 2000 * view()->getZoom());
+}
+
+TEST_F(UndoPagesLayers, undoAndRedoDoNotAddPages) {
+    fire(Action::NEW_PAGE_AFTER);
+    fire(Action::NEW_PAGE_AFTER);
+    fire(Action::MOVE_PAGE_TOWARDS_BEGINNING);
+    ASSERT_EQ(pageNo(), 1);
+    // A whole page fits in the window, so scrolling to the last one reaches the end of the document
+    struct AppendOnScroll {
+        explicit AppendOnScroll(Control* c): control(c), zoom(c->getZoomControl()->getZoom()) {
+            const double height = control->getWindow()->getXournal()->getLayout()->getVisibleRect().height;
+            control->getZoomControl()->setZoom(0.9 * height / control->getCurrentPage()->getHeight());
+            // The new size is allocated later, and that selects the page in view
+            pump(300);
+            for (int i = 0; i < 50 && control->getCurrentPageNo() != 1; i++) {
+                control->getScrollHandler()->scrollToPage(1);
+                pump(100);
+            }
+            control->getSettings()->setEmptyLastPageAppend(EmptyLastPageAppendType::OnScrollToEndOfLastPage);
+        }
+        ~AppendOnScroll() {
+            control->getSettings()->setEmptyLastPageAppend(EmptyLastPageAppendType::Disabled);
+            control->getZoomControl()->setZoom(zoom);
+        }
+        Control* control;
+        double zoom;
+    } appendOnScroll(control);
+    ASSERT_EQ(pageNo(), 1);
+
+    const PageRef moved = page();
+    const std::string undoText = undo()->undoDescription();
+    fire(Action::UNDO);
+    EXPECT_EQ(doc()->getPageCount(), 3);
+    EXPECT_EQ(doc()->getPage(2), moved);
+    ASSERT_TRUE(undo()->canRedo());
+    fire(Action::REDO);
+    EXPECT_EQ(doc()->getPageCount(), 3);
+    EXPECT_EQ(doc()->getPage(1), moved);
+    EXPECT_EQ(undo()->undoDescription(), undoText);
+
+    // Scrolling there by hand still adds one
+    goTo(2);
+    ASSERT_EQ(doc()->getPageCount(), 3);
+    for (int i = 0; i < 50 && doc()->getPageCount() == 3; i++) {
+        view()->getLayout()->scrollRelative(0, -20);
+        pump();
+        view()->getLayout()->scrollRelative(0, 10000);
+        pump();
+    }
+    EXPECT_EQ(doc()->getPageCount(), 4);
 }
