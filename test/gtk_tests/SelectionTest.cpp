@@ -24,6 +24,7 @@
 #include "control/settings/Settings.h"
 #include "control/tools/CursorSelectionType.h"
 #include "control/tools/EditSelection.h"
+#include "control/tools/TextEditor.h"
 #include "control/xojfile/SaveHandler.h"
 #include "control/zoom/ZoomControl.h"
 #include "dialog/GtkTest.h"
@@ -815,7 +816,8 @@ SELECTION_TEST(undoOfATextEditRestoresTheOrder, 1) {
     app.control->clearSelectionEndText();
     const auto edited = app.elements(0);
     ASSERT_EQ(edited.size(), 2U);
-    ASSERT_NE(edited.back(), t);
+    ASSERT_NE(edited.front(), t);
+    ASSERT_EQ(edited.back(), s);
     app.undo();
     EXPECT_EQ(app.elements(0), (Elements{t, s}));
     app.redo();
@@ -1028,4 +1030,33 @@ SELECTION_TEST(redoOfACopyRestoresTheOrder, 1) {
         app.redo();
         EXPECT_EQ(app.elements(0), copied);
     }
+}
+
+SELECTION_TEST(editingATextKeepsItsPlaceInTheLayer, 1) {
+    const Text* back = app.addText(0, 100, 100, "Back");
+    const Text* front = app.addText(0, 100, 100, "Front");
+    const Stroke* s = app.addRect(0, 90, 90);
+    app.control->selectTool(TOOL_TEXT);
+    // The one that is edited is in front of the other one, and stays there
+    for (size_t length: {4, 3}) {
+        Pen(app).stroke(INPUT_DEVICE_PEN, 0, {105, 105}, {105, 105});
+        TextEditor* editor = app.control->getTextEditor();
+        ASSERT_TRUE(editor);
+        editor->deleteFromCursor(GTK_DELETE_CHARS, 1);
+        app.control->clearSelectionEndText();
+
+        const auto elements = app.elements(0);
+        ASSERT_EQ(elements.size(), 3U);
+        EXPECT_EQ(elements[0], back);
+        ASSERT_EQ(elements[1]->getType(), ELEMENT_TEXT);
+        EXPECT_EQ(static_cast<const Text*>(elements[1])->getText().size(), length);
+        EXPECT_EQ(elements[2], s);
+    }
+    const auto edited = app.elements(0);
+    app.undo();
+    app.undo();
+    EXPECT_EQ(app.elements(0), (Elements{back, front, s}));
+    app.redo();
+    app.redo();
+    EXPECT_EQ(app.elements(0), edited);
 }
