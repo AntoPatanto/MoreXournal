@@ -505,6 +505,9 @@ private:  // HANDLER
      */
     bool edgePanInhibitNext = false;
 
+    /// Whether the user moved or resized the selection before setFont() replaced the contents and their original bounds
+    bool movedBeforeFontChange = false;
+
     /// See setTransient()
     bool transient = false;
 

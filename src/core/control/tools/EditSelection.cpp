@@ -267,7 +267,8 @@ void EditSelection::finalizeSelection() {
     }
 
     // The elements land on the page of this->view: every move keeps it up to date
-    if (!this->contents->getInsertionOrder().empty() && this->getRect() != this->contents->getOriginalBounds()) {
+    if (!this->contents->getInsertionOrder().empty() &&
+        (this->movedBeforeFontChange || this->getRect() != this->contents->getOriginalBounds())) {
         this->bringBackOntoPage();
     }
 
@@ -467,6 +468,7 @@ auto EditSelection::setColor(Color color) -> UndoActionPtr { return this->conten
 auto EditSelection::setFont(const XojFont& font) -> UndoActionPtr {
     auto undo = this->contents->setFont(font);
     if (undo) {
+        this->movedBeforeFontChange |= this->getRect() != this->contents->getOriginalBounds();
         // The texts have a new size: start over with a frame around the elements as they are now
         InsertionOrder elts = this->makeMoveEffective();
         auto [bounds, snappingBounds] = SelectionFactory::computeBoxes(elts);

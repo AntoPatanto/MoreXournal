@@ -894,3 +894,21 @@ SELECTION_TEST(anElementPastedOnTheBackgroundCanChangeLayer, 1) {
     EXPECT_TRUE(app.elements(0, 1).empty());
     EXPECT_EQ(app.page(0)->getSelectedLayerId(), 1U);
 }
+
+SELECTION_TEST(aTextOffThePageComesBackAfterAFontChange, 1) {
+    const Text* t = app.addText(0, 100, 100, "Some text");
+    app.select(0, t);
+    app.drag(CURSOR_SELECTION_MOVE, {110, 110}, {-490, 110});
+    XojFont font = t->getFont();
+    font.setSize(24);
+    app.undoStack()->addUndoAction(app.sel()->setFont(font));
+    app.deselect();
+    EXPECT_NEAR(t->getOrigin().x, 0, 1e-6);
+
+    app.undo();
+    app.undo();
+    app.undo();
+    app.deselect();
+    EXPECT_NEAR(t->getFontSize(), 12, 1e-6);
+    EXPECT_NEAR(t->getOrigin().x, 100, 1e-6);
+}
