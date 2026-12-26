@@ -57,17 +57,7 @@ auto Plugin::getPluginFromLua(lua_State* lua) -> Plugin* {
 }
 
 static std::string popLuaErrorMessage(lua_State* lua) {
-    if (lua_gettop(lua) == 0) {
-        return "(no error message)";
-    }
-    if (lua_type(lua, -1) == LUA_TSTRING) {
-        size_t len = 0;
-        const char* errMsg = lua_tolstring(lua, -1, &len);
-        std::string msg(errMsg, len);
-        lua_pop(lua, 1);
-        return msg;
-    }
-    // Convert non-string error objects inside lua_pcall so a throwing __tostring metamethod cannot panic.
+    // Convert error objects inside lua_pcall so a throwing __tostring metamethod cannot panic.
     auto toStringFn = [](lua_State* state) -> int {
         luaL_tolstring(state, 1, nullptr);
         return 1;
@@ -77,7 +67,7 @@ static std::string popLuaErrorMessage(lua_State* lua) {
     if (lua_pcall(lua, 1, 1, 0) == LUA_OK) {
         size_t len = 0;
         const char* errMsg = lua_tolstring(lua, -1, &len);
-        std::string msg = errMsg ? std::string(errMsg, len) : "(non-string error)";
+        std::string msg(errMsg, len);
         lua_pop(lua, 1);
         return msg;
     }
@@ -167,12 +157,12 @@ size_t Plugin::populateMenuSection(GtkApplicationWindow* win, size_t startId) {
         std::string segment = sep == std::string::npos ? parentPath : parentPath.substr(sep + 1);
 
         GMenu* parentMenu = self(self, parentPrefix);
-        GMenu* submenu = g_menu_new();
-        xoj::util::GObjectSPtr<GMenuItem> item(g_menu_item_new_submenu(segment.c_str(), G_MENU_MODEL(submenu)),
+        xoj::util::GObjectSPtr<GMenu> submenu(g_menu_new(), xoj::util::adopt);
+        xoj::util::GObjectSPtr<GMenuItem> item(g_menu_item_new_submenu(segment.c_str(), G_MENU_MODEL(submenu.get())),
                                                xoj::util::adopt);
         g_menu_append_item(parentMenu, item.get());
-        submenuMap[parentPath] = submenu;
-        return submenu;
+        submenuMap[parentPath] = submenu.get();
+        return submenu.get();
     };
 
     for (auto& m: menuEntries) {
