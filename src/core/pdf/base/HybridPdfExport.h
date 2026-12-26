@@ -28,7 +28,7 @@ public:
     ~HybridPdfExport() override;
 
 public:
-    bool createPdf(fs::path const& file, bool progressiveMode) override;
+    using XojCairoPdfExport::createPdf;  // The whole document
     bool createPdf(fs::path const& file, const PageRangeVector& range, bool progressiveMode) override;
 
     struct OutputPageInfo {

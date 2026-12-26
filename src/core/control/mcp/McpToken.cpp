@@ -75,20 +75,21 @@ void fillRandomBytes(uint8_t* buf, size_t len) {
 
 }  // namespace
 
-auto generateToken() -> std::string {
+auto generateRandomHex() -> std::string {
     std::array<uint8_t, TOKEN_RANDOM_BYTES> bytes{};
     fillRandomBytes(bytes.data(), bytes.size());
 
     static constexpr char HEX[] = "0123456789abcdef";
-    std::string token;
-    token.reserve(TOKEN_LENGTH);
-    token.append(TOKEN_PREFIX);
+    std::string out;
+    out.reserve(bytes.size() * 2);
     for (uint8_t b: bytes) {
-        token.push_back(HEX[(b >> 4U) & 0x0FU]);
-        token.push_back(HEX[b & 0x0FU]);
+        out.push_back(HEX[(b >> 4U) & 0x0FU]);
+        out.push_back(HEX[b & 0x0FU]);
     }
-    return token;
+    return out;
 }
+
+auto generateToken() -> std::string { return std::string(TOKEN_PREFIX) + generateRandomHex(); }
 
 auto constantTimeEquals(std::string_view a, std::string_view b) -> bool {
     if (a.size() != b.size()) {
@@ -101,18 +102,13 @@ auto constantTimeEquals(std::string_view a, std::string_view b) -> bool {
     return diff == 0;
 }
 
+auto isRandomHex(std::string_view s) -> bool {
+    return s.size() == TOKEN_RANDOM_BYTES * 2 && s.find_first_not_of("0123456789abcdef") == std::string_view::npos;
+}
+
 auto isValidTokenFormat(std::string_view token) -> bool {
-    if (token.size() != TOKEN_LENGTH || token.substr(0, TOKEN_PREFIX.size()) != TOKEN_PREFIX) {
-        return false;
-    }
-    for (size_t i = TOKEN_PREFIX.size(); i < token.size(); ++i) {
-        char c = token[i];
-        bool isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-        if (!isHex) {
-            return false;
-        }
-    }
-    return true;
+    return token.size() == TOKEN_LENGTH && token.substr(0, TOKEN_PREFIX.size()) == TOKEN_PREFIX &&
+           isRandomHex(token.substr(TOKEN_PREFIX.size()));
 }
 
 auto redactMcpTokenInSettingsXml(std::string_view xml) -> std::string {

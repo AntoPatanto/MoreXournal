@@ -1,8 +1,9 @@
 #include "PrintHandler.h"
 
-#include <cmath>   // for M_PI_2
-#include <memory>  // for __shared_ptr_access
-#include <string>  // for string
+#include <cmath>         // for M_PI_2
+#include <memory>        // for __shared_ptr_access
+#include <shared_mutex>  // for shared_lock
+#include <string>        // for string
 
 #include <cairo.h>        // for cairo_rotate, cairo_translate, cairo_t
 #include <config-dev.h>   // for PRINT_CONFIG_FILE
@@ -22,12 +23,13 @@
 #include "util/safe_casts.h"      // for strict_cast
 #include "view/DocumentView.h"    // for DocumentView
 
-#include "filesystem.h"  // for exists, remove, path
+#include "filesystem.h"  // for exists, path
 
 namespace {
 void drawPage(GtkPrintOperation* /*operation*/, GtkPrintContext* context, int pageNr, Document* doc) {
     cairo_t* cr = gtk_print_context_get_cairo_context(context);
 
+    std::shared_lock lock(*doc);
     PageRef page = doc->getPage(static_cast<size_t>(pageNr));
     if (!page) {
         return;
@@ -42,7 +44,7 @@ void drawPage(GtkPrintOperation* /*operation*/, GtkPrintContext* context, int pa
     }
 
     // For better quality printing, we use a dedicated pdf-renderer in this case
-    if (page->getBackgroundType().isPdfPage()) {
+    if (page->isLayerVisible(0) && page->getBackgroundType().isPdfPage()) {
         XojPdfPageSPtr popplerPage = doc->getPdfPage(page->getPdfPageNr());
         if (popplerPage) {
             popplerPage->renderForPrinting(cr);
@@ -58,6 +60,7 @@ void drawPage(GtkPrintOperation* /*operation*/, GtkPrintContext* context, int pa
 
 void requestPageSetup(GtkPrintOperation* /*op*/, GtkPrintContext* /*ctx*/, int pageNr, GtkPageSetup* setup,
                       Document* doc) {
+    std::shared_lock lock(*doc);
     PageRef page = doc->getPage(static_cast<size_t>(pageNr));  // Can't be negative
     if (!page) {
         return;
@@ -87,14 +90,13 @@ inline void handlePrintError(GError*& error, const char* message) {
 }  // namespace
 
 // Todo: maybe loop over this twice,
-void PrintHandler::print(Document* doc, size_t currentPage, GtkWindow* parent) {
+bool PrintHandler::print(Document* doc, size_t currentPage, GtkWindow* parent) {
     GtkPrintSettings* settings{};
     auto filepath = Util::getConfigFile(PRINT_CONFIG_FILE);
     if (fs::exists(filepath)) {
         GError* error{};
         settings = gtk_print_settings_new_from_file(char_cast(filepath.u8string().c_str()), &error);
         handlePrintError(error, "Loading print settings failed with: %s");
-        fs::remove(filepath);
     }
     if (settings == nullptr) {
         settings = gtk_print_settings_new();
@@ -125,4 +127,5 @@ void PrintHandler::print(Document* doc, size_t currentPage, GtkWindow* parent) {
     }
 
     g_object_unref(op);
+    return res != GTK_PRINT_OPERATION_RESULT_ERROR;
 }

@@ -52,7 +52,27 @@ auto Plugin::getPluginFromLua(lua_State* lua) -> Plugin* {
         return data;
     }
 
+    lua_pop(lua, 1);
     return nullptr;
+}
+
+static std::string popLuaErrorMessage(lua_State* lua) {
+    // Convert error objects inside lua_pcall so a throwing __tostring metamethod cannot panic.
+    auto toStringFn = [](lua_State* state) -> int {
+        luaL_tolstring(state, 1, nullptr);
+        return 1;
+    };
+    lua_pushcfunction(lua, +toStringFn);
+    lua_insert(lua, -2);
+    if (lua_pcall(lua, 1, 1, 0) == LUA_OK) {
+        size_t len = 0;
+        const char* errMsg = lua_tolstring(lua, -1, &len);
+        std::string msg(errMsg, len);
+        lua_pop(lua, 1);
+        return msg;
+    }
+    lua_pop(lua, 1);
+    return "(non-string error)";
 }
 
 void Plugin::registerToolbar() {
@@ -63,7 +83,9 @@ void Plugin::registerToolbar() {
     inInitUi = true;
 
     lua_getglobal(lua.get(), "initUi");
-    if (lua_isfunction(lua.get(), -1) == 1) {
+    const bool hasInitUi = lua_isfunction(lua.get(), -1) == 1;
+    lua_pop(lua.get(), 1);
+    if (hasInitUi) {
         if (callFunction("initUi")) {
             g_message("Plugin \"%s\" UI initialized", name.c_str());
         } else {
@@ -135,12 +157,12 @@ size_t Plugin::populateMenuSection(GtkApplicationWindow* win, size_t startId) {
         std::string segment = sep == std::string::npos ? parentPath : parentPath.substr(sep + 1);
 
         GMenu* parentMenu = self(self, parentPrefix);
-        GMenu* submenu = g_menu_new();
-        xoj::util::GObjectSPtr<GMenuItem> item(g_menu_item_new_submenu(segment.c_str(), G_MENU_MODEL(submenu)),
+        xoj::util::GObjectSPtr<GMenu> submenu(g_menu_new(), xoj::util::adopt);
+        xoj::util::GObjectSPtr<GMenuItem> item(g_menu_item_new_submenu(segment.c_str(), G_MENU_MODEL(submenu.get())),
                                                xoj::util::adopt);
         g_menu_append_item(parentMenu, item.get());
-        submenuMap[parentPath] = submenu;
-        return submenu;
+        submenuMap[parentPath] = submenu.get();
+        return submenu.get();
     };
 
     for (auto& m: menuEntries) {
@@ -260,7 +282,8 @@ void Plugin::addPluginToLuaPath() {
     lua_getfield(lua.get(), -1, "path");
 
     // grab path string from top of stack
-    std::string luaPath = lua_tostring(lua.get(), -1);
+    const char* pathStr = lua_tostring(lua.get(), -1);
+    std::string luaPath = pathStr ? pathStr : "";
 
     // prepend the path of the current plugin
     auto curPath = this->path / "?.lua";
@@ -306,11 +329,12 @@ void Plugin::loadScript() {
     auto luafile = path / mainfile;
     int status = luaL_loadfile(lua.get(), luafile.string().c_str());
     if (status != LUA_OK) {
-        const char* errMsg = lua_tostring(lua.get(), -1);
+        std::string errMsg = popLuaErrorMessage(lua.get());
         XojMsgBox::showPluginMessage(name, errMsg, true);
 
         // Error out if file can't be read
-        g_warning("Could not load plugin Lua file. Error: \"%s\", error code: %d (syntax error: %s)", errMsg, status, status == LUA_ERRSYNTAX ? "true" : "false");
+        g_warning("Could not load plugin Lua file. Error: \"%s\", error code: %d (syntax error: %s)", errMsg.c_str(),
+                  status, status == LUA_ERRSYNTAX ? "true" : "false");
         this->valid = false;
         return;
     }
@@ -325,11 +349,11 @@ void Plugin::loadScript() {
 
     // Run the loaded Lua script
     if (lua_pcall(lua.get(), 0, 0, 0) != LUA_OK) {
-        const char* errMsg = lua_tostring(lua.get(), -1);
+        std::string errMsg = popLuaErrorMessage(lua.get());
         XojMsgBox::showPluginMessage(name, errMsg, true);
 
         g_warning("Could not run plugin Lua file: \"%s\", error: \"%s\"", char_cast(luafile.u8string().c_str()),
-                  errMsg);
+                  errMsg.c_str());
         this->valid = false;
         return;
     }
@@ -347,10 +371,10 @@ auto Plugin::callFunction(const std::string& fnc, ptrdiff_t mode) -> bool {
 
     // Run the function
     if (lua_pcall(lua.get(), numArgs, 0, 0)) {
-        const char* errMsg = lua_tostring(lua.get(), -1);
+        std::string errMsg = popLuaErrorMessage(lua.get());
         XojMsgBox::showPluginMessage(name, errMsg, true);
 
-        g_warning("Error in Plugin: \"%s\", error: \"%s\"", name.c_str(), errMsg);
+        g_warning("Error in Plugin: \"%s\", error: \"%s\"", name.c_str(), errMsg.c_str());
         return false;
     }
 
@@ -364,10 +388,10 @@ auto Plugin::callFunction(const std::string& fnc, const char* s) -> bool {
 
     // Run the function
     if (lua_pcall(lua.get(), 1, 0, 0)) {
-        const char* errMsg = lua_tostring(lua.get(), -1);
+        std::string errMsg = popLuaErrorMessage(lua.get());
         XojMsgBox::showPluginMessage(name, errMsg, true);
 
-        g_warning("Error in Plugin: \"%s\", error: \"%s\"", name.c_str(), errMsg);
+        g_warning("Error in Plugin: \"%s\", error: \"%s\"", name.c_str(), errMsg.c_str());
         return false;
     }
 

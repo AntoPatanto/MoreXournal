@@ -16,7 +16,9 @@
 #include "util/XojMsgBox.h"   // for XojMsgBox
 #include "util/i18n.h"        // for _, FS, _F
 
-static constexpr size_t UNDO_STACK_MAX_SIZE = 128;
+// One slot always stays free, so this keeps 1000 actions. A small limit is too few for handwriting, where every stroke
+// is an action.
+static constexpr size_t UNDO_STACK_MAX_SIZE = 1001;
 
 template <typename PtrType>
 inline void printAction(PtrType& action, size_t n = 666) {
@@ -67,10 +69,7 @@ void UndoRedoHandler::printContents() {
         for (auto it = stack.head; it != stack.end; it = stack.next(it)) {
             printAction(*it, ++n);
         }
-        g_message("savedUndo");
-        if (this->savedUndo) {
-            printAction(this->savedUndo);
-        }
+        g_message("savedState: %" PRIu64, this->savedState);
     }
 }
 
@@ -87,8 +86,11 @@ void UndoRedoHandler::clearContents() {
 
     stack = UndoStack();
 
-    this->savedUndo = nullptr;
-    this->autosavedUndo = nullptr;
+    this->savedState = 0;
+    this->autosavedState = 0;
+    this->oldestState = 0;
+    this->neverSaved = false;
+    this->neverAutosaved = false;
 
     printContents();
 }
@@ -180,6 +182,7 @@ void UndoRedoHandler::addUndoAction(UndoActionPtr action) {
         g_message("addUndoAction()::Delete UndoAction: %p / %s", stack.head->get(),
                   (*stack.head)->getClassName().c_str());
 #endif  // UNDO_TRACE
+        this->oldestState = (*stack.head)->getId();
         stack.head->reset();
     }
 
@@ -226,21 +229,28 @@ void UndoRedoHandler::fireUpdateUndoRedoButtons(const std::vector<PageRef>& page
 
 void UndoRedoHandler::addUndoRedoListener(UndoRedoListener* listener) { this->listener.emplace_back(listener); }
 
-auto UndoRedoHandler::isChanged() -> bool {
-    if (!canUndo()) {
-        return this->savedUndo;
-    }
-
-    return this->savedUndo != stack.prev(stack.head)->get();
+auto UndoRedoHandler::currentState() -> uint64_t {
+    return canUndo() ? (*stack.prev(stack.head))->getId() : this->oldestState;
 }
+
+auto UndoRedoHandler::isChanged() -> bool { return this->neverSaved || this->savedState != currentState(); }
 
 auto UndoRedoHandler::isChangedAutosave() -> bool {
-    if (!canUndo()) {
-        return this->autosavedUndo;
-    }
-    return this->autosavedUndo != stack.prev(stack.head)->get();
+    return this->neverAutosaved || this->autosavedState != currentState();
 }
 
-void UndoRedoHandler::documentAutosaved() { this->autosavedUndo = stack.prev(stack.head)->get(); }
+void UndoRedoHandler::documentAutosaved(uint64_t state) {
+    this->autosavedState = state;
+    this->neverAutosaved = false;
+}
 
-void UndoRedoHandler::documentSaved() { this->savedUndo = stack.prev(stack.head)->get(); }
+void UndoRedoHandler::documentSaved(uint64_t state) {
+    this->savedState = state;
+    this->neverSaved = false;
+}
+
+void UndoRedoHandler::documentRecovered() {
+    this->neverSaved = true;
+    this->neverAutosaved = true;
+    fireUpdateUndoRedoButtons({});
+}

@@ -56,6 +56,17 @@ inline double contrastRatioRgba(Color swatch, const GdkRGBA& surface) {
 /// True when a colour swatch has < 3:1 contrast against the surface behind it and needs a 1 px ring
 inline bool needsContrastRing(Color swatch, Color surface) { return contrastRatio(swatch, surface) < 3.0; }
 
+/// True when the GTK theme behind `ctx` draws light text on a dark background
+inline bool hasDarkThemeColors(GtkStyleContext* ctx) {
+    GdkRGBA bg{};
+    GdkRGBA fg{};
+    if (!gtk_style_context_lookup_color(ctx, "theme_bg_color", &bg) ||
+        !gtk_style_context_lookup_color(ctx, "theme_fg_color", &fg)) {
+        return false;
+    }
+    return detail::relativeLuminance(bg.red, bg.green, bg.blue) < detail::relativeLuminance(fg.red, fg.green, fg.blue);
+}
+
 /// Classifies a GDK event using its source device (the master device always reports MOUSE)
 inline PointerKind classifyEvent(const GdkEvent* ev) {
     if (!ev) {

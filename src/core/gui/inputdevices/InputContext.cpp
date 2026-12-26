@@ -124,7 +124,11 @@ void InputContext::connect(GtkWidget* pWidget, bool connectKeyboardHandler,
             g_signal_connect(pWidget, "grab-notify", G_CALLBACK(+[](GtkWidget*, gboolean wasGrabbed, gpointer self) {
                                  if (!wasGrabbed) {
                                      g_debug("Widget shadowed by a grab: resetting the touch input state");
-                                     static_cast<InputContext*>(self)->touchHandler->resetTouchState();
+                                     auto* ctx = static_cast<InputContext*>(self);
+                                     if (ctx->touchDrawingHandler) {
+                                         ctx->touchDrawingHandler->resetTouchState();
+                                     }
+                                     ctx->touchHandler->resetTouchState();
                                  }
                              }),
                              this);
@@ -337,6 +341,11 @@ auto InputContext::isBlocked(InputContext::DeviceType deviceType) -> bool {
                    (this->touchDrawingHandler && this->touchDrawingHandler->isBlocked());
     }
     return false;
+}
+
+auto InputContext::isInputRunning() const -> bool {
+    return this->stylusHandler->isInputRunning() || this->mouseHandler->isInputRunning() ||
+           (this->touchDrawingHandler && this->touchDrawingHandler->isInputRunning());
 }
 
 void InputContext::printDebug(GdkEvent* event) {

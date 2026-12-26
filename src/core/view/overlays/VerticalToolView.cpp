@@ -58,6 +58,10 @@ bool VerticalToolView::isViewOf(const OverlayBase* overlay) const { return overl
 
 void VerticalToolView::on(VerticalToolView::SetVerticalShiftRequest, double shift) {
     Range rg = this->parent->getVisiblePart();
+    if (rg.empty()) {
+        this->lastShift = shift;
+        return;
+    }
     auto side = this->toolHandler->getSide();
 
     // Padding for taking into account the drawing aid line width

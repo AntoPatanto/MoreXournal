@@ -19,12 +19,6 @@ public:
     CircularBuffer(size_t length): std::vector<T>(length > 1 ? length : 1), length(length > 1 ? length : 1) {}
     ~CircularBuffer() = default;
     T front() { return (*this)[head]; }
-    T back() {
-        if (head == 0) {
-            return (*this)[length - 1];
-        }
-        return (*this)[head - 1];
-    }
     void push_front(const T& ev) {
         head++;
         head %= length;

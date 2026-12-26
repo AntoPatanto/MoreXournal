@@ -1,7 +1,9 @@
 #include "MainWindow.h"
 
 #include <algorithm>  // for find_if
+#include <optional>   // for nullopt
 #include <regex>
+#include <utility>  // for exchange
 
 #include <gdk-pixbuf/gdk-pixbuf.h>  // for gdk_pixbuf_new_fr...
 #include <gdk/gdk.h>                // for gdk_screen_get_de...
@@ -15,6 +17,7 @@
 #include "control/actions/ActionDatabase.h"                // for ActionDatabase
 #include "control/jobs/XournalScheduler.h"                 // for XournalScheduler
 #include "control/layer/LayerController.h"                 // for LayerController
+#include "control/mcp/McpProof.h"                          // for probeMoreXournalOnPort, ServerProof
 #include "control/settings/Settings.h"                     // for Settings
 #include "control/settings/SettingsEnums.h"                // for SCROLLBAR_HIDE_HO...
 #include "control/zoom/ZoomControl.h"                      // for ZoomControl
@@ -23,6 +26,7 @@
 #include "gui/FloatingTools.h"                             // for FloatingTools
 #include "gui/GladeGui.h"                                  // for GladeGui
 #include "gui/PdfFloatingToolbox.h"                        // for PdfFloatingToolbox
+#include "gui/PointerPressTracker.h"                       // for PointerPressTracker
 #include "gui/SearchBar.h"                                 // for SearchBar
 #include "gui/ShapeToolbox.h"                              // for ShapeToolbox
 #include "gui/TopBar.h"                                    // for TopBar
@@ -131,17 +135,8 @@ MainWindow::MainWindow(GladeSearchpath* gladeSearchPath, Control* control, GtkAp
     g_signal_connect(this->window, "key-release-event", G_CALLBACK(onKeyEvent), this);
 
     // Observe mouse, pen and touchscreen presses anywhere in the window (capture phase, before buttons consume them)
-    pointerGesture.reset(gtk_gesture_multi_press_new(this->window), xoj::util::adopt);
-    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(pointerGesture.get()), 0);
-    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(pointerGesture.get()), GTK_PHASE_CAPTURE);
-    g_signal_connect(pointerGesture.get(), "pressed",
-                     G_CALLBACK(+[](GtkGestureMultiPress* gesture, gint, gdouble, gdouble, gpointer self) {
-                         GdkEventSequence* seq = gtk_gesture_single_get_current_sequence(GTK_GESTURE_SINGLE(gesture));
-                         if (const GdkEvent* ev = gtk_gesture_get_last_event(GTK_GESTURE(gesture), seq)) {
-                             static_cast<MainWindow*>(self)->onPointerInput(ev);
-                         }
-                     }),
-                     this);
+    pressTracker = std::make_unique<PointerPressTracker>(
+            this->window, [this](const GdkEvent* ev) { onPointerInput(ev); }, [this]() { onPressSettled(); });
     g_signal_connect(this->window, "notify::is-active", G_CALLBACK(+[](GObject* w, GParamSpec*, gpointer self) {
                          auto* win = static_cast<MainWindow*>(self);
                          // An open menu of the menu bar grabs the keyboard, which also makes the window inactive
@@ -160,6 +155,8 @@ MainWindow::MainWindow(GladeSearchpath* gladeSearchPath, Control* control, GtkAp
                                  win->altArmed = false;
                                  win->setMenubarTemporarilyVisible(false);
                              }
+                         } else {
+                             win->control->retryMcpPort();
                          }
                      }),
                      this);
@@ -167,7 +164,8 @@ MainWindow::MainWindow(GladeSearchpath* gladeSearchPath, Control* control, GtkAp
             this->window, "window-state-event",
             G_CALLBACK(+[](GtkWidget*, GdkEventWindowState* e, gpointer self) -> gboolean {
                 if (e->changed_mask & GDK_WINDOW_STATE_FULLSCREEN) {
-                    static_cast<MainWindow*>(self)->placeTopBar(e->new_window_state & GDK_WINDOW_STATE_FULLSCREEN);
+                    static_cast<MainWindow*>(self)->onFullscreenChanged(e->new_window_state &
+                                                                        GDK_WINDOW_STATE_FULLSCREEN);
                 }
                 return false;
             }),
@@ -305,13 +303,18 @@ void MainWindow::populate(GladeSearchpath* gladeSearchPath) {
 
     createToolbar();
 
-    setToolbarVisible(control->getSettings()->isToolbarVisible());
+    // Like the sidebar: showToolbar is saved from the view mode active on quit
+    setToolbarVisible(
+            control->getSettings()->getViewModes().at(control->getSettings()->getActiveViewMode()).showToolbar);
     updateTouchMode();
 }
 
 GMenuModel* MainWindow::getMenuModel() const { return menubar->getModel(); }
 
 MainWindow::~MainWindow() {
+    *this->alive = false;
+    hideMcpAddressInUseNotice();
+
     if (this->resizeIdleId != 0) {
         g_source_remove(this->resizeIdleId);
         this->resizeIdleId = 0;
@@ -325,7 +328,7 @@ MainWindow::~MainWindow() {
 
     // First, so that the selection deleted with the view does not update it, and floating listeners detach cleanly
     this->vscrollbarReveal.reset();
-    this->pointerGesture.reset();
+    this->pressTracker.reset();
     this->floatingTools.reset();
     this->shapeToolbox.reset();
 
@@ -404,30 +407,123 @@ void MainWindow::createWindowBox() {
 }
 
 void MainWindow::showMcpAddressInUseNoticeOnce() {
-    if (this->mcpPortNoticeShown || !this->windowBox) {
+    if (!this->windowBox) {
         return;
     }
-    this->mcpPortNoticeShown = true;
+    const Settings* settings = control->getSettings();
+    const int port = settings->getMcpPort();
+    if (this->mcpPortNoticePort == port) {
+        return;
+    }
+    // A different port is now in conflict: replace any earlier notice or in-flight probe
+    hideMcpAddressInUseNotice();
+    this->mcpPortNoticePort = port;
+
+    const uint64_t gen = this->mcpPortProbeGen;
+    this->mcpPortProbeCancellable = g_cancellable_new();
+
+    struct ProbeInput {
+        uint16_t port;
+        std::string token;
+    };
+    struct ProbeCallback {
+        std::shared_ptr<bool> alive;
+        MainWindow* win;
+        uint64_t gen;
+        int port;
+    };
+
+    auto* cbData = new ProbeCallback{this->alive, this, gen, port};
+    GTask* task = g_task_new(
+            nullptr, this->mcpPortProbeCancellable,
+            +[](GObject*, GAsyncResult* result, gpointer userData) {
+                std::unique_ptr<ProbeCallback> d(static_cast<ProbeCallback*>(userData));
+                if (!*d->alive || d->gen != d->win->mcpPortProbeGen || !d->win->windowBox) {
+                    return;
+                }
+                GError* err = nullptr;
+                const gssize raw = g_task_propagate_int(G_TASK(result), &err);
+                if (err) {
+                    g_error_free(err);
+                    return;
+                }
+                g_clear_object(&d->win->mcpPortProbeCancellable);
+                d->win->showMcpAddressInUseNoticeBar(static_cast<xoj::mcp::ServerProof>(raw), d->port);
+            },
+            cbData);
+    g_task_set_task_data(
+            task, new ProbeInput{static_cast<uint16_t>(port), settings->getMcpToken()},
+            +[](gpointer data) { delete static_cast<ProbeInput*>(data); });
+    g_task_run_in_thread(
+            task, +[](GTask* t, gpointer, gpointer taskData, GCancellable* cancellable) {
+                const auto* in = static_cast<const ProbeInput*>(taskData);
+                const auto proof = xoj::mcp::probeMoreXournalOnPort(in->port, in->token, cancellable);
+                g_task_return_int(t, static_cast<gssize>(proof));
+            });
+    g_object_unref(task);
+}
+
+void MainWindow::showMcpAddressInUseNoticeBar(xoj::mcp::ServerProof proof, int port) {
+    dismissMcpAddressInUseNotice();
 
     GtkWidget* bar = gtk_info_bar_new();
     gtk_info_bar_set_message_type(GTK_INFO_BAR(bar), GTK_MESSAGE_INFO);
     gtk_info_bar_set_show_close_button(GTK_INFO_BAR(bar), TRUE);
     gtk_style_context_add_class(gtk_widget_get_style_context(bar), "mx-notice");
 
-    GtkWidget* label = gtk_label_new(_(
-            "AI assistants are connected to another MoreXournal window. They read and edit the document open there."));
+    // Don't call just any program on the port a MoreXournal window: it may be there to collect the access token.
+    // When nothing answers, avoid accusing another program because another MoreXournal window may simply be busy.
+    std::string message;
+    switch (proof) {
+        case xoj::mcp::ServerProof::PROVEN:
+            message = _("AI assistants are connected to another MoreXournal window. They read and edit the document "
+                        "open there.");
+            break;
+        case xoj::mcp::ServerProof::WRONG:
+            message = FS(_F("AI assistants can't reach this window, because another program is using port {1}. If no "
+                            "other MoreXournal window is open, create a new token in Preferences > AI assistants, "
+                            "because that program may have received the current one.") %
+                         port);
+            break;
+        case xoj::mcp::ServerProof::NO_ANSWER:
+            message = FS(_F("AI assistants can't reach this window, because port {1} is already in use and did not "
+                            "answer. Another MoreXournal window may be busy, or you can change the port in "
+                            "Preferences > AI assistants.") %
+                         port);
+            break;
+    }
+    GtkWidget* label = gtk_label_new(message.c_str());
     gtk_label_set_xalign(GTK_LABEL(label), 0.0F);
     gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
     gtk_container_add(GTK_CONTAINER(gtk_info_bar_get_content_area(GTK_INFO_BAR(bar))), label);
 
-    g_signal_connect(bar, "response",
-                     G_CALLBACK(+[](GtkInfoBar* infoBar, gint, gpointer) { gtk_widget_destroy(GTK_WIDGET(infoBar)); }),
-                     nullptr);
+    g_signal_connect(bar, "response", G_CALLBACK(+[](GtkInfoBar*, gint, gpointer self) {
+                         static_cast<MainWindow*>(self)->dismissMcpAddressInUseNotice();
+                     }),
+                     this);
 
     gtk_box_pack_start(GTK_BOX(this->windowBox), bar, FALSE, FALSE, 0);
     // Position directly after inlineBar (0) and menubarRevealer (1), right above mainOverlay
     gtk_box_reorder_child(GTK_BOX(this->windowBox), bar, 2);
     gtk_widget_show_all(bar);
+    this->mcpPortNotice.reset(bar, xoj::util::ref);
+}
+
+void MainWindow::dismissMcpAddressInUseNotice() {
+    if (const auto notice = std::move(this->mcpPortNotice)) {
+        g_signal_handlers_disconnect_by_data(notice.get(), this);
+        gtk_widget_destroy(notice.get());
+    }
+}
+
+void MainWindow::hideMcpAddressInUseNotice() {
+    ++this->mcpPortProbeGen;
+    if (this->mcpPortProbeCancellable) {
+        g_cancellable_cancel(this->mcpPortProbeCancellable);
+        g_clear_object(&this->mcpPortProbeCancellable);
+    }
+    this->mcpPortNoticePort.reset();
+    dismissMcpAddressInUseNotice();
 }
 
 void MainWindow::createTopBar() {
@@ -640,7 +736,24 @@ bool MainWindow::handleMenubarKey(GdkEventKey* event) {
 
 void MainWindow::onPagePressed() {
     altArmed = false;
-    setMenubarTemporarilyVisible(false);
+    if (menubarTemporary && pressTracker->isUnsettled()) {
+        // Hiding the menu bar moves the page, which would bend the stroke that starts with this press
+        menubarHidePending = true;
+    } else {
+        setMenubarTemporarilyVisible(false);
+    }
+}
+
+void MainWindow::onPressSettled() {
+    if (std::exchange(menubarHidePending, false) && menubarTemporary) {
+        // Without the animation, or the page would still be moving when the next stroke starts
+        gtk_revealer_set_transition_type(GTK_REVEALER(menubarRevealer), GTK_REVEALER_TRANSITION_TYPE_NONE);
+        setMenubarTemporarilyVisible(false);
+        gtk_revealer_set_transition_type(GTK_REVEALER(menubarRevealer), GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
+    }
+    if (auto touch = std::exchange(pendingTouchLayout, std::nullopt)) {
+        setTouchLayout(*touch);
+    }
 }
 
 void MainWindow::setMenubarTemporarilyVisible(bool visible) {
@@ -665,6 +778,7 @@ void MainWindow::updateMenubarReveal() {
 
 void MainWindow::updateTouchMode() {
     const TouchMode mode = control->getSettings()->getTouchMode();
+    pendingTouchLayout.reset();
     setTouchLayout(xoj::chrome::resolveTouchLayout(mode, xoj::chrome::PointerKind::Other, this->touchLayout));
 }
 
@@ -689,7 +803,8 @@ void MainWindow::onPointerInput(const GdkEvent* event) {
         }
     }
     const TouchMode mode = control->getSettings()->getTouchMode();
-    setTouchLayout(xoj::chrome::resolveTouchLayout(mode, kind, this->touchLayout));
+    // Not now: the pressed button would move or change size before the release, and a stroke would bend
+    pendingTouchLayout = xoj::chrome::resolveTouchLayout(mode, kind, pendingTouchLayout.value_or(this->touchLayout));
 }
 
 bool MainWindow::isTouchLayout() const { return this->touchLayout; }
@@ -776,7 +891,8 @@ static ThemeProperties getThemeProperties(GtkWidget* w) {
     g_debug("Extracted theme info: Name = %s, rootname = %s, dark = %s", name.get(), props.rootname.c_str(),
             dark ? "true" : "false");
 
-    props.dark = props.darkSuffix || dark;  // Some themes handle their dark variant via this setting
+    // Some themes handle their dark variant via this setting, others are dark without telling it in the name's suffix
+    props.dark = props.darkSuffix || dark || xoj::chrome::hasDarkThemeColors(gtk_widget_get_style_context(w));
 
     return props;
 }
@@ -1219,7 +1335,17 @@ void MainWindow::setMaximized(bool maximized) { this->maximized = maximized; }
 
 auto MainWindow::isMaximized() const -> bool { return this->maximized; }
 
+void MainWindow::onFullscreenChanged(bool fullscreen) {
+    placeTopBar(fullscreen);
+    followingFullscreen = true;
+    control->followFullscreenState(fullscreen);
+    followingFullscreen = false;
+}
+
 auto MainWindow::setFullscreen(bool enabled) const -> void {
+    if (followingFullscreen) {
+        return;
+    }
     if (enabled) {
         gtk_window_fullscreen(GTK_WINDOW(this->getWindow()));
     } else {

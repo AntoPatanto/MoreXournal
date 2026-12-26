@@ -111,4 +111,6 @@ public:
     void blockDevice(DeviceType deviceType);
     void unblockDevice(DeviceType deviceType);
     bool isBlocked(DeviceType deviceType);
+    /// Whether the user is drawing or dragging something with any device
+    bool isInputRunning() const;
 };

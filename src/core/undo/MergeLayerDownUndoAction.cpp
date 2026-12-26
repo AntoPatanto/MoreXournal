@@ -34,12 +34,20 @@ MergeLayerDownUndoAction::MergeLayerDownUndoAction(LayerController* layerControl
     this->page = page;
 }
 
+MergeLayerDownUndoAction::~MergeLayerDownUndoAction() {
+    if (!this->undone) {
+        // The upper layer is empty and no longer in the page
+        delete this->upperLayer;
+    }
+}
+
 auto MergeLayerDownUndoAction::getText() -> std::string { return _("Merge layer down"); }
 
 auto MergeLayerDownUndoAction::undo(Control* control) -> bool {
     layerController->moveElementsFromLayerToFreeLayer(this->page, this->lowerLayer, this->upperLayerElements,
-                                                      this->upperLayer, this->upperLayerID);
+                                                      this->upperLayer, this->upperLayerPos);
     this->page->setSelectedLayerId(this->upperLayerID);
+    layerController->fireRebuildLayerMenu();  // Again, now with the right layer
     this->undone = true;
 
     return true;
@@ -48,6 +56,7 @@ auto MergeLayerDownUndoAction::undo(Control* control) -> bool {
 auto MergeLayerDownUndoAction::redo(Control* control) -> bool {
     layerController->mergeLayers(this->page, this->lowerLayer, this->upperLayer);
     this->page->setSelectedLayerId(this->lowerLayerID);
+    layerController->fireRebuildLayerMenu();  // Again, now with the right layer
     this->undone = false;
 
     return true;

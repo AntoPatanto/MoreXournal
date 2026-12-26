@@ -38,6 +38,8 @@ public:
 
     void block(bool block);
     bool isBlocked() const;
+    /// Whether a stroke or another drag with this device is going on
+    bool isInputRunning() const { return inputRunning; }
     virtual void onBlock();
     virtual void onUnblock();
     bool handle(InputEvent const& event);

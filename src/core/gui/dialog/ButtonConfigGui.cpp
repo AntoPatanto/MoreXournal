@@ -11,7 +11,8 @@
 #include "control/settings/ButtonConfig.h"  // for ButtonConfig
 #include "control/settings/Settings.h"      // for Settings
 #include "gui/Builder.h"
-#include "util/Color.h"  // for GdkRGBA_to_argb, rgb_to_G...
+#include "util/Color.h"              // for GdkRGBA_to_argb, rgb_to_G...
+#include "util/PlaceholderString.h"  // for PlaceholderString
 #include "util/gtk4_helper.h"
 #include "util/i18n.h"  // for _
 
@@ -213,14 +214,23 @@ void ButtonConfigGui::loadSettings() {
     if (withDevice) {
         gtk_combo_box_set_active(GTK_COMBO_BOX(cbDevice), 0);
 
-        int i = 1;
+        bool found = false;
+        int devIdx = 1;
         for (InputDevice const& dev: this->deviceList) {
             if (cfg->device == dev.getName()) {
-                gtk_combo_box_set_active(GTK_COMBO_BOX(cbDevice), i);
+                gtk_combo_box_set_active(GTK_COMBO_BOX(cbDevice), devIdx);
+                found = true;
                 break;
             }
 
-            ++i;
+            ++devIdx;
+        }
+
+        if (!found && !cfg->device.empty()) {
+            this->deviceList.emplace_back(cfg->device, GDK_SOURCE_TOUCHSCREEN);
+            std::string txt = FS(_F("{1} (not connected)") % cfg->device);
+            gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(this->cbDevice), txt.c_str());
+            gtk_combo_box_set_active(GTK_COMBO_BOX(cbDevice), static_cast<gint>(this->deviceList.size()));
         }
 
         gtk_check_button_set_active(GTK_CHECK_BUTTON(cbDisableDrawing), cfg->disableDrawing);
@@ -273,8 +283,9 @@ void ButtonConfigGui::saveSettings() {
     cfg->strokeType = static_cast<StrokeType>(gtk_combo_box_get_active(GTK_COMBO_BOX(this->cbStrokeType)));
 
     if (this->withDevice) {
-        size_t dev = static_cast<size_t>(gtk_combo_box_get_active(GTK_COMBO_BOX(cbDevice)) - 1);
-        cfg->device = (dev < 0 || this->deviceList.size() <= dev) ? "" : this->deviceList[dev].getName();
+        const int dev = gtk_combo_box_get_active(GTK_COMBO_BOX(cbDevice)) - 1;
+        cfg->device =
+                (dev < 0 || static_cast<size_t>(dev) >= this->deviceList.size()) ? "" : this->deviceList[dev].getName();
         cfg->disableDrawing = gtk_check_button_get_active(GTK_CHECK_BUTTON(cbDisableDrawing));
     }
 

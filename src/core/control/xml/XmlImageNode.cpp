@@ -44,7 +44,8 @@ void XmlImageNode::writeOut(OutputStream* out) {
                 },
                 &b64);
     } else {
-        g_error("XmlImageNode::writeOut(); neither an image surface nor image data was set");
+        // Not fatal: the rest of the document has to be saved
+        g_warning("XmlImageNode::writeOut(); neither an image surface nor image data was set");
     }
     b64.finish();
 

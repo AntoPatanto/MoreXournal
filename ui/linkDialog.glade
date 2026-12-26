@@ -197,10 +197,10 @@
                         <property name="active">1</property>
                         <property name="popup-fixed-width">False</property>
                         <items>
-                          <item id="1" translatable="yes">http://</item>
-                          <item id="2" translatable="yes">https://</item>
-                          <item id="3" translatable="yes">mailto:</item>
-                          <item id="4" translatable="yes">file://</item>
+                          <item id="1">http://</item>
+                          <item id="2">https://</item>
+                          <item id="3">mailto:</item>
+                          <item id="4">file://</item>
                           <item id="0" translatable="yes">&lt;custom&gt;</item>
                         </items>
                       </object>

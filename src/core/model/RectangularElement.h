@@ -22,8 +22,8 @@ protected:
 
 public:
     ~RectangularElement() override = default;
-    RectangularElement(const RectangularElement&) = default;
-    RectangularElement& operator=(const RectangularElement&) = default;
+    RectangularElement(const RectangularElement& o);
+    RectangularElement& operator=(const RectangularElement& o);
     RectangularElement(RectangularElement&&) = default;
     RectangularElement& operator=(RectangularElement&&) = default;
 

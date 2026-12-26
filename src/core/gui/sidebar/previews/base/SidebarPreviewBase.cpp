@@ -33,7 +33,7 @@ SidebarPreviewBase::SidebarPreviewBase(Control* control, const char* menuId, con
     Document* doc = this->control->getDocument();
     doc->lock_shared();
     if (doc->getPdfPageCount() != 0) {
-        this->cache = std::make_unique<PdfCache>(doc->getPdfDocument(), control->getSettings());
+        this->cache = std::make_shared<PdfCache>(doc->getPdfDocument(), control->getSettings());
     }
     doc->unlock_shared();
 
@@ -82,7 +82,10 @@ void SidebarPreviewBase::newWidth(double width) {
 
 auto SidebarPreviewBase::getZoom() const -> double { return this->zoom; }
 
-auto SidebarPreviewBase::getCache() -> PdfCache* { return this->cache.get(); }
+auto SidebarPreviewBase::getCache() -> std::shared_ptr<PdfCache> {
+    std::lock_guard lock(this->cacheMutex);
+    return this->cache;
+}
 
 void SidebarPreviewBase::layout() {
     if (enabled) {
@@ -96,14 +99,18 @@ auto SidebarPreviewBase::getWidget() -> GtkWidget* { return this->mainBox.get();
 
 void SidebarPreviewBase::documentChanged(DocumentChangeType type) {
     if (type == DOCUMENT_CHANGE_COMPLETE || type == DOCUMENT_CHANGE_CLEARED) {
-        this->cache.reset();
+        std::shared_ptr<PdfCache> newCache;
 
         Document* doc = control->getDocument();
         doc->lock_shared();
         if (doc->getPdfPageCount() != 0) {
-            this->cache = std::make_unique<PdfCache>(doc->getPdfDocument(), control->getSettings());
+            newCache = std::make_shared<PdfCache>(doc->getPdfDocument(), control->getSettings());
         }
         doc->unlock_shared();
+        {
+            std::lock_guard lock(this->cacheMutex);
+            this->cache.swap(newCache);
+        }
         updatePreviews();
     }
 }

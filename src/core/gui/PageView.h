@@ -81,9 +81,11 @@ public:
      * @brief Simply deletes an overlay and any trace of it on the display (provided the overlay is contained in the
      * given range)
      */
-    void deleteOverlayView(xoj::view::OverlayView* v, const Range& rg) override;
+    void deleteOverlayView(xoj::view::OverlayView* v, Range rg) override;
 
     double getZoom() const override;
+    /// The zoom at which the page is rendered: less than getZoom() if the page is too big for a buffer at that zoom
+    double getBufferZoom() const;
     ZoomControl* getZoomControl() const override;
     Range getVisiblePart() const override;
 
@@ -113,6 +115,11 @@ public:
     /// Finalize the undo action of a running eraser drag: on release, and before undo/redo or a layer/page
     /// operation. If the drag goes on, erasing continues into a new undo action.
     void finalizeErasing();
+
+    /// Put the elements of a running vertical space drag back onto the page, at their new position
+    void finalizeVerticalSpace();
+    /// @return nullptr if there is no such drag
+    const VerticalToolHandler* getVerticalToolHandler() const { return verticalSpace.get(); }
 
     bool searchTextOnPage(const std::string& text, size_t index, size_t* occurrences, XojPdfRectangle* matchRect);
 
@@ -174,6 +181,7 @@ public:  // event handler
     bool onButtonDoublePressEvent(const PositionInputData& pos);
     bool onButtonTriplePressEvent(const PositionInputData& pos);
     bool onMotionNotifyEvent(const PositionInputData& pos);
+    void onPointerOutsidePage();
     void onSequenceCancelEvent(DeviceId id);
     void onTapEvent(const PositionInputData& pos);
 
@@ -202,6 +210,9 @@ public:  // listener
     void elementsChanged(const std::vector<const Element*>& elements, const Range& range) override;
 
 private:
+    /// Draws the page again although its content is the same, e.g. because of the zoom
+    void rerenderBuffer(bool sizeChanged = false);
+
     /**
      * @return true if Shift is held and there is a selection on this page to add to. Elements on another page can't
      *         be added: they are taken from the selection's source layer.

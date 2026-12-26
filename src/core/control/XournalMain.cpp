@@ -36,18 +36,18 @@
 #include "gui/MainWindow.h"                  // for MainWindow
 #include "gui/XournalView.h"                 // for XournalView
 #include "model/Document.h"                  // for Document
-#include "undo/EmergencySaveRestore.h"       // for EmergencySaveRestore
 #include "undo/UndoRedoHandler.h"            // for UndoRedoHandler
 #include "util/GtkUtil.h"                    // for installScrolledWindowLongPressCrashGuard
 #include "util/PathUtil.h"                   // for getConfigFolder, openFil...
 #include "util/PlaceholderString.h"          // for PlaceholderString
-#include "util/StringUtils.h"                // for char_cast
+#include "util/StringUtils.h"                // for char_cast, StringUtils
 #include "util/Util.h"                       // for execInUiThread
 #include "util/VersionInfo.h"                // for getVersionInfo
 #include "util/XojMsgBox.h"                  // for XojMsgBox
 #include "util/i18n.h"                       // for _, FS, _F
 
 #include "Control.h"       // for Control
+#include "CrashHandler.h"  // for claimRecoveryFile, releaseRecoveryFile, RECOVERY_FILE_PREFIX
 #include "ExportHelper.h"  // for exportImg, exportPdf
 #include "config-dev.h"    // for ERRORLOG_DIR
 #include "config-git.h"    // for GIT_BRANCH, GIT_ORIGIN_O...
@@ -125,43 +125,81 @@ auto migrateSettings() -> MigrateResult {
     return {MigrateStatus::NotNeeded, ""};
 }
 
-static void deleteFile(const fs::path& file, GtkWindow* win) {
-    std::error_code error;
-    if (!fs::remove(file, error)) {
+static void deleteRecoveryFile(const fs::path& file, GtkWindow* win) {
+    try {
+        SaveHandler::removeWithAttachments(file);
+    } catch (const fs::filesystem_error& e) {
         std::stringstream msg;
         msg << FS(_F("Failed to delete file: {1}") % file.u8string()) << std::endl;
-        msg << error << std::endl << error.message() << std::endl;
+        msg << e.code() << std::endl << e.code().message() << std::endl;
         msg << FS(_F("Please delete the file manually"));
         XojMsgBox::showErrorToUser(win, msg.str());
     }
 }
 
-void checkForEmergencySave(Control* control) {
-    auto file = Util::getConfigFile("emergencysave.xopp");
-
-    if (!fs::exists(file)) {
+static void askAboutRecoveryFiles(Control* control, std::vector<fs::path> files) {
+    // Some other window may have opened it since
+    while (!files.empty() && !claimRecoveryFile(files.back())) {
+        files.pop_back();
+    }
+    if (files.empty()) {
         return;
     }
 
-    const std::string msg = _("MoreXournal crashed last time. Would you like to restore the last edited file?");
+    std::string msg = _("MoreXournal crashed last time. Would you like to restore the last edited file?");
+    if (files.size() > 1) {
+        msg += "\n\n" +
+               FS(_F("There are {1} recovery files. This is the newest one. If you restore it, the others stay where "
+                     "they are until you open MoreXournal again.") %
+                  files.size());
+    }
     enum { DELETE_FILE = 1, RESTORE_FILE };
-    XojMsgBox::askQuestion(
-            control->getGtkWindow(), _("Recovery file detected"), msg,
-            {{_("Delete file"), DELETE_FILE, "destructive-action"},
-             {_("Restore file"), RESTORE_FILE, "suggested-action"}},
-            [file = std::move(file), ctrl = control](int response) mutable {
-                if (response == DELETE_FILE) {
-                    deleteFile(file, ctrl->getGtkWindow());
-                } else if (response == RESTORE_FILE) {
-                    ctrl->openFileWithoutSavingTheCurrentDocument(file, false, -1, [ctrl, file](bool) {
-                        ctrl->getDocument()->setFilepath("");
+    XojMsgBox::askQuestion(control->getGtkWindow(), _("Recovery file detected"), msg,
+                           {{_("Delete file"), DELETE_FILE, "destructive-action"},
+                            {_("Restore file"), RESTORE_FILE, "suggested-action"}},
+                           [files = std::move(files), ctrl = control](int response) mutable {
+                               const auto file = std::move(files.back());
+                               files.pop_back();
+                               if (response == DELETE_FILE) {
+                                   deleteRecoveryFile(file, ctrl->getGtkWindow());
+                                   askAboutRecoveryFiles(ctrl, std::move(files));
+                               } else if (response == RESTORE_FILE) {
+                                   // Opening it makes its folder the one to save to
+                                   const auto lastSavePath = ctrl->getSettings()->getLastSavePath();
+                                   ctrl->openFileWithoutSavingTheCurrentDocument(
+                                           file, false, -1, [ctrl, file, lastSavePath](bool success) {
+                                               if (success) {
+                                                   ctrl->documentRecovered(file);
+                                                   ctrl->getSettings()->setLastSavePath(lastSavePath);
+                                               } else {
+                                                   releaseRecoveryFile();
+                                               }
+                                           });
+                               } else {
+                                   releaseRecoveryFile();  // Another window may offer it
+                               }
+                           });
+}
 
-                        // Todo Make sure the document is changed + ask for saving
-                        ctrl->getUndoRedoHandler()->addUndoAction(std::make_unique<EmergencySaveRestore>());
-                        deleteFile(file, ctrl->getGtkWindow());
-                    });
-                }
-            });
+}  // namespace
+
+void XournalMain::checkForEmergencySave(Control* control) {
+    std::vector<fs::path> files;
+    std::error_code ec;
+    for (const auto& entry: fs::directory_iterator(Util::getConfigFolder(), ec)) {
+        const auto& path = entry.path();
+        if (StringUtils::startsWith(char_cast(path.filename().u8string()), RECOVERY_FILE_PREFIX) &&
+            path.extension() == ".xopp" && claimRecoveryFile(path)) {
+            files.emplace_back(path);
+        }
+    }
+
+    // The newest one comes last
+    std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) {
+        std::error_code ec;
+        return fs::last_write_time(a, ec) < fs::last_write_time(b, ec);
+    });
+    askAboutRecoveryFiles(control, std::move(files));
 }
 
 namespace {
@@ -187,7 +225,6 @@ auto loadDocumentOrExit(const fs::path& filename, ExportBackgroundType exportBac
         std::exit(-2);  // Return error code for loading failure
     }
 }
-}  // namespace
 
 
 /**
@@ -363,7 +400,7 @@ auto findResourcePath(const fs::path& searchFile) -> fs::path {
 }
 
 auto defaultLatexTemplatePath() -> fs::path {
-    fs::path resourcesDir = findResourcePath("resources/");
+    fs::path resourcesDir = findResourcePath("resources/default_template.tex");
     if (resourcesDir.empty()) {
         resourcesDir = Util::getDataPath() / "resources";
     }
@@ -391,11 +428,13 @@ void initResourcePath(GladeSearchpath* gladePath, const gchar* relativePathAndFi
     std::string msg =
             FS(_F("<span foreground='red' size='x-large'>Missing the needed UI file:\n<b>{1}</b></span>\nCould "
                   "not find them at any location.\n  Not relative\n  Not in the Working Path\n  Not in {2}") %
-               relativePathAndFile % Util::getDataPath().u8string());
+               StringUtils::markup_escape(relativePathAndFile) %
+               StringUtils::markup_escape(char_cast(Util::getDataPath().u8string())));
 
     if (!failIfNotFound) {
         msg += _("\n\nWill now attempt to run without this file.");
-        XojMsgBox::showErrorToUser(nullptr, msg);
+        g_warning("%s", msg.c_str());
+        XojMsgBox::showMarkupMessageToUser(nullptr, msg, "", GTK_MESSAGE_ERROR);
     } else {
         XojMsgBox::showErrorAndQuit(msg, 12);
     }
@@ -476,6 +515,11 @@ void on_startup(GApplication* application, XMPtr app_data) {
         Util::execInUiThread(
                 [=]() { XojMsgBox::showErrorToUser(app_data->control->getGtkWindow(), migrateResult.message); });
     }
+    if (auto loadNotice = app_data->control->getSettings()->consumeLoadFailureNotice()) {
+        Util::execInUiThread([win = app_data->control->getGtkWindow(), msg = std::move(*loadNotice)]() {
+            XojMsgBox::showErrorToUser(win, msg);
+        });
+    }
 
     gtk_application_set_menubar(GTK_APPLICATION(application), app_data->win->getMenuModel());
     // Do we want stuff in gtk_application_set_app_menu?
@@ -525,7 +569,7 @@ void on_startup(GApplication* application, XMPtr app_data) {
                 // This fixes it, see #405
                 Util::execInUiThread([ctrl]() {
                     ctrl->getWindow()->getXournal()->layoutPages();
-                    checkForEmergencySave(ctrl);
+                    XournalMain::checkForEmergencySave(ctrl);
                 });
             });
 }
@@ -594,6 +638,8 @@ auto on_handle_local_options(GApplication*, GVariantDict*, XMPtr app_data) -> gi
 }
 
 void on_shutdown(GApplication*, XMPtr app_data) {
+    // Before the window goes, because the tools use it
+    app_data->control->stopMcpServer();
     app_data->control->saveSettings();
     app_data->win->getXournal()->clearSelection();
     app_data->control->getScheduler()->stop();
@@ -757,6 +803,44 @@ auto createTempMigrationDir(const fs::path& cleanTarget) -> fs::path {
                                std::make_error_code(std::errc::file_exists));
 }
 
+void copyMigratedEntry(const fs::path& src, const fs::path& dst) {
+#ifdef _WIN32
+    // Creating symlinks needs extra privileges on Windows, so links are followed there
+    fs::copy(src, dst, fs::copy_options::recursive);
+#else
+    std::error_code ec;
+    const auto symStatus = fs::symlink_status(src, ec);
+    if (ec) {
+        throw fs::filesystem_error("Failed to inspect migrated entry", src, ec);
+    }
+
+    if (fs::is_symlink(symStatus)) {
+        // Copy content for symlinks to regular files so MoreXournal never modifies Xournal++'s dotfiles;
+        // keep broken links and directory symlinks as links so they do not abort migration or loop.
+        std::error_code targetEc;
+        if (fs::is_regular_file(src, targetEc) && !targetEc) {
+            fs::copy_file(fs::canonical(src), dst);
+        } else {
+            fs::copy_symlink(src, dst);
+        }
+        return;
+    }
+
+    if (fs::is_directory(symStatus)) {
+        // Writable while it is filled, even if the original is not
+        fs::create_directory(dst);
+        fs::permissions(dst, fs::perms::owner_all);
+        for (const auto& child: fs::directory_iterator(src)) {
+            copyMigratedEntry(child.path(), dst / child.path().filename());
+        }
+        fs::permissions(dst, symStatus.permissions());
+        return;
+    }
+
+    fs::copy(src, dst);
+#endif
+}
+
 }  // namespace
 
 void XournalMain::copyMigratedConfigDirectory(const fs::path& sourceDir, const fs::path& targetDir) {
@@ -772,13 +856,7 @@ void XournalMain::copyMigratedConfigDirectory(const fs::path& sourceDir, const f
             if (name == "emergencysave.xopp" || name == ERRORLOG_DIR || name == "errorlogs") {
                 continue;
             }
-#ifdef _WIN32
-            // Creating symlinks needs extra privileges on Windows, so links are followed there
-            fs::copy(entry.path(), tempDir / name, fs::copy_options::recursive);
-#else
-            // Symlinks are copied as links, so a broken one (e.g. in plugins/) does not abort the migration
-            fs::copy(entry.path(), tempDir / name, fs::copy_options::recursive | fs::copy_options::copy_symlinks);
-#endif
+            copyMigratedEntry(entry.path(), tempDir / name);
         }
         fs::rename(tempDir, cleanTarget);
     } catch (...) {

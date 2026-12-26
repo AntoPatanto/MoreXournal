@@ -1,5 +1,8 @@
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
+#include <limits>
 #include <random>
 #include <string>
 #include <tuple>
@@ -14,7 +17,6 @@
 #include "model/TextAlignment.h"
 #include "util/StringUtils.h"
 #include "util/serializing/BinObjectEncoding.h"
-#include "util/serializing/HexObjectEncoding.h"
 #include "util/serializing/ObjectInputStream.h"
 #include "util/serializing/ObjectOutputStream.h"
 #include "util/serializing/Serializable.h"
@@ -530,4 +532,100 @@ TEST(UtilObjectIOStream, testIsNextObject) {
         std::cerr << "InputStreamException testing isNextObject: " << e.what() << std::endl;
         FAIL();
     }
+}
+
+TEST(UtilObjectIOStream, testReadDataRejectsOverflowAndTruncation) {
+    // 1. Overflow in elemCount * width must throw InputStreamException, not bad_alloc/length_error.
+    {
+        ObjectOutputStream outStream(new BinObjectEncoding);
+        auto gstr = outStream.stealData();
+        std::string payload(gstr->str, gstr->len);
+        g_string_free(gstr, true);
+
+        payload.append("_b", 2);
+        const size_t badLen = std::numeric_limits<size_t>::max() / sizeof(double) + 1;
+        const size_t width = sizeof(double);
+        payload.append(reinterpret_cast<const char*>(&badLen), sizeof(badLen));
+        payload.append(reinterpret_cast<const char*>(&width), sizeof(width));
+        const double dummy = 1.0;
+        payload.append(reinterpret_cast<const char*>(&dummy), sizeof(dummy));
+
+        ObjectInputStream stream;
+        ASSERT_TRUE(stream.read(payload.data(), payload.size()));
+        std::vector<double> vec;
+        EXPECT_THROW(stream.readData(vec), InputStreamException);
+    }
+
+    // 2. Truncated block near end of a larger stream must throw InputStreamException.
+    {
+        ObjectOutputStream outStream(new BinObjectEncoding);
+        outStream.writeString(std::string(200, 'x'));
+        auto gstr = outStream.stealData();
+        std::string payload(gstr->str, gstr->len);
+        g_string_free(gstr, true);
+
+        payload.append("_b", 2);
+        const size_t elemCount = 10;
+        const size_t width = sizeof(double);
+        payload.append(reinterpret_cast<const char*>(&elemCount), sizeof(elemCount));
+        payload.append(reinterpret_cast<const char*>(&width), sizeof(width));
+        const double first = 42.0;
+        payload.append(reinterpret_cast<const char*>(&first), sizeof(first));
+
+        ObjectInputStream stream;
+        ASSERT_TRUE(stream.read(payload.data(), payload.size()));
+        EXPECT_EQ(stream.readString(), std::string(200, 'x'));
+        std::vector<double> vec;
+        EXPECT_THROW(stream.readData(vec), InputStreamException);
+    }
+
+    // 3. Zero-length block clears destination vector.
+    {
+        std::string payload = serializeDataVector(std::vector<double>{});
+        ObjectInputStream stream;
+        ASSERT_TRUE(stream.read(payload.data(), payload.size()));
+        std::vector<double> vec{1.0, 2.0};
+        EXPECT_NO_THROW(stream.readData(vec));
+        EXPECT_TRUE(vec.empty());
+    }
+}
+
+TEST(UtilObjectIOStream, testReadManyStrokesIsLinear) {
+    constexpr size_t pointsPerStroke = 60;
+
+    Stroke sample;
+    sample.setWidth(2.0);
+    for (size_t i = 0; i < pointsPerStroke; ++i) {
+        sample.addPoint(Point(static_cast<double>(i), static_cast<double>(i) * 0.5));
+    }
+
+    /// The fastest of a few runs, so that a busy machine does not matter
+    auto measure = [&](size_t strokeCount) {
+        ObjectOutputStream outStream(new BinObjectEncoding);
+        for (size_t i = 0; i < strokeCount; ++i) {
+            sample.serialize(outStream);
+        }
+        auto gstr = outStream.stealData();
+        const std::string payload(gstr->str, gstr->len);
+        g_string_free(gstr, true);
+
+        auto fastest = std::chrono::steady_clock::duration::max();
+        for (int run = 0; run < 5; ++run) {
+            ObjectInputStream stream;
+            EXPECT_TRUE(stream.read(payload.data(), payload.size()));
+            const auto start = std::chrono::steady_clock::now();
+            for (size_t i = 0; i < strokeCount; ++i) {
+                Stroke decoded;
+                decoded.readSerialized(stream);
+                EXPECT_EQ(decoded.getPointCount(), pointsPerStroke);
+            }
+            fastest = std::min(fastest, std::chrono::steady_clock::now() - start);
+        }
+        return std::chrono::duration<double, std::milli>(fastest).count();
+    };
+
+    // 8 times the strokes take about 8 times as long, or 64 times if each one copies the whole data
+    const double few = measure(500);
+    const double many = measure(4000);
+    EXPECT_LT(many, 24 * few) << few << " ms and " << many << " ms";
 }

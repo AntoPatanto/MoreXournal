@@ -10,11 +10,14 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -42,6 +45,7 @@
 #include "model/TextAlignment.h"
 #include "model/XojPage.h"
 #include "util/Color.h"
+#include "util/GzInputStream.h"
 #include "util/OutputStream.h"
 #include "util/PathUtil.h"
 #include "util/StringUtils.h"
@@ -653,22 +657,25 @@ TEST(ControlLoadHandler, testStrokes) {
 }
 
 namespace {
-/// Collects what a SaveHandler writes
-class StringOutputStream: public OutputStream {
-public:
-    void write(const char* data, size_t len) override { str.append(data, len); }
-    void close() override {}
+std::string readGzXml(const fs::path& path) {
+    xoj::util::GzInputStream in(path);
     std::string str;
-};
+    std::array<char, 4096> buffer{};
+    for (int len = 0; (len = in.read(buffer.data(), buffer.size())) > 0;) {
+        str.append(buffer.data(), static_cast<size_t>(len));
+    }
+    return str;
+}
 
 template <class Handler>
 std::string saveToString(const Document& doc) {
     Handler handler;
-    const fs::path target = fs::temp_directory_path() / "xournalpp-test-units-unused.xopp";
+    const fs::path target = makeUniqueTempPath(Util::getTmpDirSubfolder(), ".xopp");
+    DeleteFileUponReturn safeguard{target};
     handler.prepareSave(&doc, target);
-    StringOutputStream out;
-    handler.saveTo(&out, target);
-    return out.str;
+    handler.saveTo(target);
+    EXPECT_EQ(handler.getErrorMessage(), "");
+    return readGzXml(target);
 }
 
 const Stroke* strokeAt(const Layer* layer, size_t index) {
@@ -1284,4 +1291,363 @@ TEST(ControlLoadHandler, testUrlLink_v5) {
                     {0.73051218, 0.32708413, -0.25284672, 0.94499522, {347.95598, 144.02478}});
 
     checkSaveAndReload(doc);
+}
+
+static void writeGzXml(const fs::path& path, std::string_view xml) {
+    GzOutputStream gz(path);
+    gz.write(xml.data(), xml.size());
+    gz.close();
+}
+
+TEST(ControlLoadHandler, testClonedBackgroundImagesLoadAndDeduplicateOnSave) {
+    // Load a note where pages 1 and 2 clone page 0's attached pixmap background (FILES-9).
+    const fs::path srcDir = Util::getTmpDirSubfolder() / "files9_23_clone_bg";
+    std::error_code ec;
+    fs::remove_all(srcDir, ec);
+    fs::create_directories(srcDir);
+
+    const fs::path srcXopp = srcDir / "cloned.xopp";
+    const fs::path srcBgPng = srcDir / "cloned.xopp.bg_1.png";
+    fs::copy_file(GET_TESTFILE(u8"load/pages.xopp.bg_1.png"), srcBgPng, fs::copy_options::overwrite_existing);
+
+    const std::string xml = R"(<?xml version="1.0" standalone="no"?>
+<xournal creator="Xournal++ 1.2.0" fileversion="4">
+<title>Xournal++ document</title>
+<page width="595" height="842">
+<background type="pixmap" domain="attach" filename="bg_1.png"/>
+<layer/>
+</page>
+<page width="595" height="842">
+<background type="pixmap" domain="clone" filename="0"/>
+<layer/>
+</page>
+<page width="595" height="842">
+<background type="pixmap" domain="clone" filename="0"/>
+<layer/>
+</page>
+</xournal>
+)";
+    writeGzXml(srcXopp, xml);
+
+    std::vector<std::string> errors;
+    LoadHandler loader(&errors);
+    auto doc = loader.loadDocument(srcXopp);
+    ASSERT_TRUE(doc);
+    EXPECT_TRUE(errors.empty());
+    ASSERT_EQ(doc->getPageCount(), 3U);
+    for (size_t i = 0; i < 3; ++i) {
+        EXPECT_EQ(doc->getPage(i)->getBackgroundType(), PageType(PageTypeFormat::Image));
+        ASSERT_NE(doc->getPage(i)->getBackgroundImage().getPixbuf(), nullptr);
+    }
+    EXPECT_EQ(doc->getPage(0)->getBackgroundImage().getPixbuf(), doc->getPage(1)->getBackgroundImage().getPixbuf());
+    EXPECT_EQ(doc->getPage(0)->getBackgroundImage().getPixbuf(), doc->getPage(2)->getBackgroundImage().getPixbuf());
+
+    // Saving must emit only one bg_1.png (FILES-23). All pages name it, because many versions cannot read clones.
+    const fs::path outXopp = srcDir / "resaved.xopp";
+    SaveHandler saver;
+    saver.prepareSave(doc.get(), outXopp);
+    saver.saveTo(outXopp);
+    EXPECT_TRUE(saver.getErrorMessage().empty());
+
+    EXPECT_TRUE(fs::exists(srcDir / "resaved.xopp.bg_1.png"));
+    EXPECT_FALSE(fs::exists(srcDir / "resaved.xopp.bg_2.png"));
+    EXPECT_FALSE(fs::exists(srcDir / "resaved.xopp.bg_3.png"));
+    const std::string savedXml = readGzXml(outXopp);
+    EXPECT_EQ(savedXml.find("domain=\"clone\""), std::string::npos);
+    size_t references = 0;
+    for (size_t pos = 0; (pos = savedXml.find("domain=\"attach\" filename=\"bg_1.png\"", pos)) != std::string::npos;
+         ++pos) {
+        ++references;
+    }
+    EXPECT_EQ(references, 3U);
+
+    std::vector<std::string> reloadErrors;
+    auto reloaded = LoadHandler(&reloadErrors).loadDocument(outXopp);
+    ASSERT_TRUE(reloaded);
+    EXPECT_TRUE(reloadErrors.empty());
+    ASSERT_EQ(reloaded->getPageCount(), 3U);
+    EXPECT_NE(reloaded->getPage(0)->getBackgroundImage().getPixbuf(), nullptr);
+    EXPECT_EQ(reloaded->getPage(0)->getBackgroundImage().getPixbuf(),
+              reloaded->getPage(1)->getBackgroundImage().getPixbuf());
+    EXPECT_EQ(reloaded->getPage(0)->getBackgroundImage().getPixbuf(),
+              reloaded->getPage(2)->getBackgroundImage().getPixbuf());
+
+    // Invalid clone index (self-reference on page 0) must log an error without crashing.
+    const fs::path badCloneXopp = srcDir / "bad_clone.xopp";
+    writeGzXml(badCloneXopp, R"(<?xml version="1.0" standalone="no"?>
+<xournal creator="Xournal++ 1.2.0" fileversion="4">
+<page width="595" height="842">
+<background type="pixmap" domain="clone" filename="0"/>
+<layer/>
+</page>
+</xournal>
+)");
+    std::vector<std::string> badErrors;
+    auto badDoc = LoadHandler(&badErrors).loadDocument(badCloneXopp);
+    ASSERT_TRUE(badDoc);
+    EXPECT_FALSE(badErrors.empty());
+
+    fs::remove_all(srcDir, ec);
+}
+
+#ifndef _WIN32
+TEST(ControlLoadHandler, testLegacyRelativePdfThroughSymlinkLoads) {
+    // Reproduces FILES-10: a note saved through a symlinked Documents folder with ../../Downloads/x.pdf.
+    const fs::path root = Util::getTmpDirSubfolder() / "files10_load_symlink";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+
+    const fs::path realDocs = root / "disk2" / "Documents";
+    const fs::path uniDir = realDocs / "uni";
+    const fs::path downloadsDir = root / "home" / "Downloads";
+    const fs::path docsLink = root / "home" / "Documents";
+
+    fs::create_directories(uniDir);
+    fs::create_directories(downloadsDir);
+    fs::create_directory_symlink(realDocs, docsLink);
+
+    const fs::path pdfPath = downloadsDir / "x.pdf";
+    fs::copy_file(GET_TESTFILE(u8"cjk/测试.pdf"), pdfPath, fs::copy_options::overwrite_existing);
+
+    const fs::path notePath = docsLink / "uni" / "note.xopp";
+    writeGzXml(notePath, R"(<?xml version="1.0" standalone="no"?>
+<xournal creator="Xournal++ 1.2.0" fileversion="4">
+<page width="595" height="842">
+<background type="pdf" domain="absolute" filename="../../Downloads/x.pdf" pageno="1"/>
+<layer/>
+</page>
+</xournal>
+)");
+
+    std::vector<std::string> errors;
+    LoadHandler loader(&errors);
+    auto doc = loader.loadDocument(notePath);
+    ASSERT_TRUE(doc);
+    EXPECT_TRUE(errors.empty());
+    EXPECT_TRUE(loader.getMissingPdfFilename().empty());
+    EXPECT_GT(doc->getPdfPageCount(), 0U);
+
+    // Resaving through the symlink must also load when opened via the real canonical path.
+    SaveHandler saver;
+    saver.prepareSave(doc.get(), notePath);
+    saver.saveTo(notePath);
+    EXPECT_TRUE(saver.getErrorMessage().empty());
+
+    LoadHandler canonicalLoader;
+    auto canonicalDoc = canonicalLoader.loadDocument(uniDir / "note.xopp");
+    ASSERT_TRUE(canonicalDoc);
+    EXPECT_TRUE(canonicalLoader.getMissingPdfFilename().empty());
+    EXPECT_GT(canonicalDoc->getPdfPageCount(), 0U);
+
+    fs::remove_all(root, ec);
+}
+#endif
+
+TEST(ControlLoadHandler, testTextThatXmlForbidsDoesNotStopSaving) {
+    const fs::path tmp = makeUniqueTempPath(Util::getTmpDirSubfolder(), "_utf8.xopp");
+    DeleteFileUponReturn safeguard{tmp};
+
+    DocumentHandler handler;
+    Document doc(&handler);
+    auto page = std::make_shared<XojPage>(595, 842);
+    const std::vector<std::string> contents = {"perch\xe9 no",
+                                               std::string("nu\0ll", 5),
+                                               "a\x01\x0b\x1f"
+                                               "b\tc\nd",
+                                               "non\xEF\xBF\xBE\xEF\xBF\xBF"
+                                               "character",
+                                               "\x02",
+                                               "perché 测试 & <b>"};
+    for (const auto& content: contents) {
+        auto text = std::make_unique<Text>();
+        text->setText(content);
+        page->getSelectedLayer()->addElement(std::move(text));
+    }
+    page->getSelectedLayer()->setName("layer \xe9\x01");
+    page->setBackgroundName("background \xe9\x01");
+    doc.addPage(page);
+
+    SaveHandler saver;
+    saver.prepareSave(&doc, tmp);
+    saver.saveTo(tmp);
+    EXPECT_EQ(saver.getErrorMessage(), "");
+
+    std::vector<std::string> errors;
+    auto loaded = LoadHandler(&errors).loadDocument(tmp);
+    ASSERT_TRUE(loaded);
+    EXPECT_EQ(errors, std::vector<std::string>{});
+    ConstPageRef loadedPage = loaded->getPage(0);
+    EXPECT_EQ(loadedPage->getBackgroundName(), "background \uFFFD");
+    const Layer* layer = loadedPage->getLayersView().front();
+    EXPECT_EQ(layer->getName(), "layer \uFFFD");
+    std::vector<std::string> texts;
+    for (const Element* e: layer->getElementsView()) {
+        texts.push_back(dynamic_cast<const Text&>(*e).getText());
+    }
+    EXPECT_EQ(texts, (std::vector<std::string>{"perch\uFFFD no", "nu\uFFFDll", "ab\tc\nd", "noncharacter", "",
+                                               "perché 测试 & <b>"}));
+
+    // The empty text that is left must not harm either
+    saver.prepareSave(loaded.get(), tmp);
+    saver.saveTo(tmp);
+    EXPECT_EQ(saver.getErrorMessage(), "");
+    EXPECT_TRUE(LoadHandler{}.loadDocument(tmp));
+}
+
+#if defined(__linux__)
+TEST(ControlLoadHandler, testNonUtf8PdfFilenameRoundTrip) {
+    if (const char** charsets = nullptr; !g_get_filename_charsets(&charsets)) {
+        GTEST_SKIP() << "The CI sets G_FILENAME_ENCODING to a charset that does not have this name";
+    }
+    const fs::path dir = Util::getTmpDirSubfolder() / "files11_non_utf8";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+
+    const fs::path pdfPath = dir / fs::path("perch\xe9.pdf");
+    fs::copy_file(GET_TESTFILE(u8"cjk/测试.pdf"), pdfPath, fs::copy_options::overwrite_existing);
+
+    DocumentHandler handler;
+    Document doc(&handler);
+    ASSERT_TRUE(doc.readPdf(pdfPath, true, false));
+    doc.setPathStorageMode(Util::PathStorageMode::AS_RELATIVE_PATH);
+
+    const fs::path notePath = dir / "note.xopp";
+    SaveHandler saver;
+    saver.prepareSave(&doc, notePath);
+    saver.saveTo(notePath);
+    ASSERT_TRUE(saver.getErrorMessage().empty()) << saver.getErrorMessage();
+
+    std::vector<std::string> errors;
+    LoadHandler loader(&errors);
+    auto reloaded = loader.loadDocument(notePath);
+    ASSERT_TRUE(reloaded);
+    EXPECT_TRUE(errors.empty());
+    EXPECT_TRUE(loader.getMissingPdfFilename().empty());
+    EXPECT_GT(reloaded->getPdfPageCount(), 0U);
+    EXPECT_TRUE(fs::equivalent(reloaded->getPdfFilepath(), pdfPath));
+
+    fs::remove_all(dir, ec);
+}
+#endif
+
+TEST(ControlLoadHandler, testGzipNoteWithZipTagsDoesNotCrash) {
+    // Reproduces FILES-18: gzip note containing zip-only <audio> and <attachment> tags.
+    const fs::path tmp = makeUniqueTempPath(Util::getTmpDirSubfolder(), "_gz_zip_tags.xopp");
+    DeleteFileUponReturn safeguard{tmp};
+
+    writeGzXml(tmp, R"(<?xml version="1.0" standalone="no"?>
+<xournal creator="Xournal++ 1.2.0" fileversion="4">
+<audio fn="x.mp3"/>
+<page width="595" height="842">
+<background type="solid" color="#ffffffff" style="plain"/>
+<layer>
+<image left="0" top="0" right="10" bottom="10"><attachment path="x.png"/></image>
+</layer>
+</page>
+</xournal>
+)");
+
+    std::vector<std::string> errors;
+    LoadHandler loader(&errors);
+    auto doc = loader.loadDocument(tmp);
+    ASSERT_TRUE(doc);
+    EXPECT_EQ(doc->getPageCount(), 1U);
+    EXPECT_GE(errors.size(), 2U);
+}
+
+TEST(ControlLoadHandler, testZipAttachmentShorterThanItSays) {
+    // The index of the archive claims 3 GB, but the attachment ends after a few kB
+    for (const auto& [source, attachment]:
+         {std::pair{GET_TESTFILE(u8"packaged_xopp/pdfBackground/new.xopp"), "attachments/bg.pdf"},
+          std::pair{GET_TESTFILE(u8"packaged_xopp/audioAttachment/new.xopp"), "attachments/test.ogg"}}) {
+        std::ifstream in(fs::path(source), std::ios::binary);
+        std::string data(std::istreambuf_iterator<char>(in), {});
+        constexpr size_t NAME = 46;  // offsets in an entry of the index
+        constexpr size_t UNCOMPRESSED_SIZE = 24;
+        const auto entry = data.rfind(attachment) - NAME;
+        ASSERT_EQ(data.substr(entry, 4), "PK\x01\x02");
+        data.replace(entry + UNCOMPRESSED_SIZE, 4, std::string("\x00\x00\x00\xC0", 4));
+
+        const fs::path tmp = makeUniqueTempPath(Util::getTmpDirSubfolder(), "_short_attachment.xopp");
+        DeleteFileUponReturn safeguard{tmp};
+        std::ofstream(tmp, std::ios::binary) << data;
+
+        std::vector<std::string> errors;
+        auto doc = LoadHandler(&errors).loadDocument(tmp);
+        ASSERT_TRUE(doc);
+        EXPECT_GE(doc->getPageCount(), 1U);
+        ASSERT_FALSE(errors.empty());
+        EXPECT_NE(errors[0].find(attachment), std::string::npos) << errors[0];
+    }
+}
+
+TEST(ControlLoadHandler, testUnreadablePdfPreservesPath) {
+    // Reproduces FILES-22: an existing but unreadable PDF must keep its path in the document.
+    const fs::path dir = Util::getTmpDirSubfolder() / "files22_unreadable_pdf";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+
+    const fs::path badPdf = dir / "broken.pdf";
+    {
+        std::ofstream out(badPdf, std::ios::binary);
+        out << "not a valid pdf file";
+    }
+
+    const fs::path notePath = dir / "note.xopp";
+    writeGzXml(notePath, R"(<?xml version="1.0" standalone="no"?>
+<xournal creator="Xournal++ 1.2.0" fileversion="4">
+<page width="595" height="842">
+<background type="pdf" domain="absolute" filename="broken.pdf" pageno="1"/>
+<layer/>
+</page>
+</xournal>
+)");
+
+    std::vector<std::string> errors;
+    LoadHandler loader(&errors);
+    auto doc = loader.loadDocument(notePath);
+    ASSERT_TRUE(doc);
+    EXPECT_FALSE(errors.empty());
+    EXPECT_EQ(doc->getPdfFilepath(), badPdf);
+    EXPECT_FALSE(doc->isAttachPdf());
+
+    const fs::path savedPath = dir / "resaved.xopp";
+    SaveHandler saver;
+    saver.prepareSave(doc.get(), savedPath);
+    saver.saveTo(savedPath);
+    EXPECT_TRUE(saver.getErrorMessage().empty());
+
+    std::vector<std::string> reloadErrors;
+    LoadHandler reloader(&reloadErrors);
+    auto reloaded = reloader.loadDocument(savedPath);
+    ASSERT_TRUE(reloaded);
+    EXPECT_EQ(reloaded->getPdfFilepath(), badPdf);
+
+    fs::remove_all(dir, ec);
+}
+
+TEST(ControlLoadHandler, testDeeplyNestedUnknownTagsRejected) {
+    // Reproduces FILES-25: thousands of nested unknown tags must be rejected quickly.
+    const fs::path tmp = makeUniqueTempPath(Util::getTmpDirSubfolder(), "_deep_nest.xopp");
+    DeleteFileUponReturn safeguard{tmp};
+
+    constexpr size_t depth = 10000;
+    std::string xml = "<?xml version=\"1.0\" standalone=\"no\"?>\n<xournal creator=\"test\" fileversion=\"4\">";
+    xml.reserve(xml.size() + depth * 7 + 16);
+    for (size_t i = 0; i < depth; ++i) {
+        xml += "<a>";
+    }
+    for (size_t i = 0; i < depth; ++i) {
+        xml += "</a>";
+    }
+    xml += "</xournal>\n";
+
+    writeGzXml(tmp, xml);
+
+    std::vector<std::string> errors;
+    LoadHandler loader(&errors);
+    EXPECT_THROW(loader.loadDocument(tmp), std::runtime_error);
+    EXPECT_FALSE(errors.empty());
 }

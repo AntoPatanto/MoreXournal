@@ -160,6 +160,11 @@ protected:
     double filterPressure(PositionInputData const& pos, XojPageView* page);
 
     /**
+     * @brief Return sequenceStartPage if its XojPageView still exists in the view, otherwise clear and return nullptr.
+     */
+    XojPageView* getValidSequenceStartPage();
+
+    /**
      * @brief Detects whether the current input event is to be used as a selection
      * rather than drawing
      */

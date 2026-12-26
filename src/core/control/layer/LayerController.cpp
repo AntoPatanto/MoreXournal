@@ -7,6 +7,7 @@
 
 #include "control/Control.h"                 // for Control
 #include "control/actions/ActionDatabase.h"  // for ActionDatabase
+#include "control/tools/EditSelection.h"     // for EditSelection
 #include "gui/MainWindow.h"                  // for MainWindow
 #include "gui/XournalView.h"                 // for XournalView
 #include "model/Document.h"                  // for Document
@@ -31,10 +32,13 @@ void LayerController::documentChanged(DocumentChangeType type) {
 }
 
 void LayerController::pageSelected(size_t page) {
-    if (selectedPage == page) {
+    // Inserting or deleting pages may put another page at the same index
+    PageRef pageRef = control->getDocument()->getPage(page);
+    if (selectedPage == page && selectedPageRef.lock() == pageRef) {
         return;
     }
     selectedPage = page;
+    selectedPageRef = pageRef;
 
     fireRebuildLayerMenu();
 }
@@ -124,13 +128,31 @@ void LayerController::updateActions() {
     actionDB->enableAction(Action::LAYER_MERGE_DOWN, layer > 1);
     actionDB->enableAction(Action::LAYER_MOVE_UP, layer < maxLayer);
     actionDB->enableAction(Action::LAYER_MOVE_DOWN, layer > 1);
-    actionDB->enableAction(Action::MOVE_SELECTION_LAYER_UP, layer < maxLayer);
-    actionDB->enableAction(Action::MOVE_SELECTION_LAYER_DOWN, layer > 1);
     actionDB->enableAction(Action::LAYER_GOTO_NEXT, layer < maxLayer);
     actionDB->enableAction(Action::LAYER_GOTO_PREVIOUS, layer > 0);
     actionDB->enableAction(Action::LAYER_GOTO_TOP, layer < maxLayer);
 
     actionDB->setActionState(Action::LAYER_ACTIVE, layer);
+
+    updateSelectionActions();
+}
+
+void LayerController::updateSelectionActions() {
+    bool up = getCurrentLayerId() < getLayerCount();
+    bool down = getCurrentLayerId() > 1;
+
+    const auto* win = control->getWindow();
+    const auto* xournal = win ? win->getXournal() : nullptr;
+    if (const auto* selection = xournal ? xournal->getSelection() : nullptr; selection) {
+        // The selection can be on another page than the current one
+        const auto index = selection->getSourceLayerIndex();
+        up = index != npos && index + 1 < selection->getSourcePage()->getLayerCount();
+        down = index != npos && index > 0;
+    }
+
+    auto* actionDB = control->getActionDatabase();
+    actionDB->enableAction(Action::MOVE_SELECTION_LAYER_UP, up);
+    actionDB->enableAction(Action::MOVE_SELECTION_LAYER_DOWN, down);
 }
 
 void LayerController::fireRebuildLayerMenu() {
@@ -184,8 +206,9 @@ void LayerController::addNewLayer(bool belowCurrentLayer) {
     }
 
     auto* l = new Layer();
-    xoj_assert(p->getSelectedLayerId() > 0);
-    auto layerPos = belowCurrentLayer ? p->getSelectedLayerId() - 1 : p->getSelectedLayerId();
+    // The id is 0 for the background: nothing goes below it, so the new layer becomes the lowest one
+    const auto currentId = p->getSelectedLayerId();
+    const auto layerPos = belowCurrentLayer && currentId > 0 ? currentId - 1 : currentId;
     p->insertLayer(l, layerPos);
     lock.unlock();
 
@@ -211,7 +234,10 @@ void LayerController::deleteCurrentLayer() {
     }
     Layer* l = p->getSelectedLayer();
 
+    const bool onlyLayer = p->getLayerCount() == 1;
     p->removeLayer(l);
+    // A page always has a layer: removing the only one creates an empty one
+    Layer* replacement = onlyLayer ? p->getSelectedLayer() : nullptr;
     lock.unlock();
 
     MainWindow* win = control->getWindow();
@@ -219,7 +245,8 @@ void LayerController::deleteCurrentLayer() {
         win->getXournal()->layerChanged(pId);
     }
 
-    control->getUndoRedoHandler()->addUndoAction(std::make_unique<RemoveLayerUndoAction>(this, p, l, lId - 1));
+    control->getUndoRedoHandler()->addUndoAction(
+            std::make_unique<RemoveLayerUndoAction>(this, p, l, lId - 1, replacement));
 
     fireRebuildLayerMenu();
 }
@@ -365,16 +392,17 @@ void LayerController::setLayerVisible(Layer::Index layerId, bool visible) {
  *
  * @param hideShow	Auto hide / show other layers,
  * 					as it was before the advance layer menu
- * @param clearSelection Clear / keep current selection before switching layers.
  */
-void LayerController::switchToLay(Layer::Index layerId, bool hideShow, bool clearSelection) {
-    if (clearSelection) {
-        control->clearSelectionEndText();
-    }
+void LayerController::switchToLay(Layer::Index layerId, bool hideShow) {
+    control->clearSelectionEndText();
 
     auto lock = std::shared_lock(*control->getDocument());
     PageRef p = getCurrentPage();
     if (!p) {
+        return;
+    }
+    if (layerId > p->getLayerCount()) {
+        g_warning("LayerController::switchToLay(): the page has no layer %zu", layerId);
         return;
     }
 
@@ -386,6 +414,16 @@ void LayerController::switchToLay(Layer::Index layerId, bool hideShow, bool clea
         for (Layer::Index i = 1; i <= p->getLayerCount(); i++) { p->setLayerVisible(i, i <= layerId); }
 
         fireLayerVisibilityChanged();
+    }
+}
+
+void LayerController::switchToLayOfPage(const PageRef& page, Layer::Index layerId) {
+    {
+        std::lock_guard lock(*control->getDocument());
+        page->setSelectedLayerId(layerId);
+    }
+    if (page == getCurrentPage()) {
+        fireSelectedLayerChanged();
     }
 }
 

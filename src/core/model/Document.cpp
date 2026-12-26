@@ -69,9 +69,9 @@ auto Document::freeTreeContentEntry(GtkTreeModel* treeModel, GtkTreePath* path, 
 void Document::lock() { this->documentLock.lock(); }
 void Document::unlock() { this->documentLock.unlock(); }
 auto Document::try_lock() -> bool { return this->documentLock.try_lock(); }
-void Document::lock_shared() { this->documentLock.lock_shared(); }
-void Document::unlock_shared() { this->documentLock.unlock_shared(); }
-auto Document::try_lock_shared() -> bool { return this->documentLock.try_lock_shared(); }
+void Document::lock_shared() const { this->documentLock.lock_shared(); }
+void Document::unlock_shared() const { this->documentLock.unlock_shared(); }
+auto Document::try_lock_shared() const -> bool { return this->documentLock.try_lock_shared(); }
 
 void Document::clearDocument(bool destroy) {
     this->preview.reset();
@@ -92,7 +92,10 @@ void Document::clearDocument(bool destroy) {
     freeTreeContentModel();
 
     this->filepath = fs::path{};
+    this->fileStamp.reset();
     this->pdfFilepath = fs::path{};
+    this->pdfFilepathIsTemporary = false;
+    this->pdfCopies.clear();
 }
 
 /**
@@ -102,18 +105,57 @@ auto Document::getPageCount() const -> size_t { return this->pages.size(); }
 
 auto Document::getPdfPageCount() const -> size_t { return pdfDocument.getPageCount(); }
 
-void Document::setFilepath(fs::path filepath) { this->filepath = std::move(filepath); }
+void Document::setFilepath(fs::path filepath) {
+    this->filepath = std::move(filepath);
+    this->fileStamp.reset();
+}
+
+void Document::setFileStamp(std::optional<xoj::util::FileStamp> stamp) { this->fileStamp = stamp; }
+
+auto Document::isFileChangedOnDisk() const -> bool {
+    const auto current = xoj::util::FileStamp::of(this->filepath);
+    return current && current != this->fileStamp;
+}
+
+void Document::addPdfCopy(fs::path path, std::optional<xoj::util::FileStamp> stamp) {
+    if (stamp) {
+        this->pdfCopies.insert_or_assign(std::move(path), *stamp);
+    }
+}
+
+auto Document::hasPdfCopyAt(const fs::path& path) const -> bool {
+    const auto copy = this->pdfCopies.find(path);
+    return copy != this->pdfCopies.end() && xoj::util::FileStamp::of(path) == copy->second;
+}
+
+auto Document::isPdfCopyChangedOnDisk(const fs::path& path) const -> bool {
+    return this->pdfCopies.contains(path) && xoj::util::FileStamp::of(path) && !hasPdfCopyAt(path);
+}
+
+void Document::forgetFilepath() {
+    setFilepath({});
+    this->pdfFilepathIsTemporary = this->attachPdf;
+}
+
+void Document::setAttachedPdfFilepath(fs::path path) {
+    this->pdfFilepath = std::move(path);
+    this->pdfFilepathIsTemporary = false;
+}
 
 auto Document::getFilepath() const -> fs::path { return filepath; }
 
 auto Document::getPdfFilepath() const -> fs::path { return pdfFilepath; }
 
+auto Document::getPdfFilepathForNaming() const -> fs::path {
+    return this->pdfFilepathIsTemporary ? fs::path{} : this->pdfFilepath;
+}
+
 auto Document::createSaveFoldername(const fs::path& lastSavePath) const -> fs::path {
     if (!filepath.empty()) {
         return filepath.parent_path();
     }
-    if (!pdfFilepath.empty()) {
-        return pdfFilepath.parent_path();
+    if (const auto pdf = getPdfFilepathForNaming(); !pdf.empty()) {
+        return pdf.parent_path();
     }
 
 
@@ -156,6 +198,7 @@ static std::u8string preprocessFormatString(std::u8string formatStr) {
 
 auto Document::createSaveFilename(DocumentType type, std::u8string_view defaultSaveName,
                                   std::u8string_view defaultPdfName, bool rethrowExceptions) const -> fs::path {
+    const fs::path pdf = getPdfFilepathForNaming();
     std::u8string wildcardString;
     if (type != Document::PDF) {
         if (!filepath.empty()) {
@@ -164,13 +207,13 @@ auto Document::createSaveFilename(DocumentType type, std::u8string_view defaultS
             Util::clearExtensions(p);
             return p;
         }
-        if (!pdfFilepath.empty()) {
-            fs::path p = pdfFilepath.filename();
+        if (!pdf.empty()) {
+            fs::path p = pdf.filename();
             Util::clearExtensions(p, ".pdf");
             return p;
         }
-    } else if (!pdfFilepath.empty()) {
-        wildcardString = SaveNameUtils::parseFilenameFromWildcardString(defaultPdfName, this->pdfFilepath.filename(),
+    } else if (!pdf.empty()) {
+        wildcardString = SaveNameUtils::parseFilenameFromWildcardString(defaultPdfName, pdf.filename(),
                                                                         this->filepath.filename());
     } else if (!filepath.empty()) {
         wildcardString = SaveNameUtils::parseFilenameFromWildcardString(defaultPdfName, this->filepath.filename(),
@@ -214,10 +257,7 @@ auto Document::getEvMetadataFilename() const -> fs::path {
     if (!this->filepath.empty()) {
         return this->filepath;
     }
-    if (!this->pdfFilepath.empty()) {
-        return this->pdfFilepath;
-    }
-    return fs::path{};
+    return getPdfFilepathForNaming();
 }
 
 auto Document::isAttachPdf() const -> bool { return this->attachPdf; }
@@ -330,6 +370,8 @@ void Document::updateIndexPageNumbers() {
 
 void Document::setPdfAttributes(const fs::path& filename, bool attachToDocument) {
     this->pdfFilepath = filename;
+    this->pdfFilepathIsTemporary = false;
+    this->pdfCopies.clear();
     this->attachPdf = attachToDocument;
 }
 
@@ -339,10 +381,16 @@ auto Document::readPdf(const fs::path& filename, bool initPages, bool attachToDo
 
     lock();
 
+    // Before reading: if the file changes in the meantime, this is not the version we have
+    const auto stamp = data ? std::nullopt : xoj::util::FileStamp::of(filename);
     if (data != nullptr) {
         if (!pdfDocument.load(std::move(data), password, &popplerError)) {
-            lastError = FS(_F("Document not loaded! ({1}), {2}") % filename.u8string() % popplerError->message);
-            g_error_free(popplerError);
+            if (popplerError) {
+                lastError = FS(_F("Document not loaded! ({1}), {2}") % filename.u8string() % popplerError->message);
+                g_error_free(popplerError);
+            } else {
+                lastError = FS(_F("Document not loaded! ({1}), {2}") % filename.u8string() % "");
+            }
             unlock();
 
             return false;
@@ -360,8 +408,8 @@ auto Document::readPdf(const fs::path& filename, bool initPages, bool attachToDo
         }
     }
 
-    this->pdfFilepath = filename;
-    this->attachPdf = attachToDocument;
+    setPdfAttributes(filename, attachToDocument);
+    addPdfCopy(filename, stamp);
     lastError = "";
 
     if (initPages) {
@@ -459,9 +507,11 @@ auto Document::operator=(const Document& doc) -> Document& {
     this->pdfDocument = doc.pdfDocument;
 
     this->password = doc.password;
-    this->createBackupOnSave = doc.createBackupOnSave;
     this->pdfFilepath = doc.pdfFilepath;
+    this->pdfFilepathIsTemporary = doc.pdfFilepathIsTemporary;
+    this->pdfCopies = doc.pdfCopies;
     this->filepath = doc.filepath;
+    this->fileStamp = doc.fileStamp;
     this->pages = doc.pages;
     this->attachPdf = doc.attachPdf;
     this->pathStorageMode = doc.pathStorageMode;
@@ -480,7 +530,3 @@ auto Document::operator=(const Document& doc) -> Document& {
     }
     return *this;
 }
-
-void Document::setCreateBackupOnSave(bool backup) { this->createBackupOnSave = backup; }
-
-auto Document::shouldCreateBackupOnSave() const -> bool { return this->createBackupOnSave; }

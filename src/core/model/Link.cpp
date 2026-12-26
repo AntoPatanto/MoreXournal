@@ -72,6 +72,7 @@ ElementPtr Link::clone() const {
     link->font = this->font;
     link->text = this->text;
     link->url = this->url;
+    link->alignment = this->alignment;
     return link;
 };
 

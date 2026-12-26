@@ -536,6 +536,8 @@ void TextEditor::toggleBoldFace() {
 }
 
 void TextEditor::selectAtCursor(TextEditor::SelectType ty) {
+    this->resetImContext();
+
     GtkTextIter startPos;
     GtkTextIter endPos;
     gtk_text_buffer_get_selection_bounds(this->buffer.get(), &startPos, &endPos);
@@ -701,6 +703,8 @@ void TextEditor::findPos(GtkTextIter* iter, double xPos, double yPos) const {
     gtk_text_iter_forward_chars(iter, trailing);
 }
 
+auto TextEditor::getCurrentText() const -> std::string { return cloneToStdString(this->buffer.get()); }
+
 void TextEditor::updateTextElementContent() { this->textElement->setText(cloneToStdString(this->buffer.get())); }
 
 void TextEditor::contentsChanged(bool forceCreateUndoAction) {
@@ -710,6 +714,9 @@ void TextEditor::contentsChanged(bool forceCreateUndoAction) {
 }
 
 void TextEditor::markPos(double x, double y, bool extendSelection) {
+    // Clear any active IM preedit so Pango layout byte offsets match the GtkTextBuffer
+    this->resetImContext();
+
     GtkTextIter newplace = getIteratorAtCursor(this->buffer.get());
 
     findPos(&newplace, x, y);
@@ -1043,9 +1050,15 @@ void TextEditor::bufferInsertTextCallback(GtkTextBuffer*, GtkTextIter*, const gc
 }
 
 void TextEditor::resetImContext() {
-    if (this->needImReset) {
+    if (this->needImReset || (this->preeditString && this->preeditString[0])) {
         this->needImReset = false;
         gtk_im_context_reset(this->imContext.get());
+        if (this->preeditString && this->preeditString[0]) {
+            this->preeditString = {};
+            this->preeditCursor = 0;
+            this->contentsChanged();
+            this->repaintEditor();
+        }
     }
 }
 
@@ -1195,6 +1208,8 @@ void TextEditor::finalizeEdition() {
             auto [orig, elementIndex] = layer->removeElement(originalTextElement);
             doc->unlock();
             if (elementIndex != Element::InvalidIndex) [[likely]] {
+                // Otherwise the text stays hidden when undo brings it back
+                originalTextElement->setInEditing(false);
                 eraseDeleteUndoAction->addElement(layer, std::move(orig), elementIndex);
                 undo->addUndoAction(std::move(eraseDeleteUndoAction));
             }  // A warning has already been issued otherwise
@@ -1211,7 +1226,7 @@ void TextEditor::finalizeEdition() {
 
         doc->lock();
         Layer* layer = this->page->getSelectedLayer();
-        auto [orig, _] = layer->removeElement(this->originalTextElement);
+        auto [orig, origPos] = layer->removeElement(this->originalTextElement);
         auto ptr = this->textElement.get();
         layer->addElement(std::move(this->textElement));
         doc->unlock();
@@ -1221,7 +1236,7 @@ void TextEditor::finalizeEdition() {
         if (orig) [[likely]] {
             xoj_assert(orig.get() == this->originalTextElement);
             this->originalTextElement->setInEditing(false);
-            undo->addUndoAction(std::make_unique<TextBoxUndoAction>(this->page, layer, ptr, std::move(orig)));
+            undo->addUndoAction(std::make_unique<TextBoxUndoAction>(this->page, layer, ptr, std::move(orig), origPos));
         } else {
             // A warning has already been issued
             undo->addUndoAction(std::make_unique<InsertUndoAction>(this->page, layer, ptr));

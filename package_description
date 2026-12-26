@@ -1,10 +1,10 @@
-Xournal++ is a hand note-taking software written in C++ with the target of
-flexibility, functionality and speed. Stroke recognizer and other parts are
-based on Xournal Code, which you can find at sourceforge.
+MoreXournal is a hand note-taking software written in C++ with the target of
+flexibility, functionality and speed. It is a fork of Xournal++, with stroke
+recognizer and other parts based on Xournal Code.
 It supports Linux (e.g. Ubuntu, Debian, Arch, SUSE), macOS and Windows.
 Supports pen input from devices such as Wacom Tablets.
 .
-Xournal++ features:
+MoreXournal features:
 .
  - Supports pressure-sensitive styluses and digital pen tables (e.g. Wacom, Huion, XP Pen, etc. tablets)
  - Paper backgrounds for note-taking, scratch paper, or whiteboarding

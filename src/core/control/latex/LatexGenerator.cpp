@@ -5,6 +5,7 @@
 #include <regex>        // for smatch, sregex_iterator
 #include <sstream>      // for ostringstream
 #include <string_view>  // for string_view
+#include <utility>      // for exchange
 
 #include <glib.h>     // for GError, gchar, g_error_free
 #include <poppler.h>  // for g_object_unref
@@ -94,18 +95,20 @@ auto LatexGenerator::templateSub(const std::string& input, const std::string& te
 }
 
 auto LatexGenerator::asyncRun(const fs::path& texDir, const std::string& texFileContents) -> Result {
-    std::string cmd = this->settings.genCmd;
     GErrorGuard err{};
     std::string texFilePathOSEncoding = Util::GFilename(Util::getLongPath(texDir) / "tex.tex").c_str();
 
-    for (auto i = cmd.find("{}"); i != std::string::npos; i = cmd.find("{}", i + texFilePathOSEncoding.length())) {
-        cmd.replace(i, 2, texFilePathOSEncoding);
-    }
-    // Todo (rolandlo): is this a todo?
-    // Windows note: g_shell_parse_argv assumes POSIX paths, so Windows paths need to be escaped.
     GStrvGuard argv{};
-    if (!g_shell_parse_argv(cmd.c_str(), nullptr, out_ptr(argv), out_ptr(err))) {
+    if (!g_shell_parse_argv(this->settings.genCmd.c_str(), nullptr, out_ptr(argv), out_ptr(err))) {
         return GenError{FS(_F("Failed to parse LaTeX generator command: {1}") % err->message)};
+    }
+    // Only insert the path now: it may contain quotes, or backslashes on Windows, which the parser would interpret
+    for (gchar** arg = argv.get(); *arg; ++arg) {
+        std::string str = *arg;
+        for (auto i = str.find("{}"); i != std::string::npos; i = str.find("{}", i + texFilePathOSEncoding.length())) {
+            str.replace(i, 2, texFilePathOSEncoding);
+        }
+        g_free(std::exchange(*arg, g_strdup(str.c_str())));
     }
     gchar* prog = argv.get()[0];
     if (!prog || !(prog = g_find_program_in_path(prog))) {

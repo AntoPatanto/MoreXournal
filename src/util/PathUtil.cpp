@@ -1,12 +1,14 @@
 #include "util/PathUtil.h"
 
 #include <algorithm>
+#include <cerrno>       // for errno
 #include <cstdlib>      // for system
 #include <fstream>      // for ifstream, char_traits, basic_ist...
 #include <iterator>     // for begin
 #include <sstream>      // for stringstream
 #include <stdexcept>    // for runtime_error
 #include <string_view>  // for basic_string_view, operator""sv
+#include <system_error>  // for error_code
 #include <type_traits>  // for remove_reference<>::type
 #include <utility>      // for move
 #include <variant>
@@ -27,7 +29,8 @@
 #ifdef _WIN32
 #include <Windows.h>
 #else
-#include <unistd.h>  // for readlink, ssize_t
+#include <sys/stat.h>  // for lstat
+#include <unistd.h>    // for geteuid, readlink, ssize_t
 #ifdef __APPLE__
 #include <glib.h>
 #include <mach-o/dyld.h>
@@ -444,11 +447,72 @@ auto Util::getCacheFile(const fs::path& relativeFileName) -> fs::path {
     return p;
 }
 
+namespace {
+/**
+ * Other users can write to the system's temporary folder, and TeX reads and overwrites files in the folder it runs in.
+ * So this one has a name nobody can guess, and on POSIX only this user can enter it. On Windows, the temporary folder
+ * is already private. Deleted when the process exits normally.
+ */
+class PrivateTmpDir final {
+public:
+    PrivateTmpDir() = default;
+    PrivateTmpDir(const PrivateTmpDir&) = delete;
+    PrivateTmpDir(PrivateTmpDir&&) = delete;
+    PrivateTmpDir& operator=(const PrivateTmpDir&) = delete;
+    PrivateTmpDir& operator=(PrivateTmpDir&&) = delete;
+    ~PrivateTmpDir() {
+        if (isOurs()) {
+            std::error_code ec;
+            fs::remove_all(this->path, ec);
+        }
+    }
+
+    const fs::path& get() {
+        // The system may clean up its temporary folder while we run, and then the name is up for grabs
+        if (!isOurs()) {
+            this->path = make(Util::fromGFilename(g_get_tmp_dir()));
+            if (this->path.empty()) {
+                this->path = make(Util::getCacheSubfolder());
+            }
+        }
+        return this->path;
+    }
+
+private:
+    bool isOurs() const {
+        if (this->path.empty()) {
+            return false;
+        }
+#ifdef _WIN32
+        std::error_code ec;
+        return fs::is_directory(this->path, ec);
+#else
+        struct stat st{};
+        return lstat(this->path.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid();
+#endif
+    }
+
+    /// @return an empty path upon failure
+    static fs::path make(const fs::path& parent) {
+        std::string name = Util::toGFilename(parent / "morexournal-XXXXXX").c_str();
+        if (!g_mkdtemp(name.data())) {
+            const int error = errno;
+            g_warning("Could not create a temporary folder in %s: %s", char_cast(parent.u8string().c_str()),
+                      g_strerror(error));
+            return {};
+        }
+        return Util::fromGFilename(name.c_str());
+    }
+
+    fs::path path;
+};
+}  // namespace
+
 auto Util::getTmpDirSubfolder(const fs::path& subfolder) -> fs::path {
-    auto p = GFilename(g_get_tmp_dir()).toPath().value_or(fs::path());
-    p /= FS(_F("morexournal-{1}") % Util::getPid());
-    p /= subfolder;
-    return Util::ensureFolderExists(p);
+    static PrivateTmpDir tmpDir;
+    const auto& p = tmpDir.get();
+    // The cache folder also belongs to this user only
+    return p.empty() ? Util::getCacheSubfolder(subfolder) : Util::ensureFolderExists(p / subfolder);
 }
 
 auto Util::ensureFolderExists(const fs::path& p) -> fs::path {
@@ -465,6 +529,17 @@ auto Util::normalizeAssetPath(const fs::path& asset, const fs::path& base, PathS
     try {
         if (mode == PathStorageMode::AS_RELATIVE_PATH) {
             fs::path basenormal = base.empty() ? fs::current_path() : fs::absolute(base).lexically_normal();
+            fs::path baseCanonical = fs::weakly_canonical(basenormal);
+            if (baseCanonical != basenormal) {
+                // If the note's folder goes through a symlink, ".." in a lexical path crosses the symlink target on
+                // load.
+                // The asset keeps its own name, even if it is a symlink itself.
+                const auto absolute = fs::absolute(asset);
+                return (fs::weakly_canonical(absolute.parent_path()) / absolute.filename())
+                        .lexically_proximate(baseCanonical)
+                        .lexically_normal()
+                        .generic_u8string();
+            }
             return fs::absolute(asset).lexically_proximate(basenormal).lexically_normal().generic_u8string();
         } else {
             xoj_assert(mode == PathStorageMode::AS_ABSOLUTE_PATH);
@@ -475,6 +550,77 @@ auto Util::normalizeAssetPath(const fs::path& asset, const fs::path& base, PathS
                   fe.what());
         return asset.generic_u8string();
     }
+}
+
+auto Util::encodeNonUtf8Path(std::u8string_view path) -> std::u8string {
+    if (g_utf8_validate(char_cast(path.data()), static_cast<gssize>(path.size()), nullptr)) {
+        return std::u8string(path);
+    }
+
+    static constexpr char8_t HEX[] = u8"0123456789ABCDEF";
+    std::u8string encoded;
+    encoded.reserve(path.size() + 16);
+    for (char8_t ch: path) {
+        const auto byte = static_cast<unsigned char>(ch);
+        if (byte == '%' || byte < 0x20 || byte >= 0x7f) {
+            encoded.push_back(u8'%');
+            encoded.push_back(HEX[(byte >> 4U) & 0x0fU]);
+            encoded.push_back(HEX[byte & 0x0fU]);
+        } else {
+            encoded.push_back(ch);
+        }
+    }
+    return encoded;
+}
+
+auto Util::decodeNonUtf8Path(const fs::path& path) -> std::optional<fs::path> {
+#ifdef _WIN32
+    (void)path;
+    return std::nullopt;
+#else
+    const std::string raw = path.generic_string();
+    if (raw.find('%') == std::string::npos) {
+        return std::nullopt;
+    }
+
+    auto hexValue = [](char c) -> int {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'A' && c <= 'F') {
+            return 10 + (c - 'A');
+        }
+        if (c >= 'a' && c <= 'f') {
+            return 10 + (c - 'a');
+        }
+        return -1;
+    };
+
+    std::string decoded;
+    decoded.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '%') {
+            if (i + 2 >= raw.size()) {
+                return std::nullopt;
+            }
+            const int hi = hexValue(raw[i + 1]);
+            const int lo = hexValue(raw[i + 2]);
+            if (hi < 0 || lo < 0) {
+                return std::nullopt;
+            }
+            decoded.push_back(static_cast<char>((hi << 4) | lo));
+            i += 2;
+        } else {
+            decoded.push_back(raw[i]);
+        }
+    }
+
+    // Raw non-UTF-8 bytes cannot appear in valid XML, so only decode when the result is non-UTF-8.
+    if (g_utf8_validate(decoded.data(), static_cast<gssize>(decoded.size()), nullptr)) {
+        return std::nullopt;
+    }
+    return fs::path(decoded);
+#endif
 }
 
 auto Util::isChildOrEquivalent(fs::path const& path, fs::path const& base) -> bool {
@@ -557,13 +703,18 @@ auto Util::getCustomPaletteDirectoryPath() -> fs::path { return getConfigSubfold
 
 auto Util::listFilesSorted(fs::path directory) -> std::vector<fs::path> {
     std::vector<fs::path> filePaths{};
-    if (!exists(directory)) {
+    std::error_code ec;
+    if (!fs::exists(directory, ec)) {
         g_warning("Directory %s does not exist.", char_cast(directory.u8string().c_str()));
         return filePaths;
     }
 
-    for (const fs::directory_entry& p: fs::directory_iterator(directory)) {
-        filePaths.push_back(p.path());
+    // Increment by hand: a range-based for loop throws
+    for (fs::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
+        filePaths.push_back(it->path());
+    }
+    if (ec) {
+        g_warning("Could not list the files in %s: %s", char_cast(directory.u8string().c_str()), ec.message().c_str());
     }
     std::sort(filePaths.begin(), filePaths.end());
     return filePaths;

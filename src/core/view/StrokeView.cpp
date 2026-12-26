@@ -60,14 +60,12 @@ void StrokeView::draw(const Context& ctx) const {
          */
 
         /**
-         * Infer the zoom level from context.
+         * Infer the zoom level from context, including rotated matrices such as landscape printing.
          */
         cairo_matrix_t matrix;
         cairo_get_matrix(ctx.cr, &matrix);
-        // We assume the matrix is diagonal (i.e. only scaling, no rotation)
-        xoj_assert(matrix.xy == 0 && matrix.yx == 0);
 
-        const double zoom = std::max(matrix.xx, matrix.yy);
+        const double zoom = std::max(std::hypot(matrix.xx, matrix.yx), std::hypot(matrix.xy, matrix.yy));
 
         /**
          * Create a mask tailored to the stroke's bounding box

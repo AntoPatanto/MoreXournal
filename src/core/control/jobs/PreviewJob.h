@@ -13,11 +13,11 @@
 
 #include <cairo.h>  // for cairo_surface_t, cairo_t
 
+#include "gui/sidebar/previews/base/SidebarPreviewBaseEntry.h"  // for PreviewRenderType
+#include "model/Layer.h"                                        // for Layer
 #include "util/raii/CairoWrappers.h"
 
 #include "Job.h"  // for Job, JobType
-
-class SidebarPreviewBaseEntry;
 
 /**
  * @brief A Job which renders a SidebarPreviewPage
@@ -58,4 +58,11 @@ private:
      * Sidebar preview
      */
     SidebarPreviewBaseEntry* sidebarPreview = nullptr;
+
+    /**
+     * What to render. Read from the preview by the UI thread, as the preview's destructor only waits for this job once
+     * the derived part of the preview is gone.
+     */
+    PreviewRenderType renderType;
+    Layer::Index layer = 0;  ///< Not used for page previews
 };

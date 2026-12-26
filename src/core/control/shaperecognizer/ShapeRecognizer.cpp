@@ -78,6 +78,7 @@ auto ShapeRecognizer::tryTriangle(ShapeRecognizerDiagnostics* diagnostics) -> st
         r1.reversed = min_PR_PS < min_QR_QS;
     }
 
+    std::array<Point, 3> corners{};
     for (int i = 0; i <= 2; i++) {
         const RecoSegment& r1 = rs[i];
         const RecoSegment& r2 = rs[(i + 1) % 3];
@@ -97,17 +98,33 @@ auto ShapeRecognizer::tryTriangle(ShapeRecognizerDiagnostics* diagnostics) -> st
             }
             return nullptr;
         }
+
+        const Point p = r1.calcEdgeIsect(&rs[(i + 1) % 3]);
+        const double d1 = hypot(p.x - x1, p.y - y1);
+        const double d2 = hypot(p.x - x2, p.y - y2);
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || d1 > limit || d2 > limit) {
+            if (diagnostics) {
+                if (std::isfinite(d1) && std::isfinite(d2)) {
+                    diagnostics->reasons.push_back(FS(_F("Not a triangle: a corner is open by {1} pt (limit {2} pt)") %
+                                                      xoj::shapes::formatFixed(std::max(d1, d2), 0) %
+                                                      xoj::shapes::formatFixed(limit, 0)));
+                } else {
+                    diagnostics->reasons.push_back(_("Not a triangle: two sides are nearly parallel"));
+                }
+            }
+            return nullptr;
+        }
+        corners[as_unsigned(i)] = p;
     }
 
     auto s = std::make_unique<Stroke>();
     s->applyStyleFrom(this->stroke);
 
-    for (int i = 0; i <= 2; i++) {
-        Point p = rs[i].calcEdgeIsect(&rs[(i + 1) % 3]);
+    for (const Point& p: corners) {
         s->addPoint(p);
     }
 
-    s->addPoint(s->getPoint(0));
+    s->addPoint(corners[0]);
 
     if (diagnostics) {
         diagnostics->shape = RecognizedShapeKind::Triangle;
@@ -309,8 +326,8 @@ void ShapeRecognizer::optimizePolygonal(const Point* pt, int nsides, int* breaks
         bool improved = false;
         while (breaks[i] > breaks[i - 1] + 1) {
             // try moving the break to the left
-            s1.increase(pt[breaks[i] - 1], pt[breaks[i] - 2], -1);
-            s2.increase(pt[breaks[i] - 1], pt[breaks[i] - 2], 1);
+            s1.increase(pt[breaks[i] - 1], pt[breaks[i]], -1);
+            s2.increase(pt[breaks[i] - 1], pt[breaks[i]], 1);
             double newcost = s1.det() * s1.det() + s2.det() * s2.det();
 
             if (newcost >= cost) {

@@ -11,9 +11,10 @@
 
 #pragma once
 
-#include <array>     // for array
-#include <cstddef>   // for size_t
-#include <map>       // for map
+#include <array>       // for array
+#include <cstddef>     // for size_t
+#include <functional>  // for function
+#include <map>         // for map
 #include <memory>    // for make_shared, shared_ptr
 #include <optional>  // for optional
 #include <string>    // for string, basic_string
@@ -53,7 +54,7 @@ constexpr int HOLD_TO_SHAPE_DELAY_MAX = 3000;  ///< in ms
 /// Id of the toolbar layout in toolbar.ini selected by default
 constexpr auto DEFAULT_TOOLBAR = "MoreXournal";
 /// Version of the window layout defaults. Settings files older than this are migrated in Settings::load()
-constexpr int UI_LAYOUT_VERSION = 3;
+constexpr int UI_LAYOUT_VERSION = 4;
 /// Default selection colour (app accent #3563e9)
 constexpr Color DEFAULT_SELECTION_COLOR{0xff3563e9U};
 
@@ -131,16 +132,28 @@ public:
     /// Whether a debounced save is currently scheduled.
     bool hasPendingSave() const;
 
+    /// Returns a one-time user-facing notice if load() could not read the settings file.
+    std::optional<std::string> consumeLoadFailureNotice();
+    /// Returns the message for the user about the last save(), or empty if the last save succeeded.
+    std::string const& getLastSaveError() const;
+    /// Sets an optional callback invoked once when save() starts failing.
+    void setSaveErrorCallback(std::function<void(const std::string&)> callback);
+
 private:
     /// Schedules a debounced save on the GLib main loop instead of writing synchronously.
     void scheduleSave();
     void loadDefault();
     void parseItem(xmlDocPtr doc, xmlNodePtr cur);
+    xmlDocPtr buildXmlDoc();
+    /// Moves a file that was read, but does not hold valid settings, out of the way
+    void handleDamagedSettingsFile(const char* reason);
+    void reportSaveError(const std::string& reason);
 
     static xmlNodePtr savePropertyDouble(const gchar* key, double value, xmlNodePtr parent);
     static xmlNodePtr saveProperty(const gchar* key, int value, xmlNodePtr parent);
     static xmlNodePtr savePropertyUnsigned(const gchar* key, unsigned int value, xmlNodePtr parent);
     static xmlNodePtr saveProperty(const gchar* key, const gchar* value, xmlNodePtr parent);
+    static xmlNodePtr savePathProperty(const gchar* key, const fs::path& value, xmlNodePtr parent);
 
     void saveData(xmlNodePtr root, const std::string& name, SElement& elem);
 
@@ -653,6 +666,9 @@ public:
 
     fs::path const& getColorPaletteSetting();
     void setColorPaletteSetting(fs::path palettePath);
+    /// Resolves a missing palette path whose parent folder is "palettes" against built-in and custom palette folders.
+    static fs::path resolvePalettePath(const fs::path& storedPath, const fs::path& builtInDir,
+                                       const fs::path& customDir);
 
     void setNumberOfSpacesForTab(unsigned int numberSpaces);
     unsigned int getNumberOfSpacesForTab() const;
@@ -1317,4 +1333,14 @@ private:
     bool mcpAllowEdits{};
     int mcpPort{};
     std::string mcpToken;
+
+    bool hasLoadedFromDisk{};
+    bool diskDivergedFromMemory{};
+    bool saveBlockedByUnreadableFile{};
+    std::string lastKnownDiskBytes;
+    std::string lastSerializedXml;
+    std::optional<std::string> loadFailureNotice;
+    std::string lastSaveError;
+    bool saveErrorReported{};
+    std::function<void(const std::string&)> saveErrorCallback;
 };

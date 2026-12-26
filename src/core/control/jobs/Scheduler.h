@@ -20,7 +20,7 @@
 #include <mutex>               // for mutex
 #include <string>              // for string
 
-#include <glib.h>  // for GThread, GTimeVal, gpointer
+#include <glib.h>  // for GThread, gint64, gpointer
 
 class Job;
 
@@ -84,12 +84,12 @@ public:
     void stop();
 
     /**
-     * Locks the complete scheduler
+     * Waits for the running job, if any, and keeps the next ones from starting until unlock() is called.
      */
     void lock();
 
     /**
-     * Unlocks the complete scheduler
+     * Lets the jobs run again after lock()
      */
     void unlock();
 
@@ -107,22 +107,30 @@ private:
     static auto jobThreadCallback(Scheduler* scheduler) -> gpointer;
     auto getNextJobUnlocked(bool onlyNotRender = false, bool* hasRenderJobs = nullptr) -> Job*;
 
-    static auto jobRenderThreadTimer(Scheduler* scheduler) -> bool;
-
 protected:
     std::atomic<bool> threadRunning = true;
 
     GThread* thread = nullptr;
 
-    std::condition_variable jobQueueCond{};
+    /// Protects all the members below. Never held while a job runs.
     std::mutex jobQueueMutex{};
-    std::mutex schedulerMutex{};
+
+    /// Tells the job thread that there may be something to do
+    std::condition_variable jobQueueCond{};
+
+    /// Tells the other threads that a job has ended
+    std::condition_variable jobDoneCond{};
+
+    bool jobRunning = false;
 
     /**
-     * This is need to be sure there is no job running if we delete a page.
-     * If a job is, we may access deleted memory.
+     * The source of the running job, if it has one. Whoever destroys a source must wait until it is not this one, or
+     * the job would access deleted memory.
      */
-    std::mutex jobRunningMutex{};
+    void* runningSource = nullptr;
+
+    /// Between lock() and unlock()
+    bool locked = false;
 
     /**
      * Jobs of each priority. New jobs
@@ -140,8 +148,8 @@ protected:
      */
     std::array<std::deque<Job*>*, JOB_N_PRIORITIES> jobQueue{};
 
-    std::atomic<gint64> blockRenderZoomTime = 0;
-    std::atomic<guint> jobRenderThreadTimerId = 0;
+    /// Render jobs wait until this time (0: they don't wait)
+    gint64 blockRenderZoomTime = 0;
 
     std::string name;
 };

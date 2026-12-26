@@ -61,6 +61,7 @@ private:
 private:
     std::stringstream istream;
     size_t pos();
+    size_t remaining();
     size_t len = 0;
 };
 
@@ -70,23 +71,31 @@ template <typename T>
 void ObjectInputStream::readData(std::vector<T>& data) {
     checkType('b');
 
-    if (istream.str().size() < 2 * sizeof(size_t)) {
+    if (remaining() < 2 * sizeof(size_t)) {
         throw InputStreamException("End reached, but try to read data len and width", __FILE__, __LINE__);
     }
 
-    size_t len = readType<size_t>();
-    size_t width = readType<size_t>();
+    const size_t elemCount = readType<size_t>();
+    const size_t width = readType<size_t>();
 
     if (width != sizeof(T)) {
         throw InputStreamException("Data width mismatch requested type width", __FILE__, __LINE__);
     }
 
-    if (istream.str().size() < len * width) {
+    const size_t avail = remaining();
+    if (elemCount > avail / width) {
         throw InputStreamException("End reached, but try to read data", __FILE__, __LINE__);
     }
 
-    if (len) {
-        data.resize(len);
-        istream.read((char*)data.data(), as_signed(len * width));
+    if (elemCount) {
+        const size_t byteCount = elemCount * width;
+        data.resize(elemCount);
+        if (!istream.read(reinterpret_cast<char*>(data.data()), as_signed(byteCount)) ||
+            istream.gcount() != as_signed(byteCount)) {
+            data.clear();
+            throw InputStreamException("End reached, but try to read data", __FILE__, __LINE__);
+        }
+    } else {
+        data.clear();
     }
 }

@@ -11,9 +11,10 @@
 
 #pragma once
 
-#include <memory>  // for unique_ptr
-#include <string>  // for string
-#include <vector>  // for vector
+#include <cstdint>  // for uint64_t
+#include <memory>   // for unique_ptr
+#include <string>   // for string
+#include <vector>   // for vector
 
 #include "model/PageRef.h"  // for PageRef
 
@@ -37,11 +38,17 @@ public:
 
     auto getClassName() const -> std::string const&;
 
+    /// Unique number of this action, never 0. Unlike the address, it is not reused after the action is deleted.
+    uint64_t getId() const;
+
 protected:
     // This is only for debugging / Testing purpose
     std::string className;
     PageRef page;
     bool undone = false;
+
+private:
+    const uint64_t id;
 };
 
 using UndoActionPtr = std::unique_ptr<UndoAction>;

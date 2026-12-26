@@ -115,6 +115,23 @@ auto EditSelectionContents::setSize(double thicknessPen, double thicknessHighlig
 
     bool found = false;
 
+    // The strokes still have the width from before a pending resize, which multiplies it by this factor once it is
+    // applied (see Stroke::scale()). The undo action has to store the widths from after the resize, because it runs
+    // when the resize has been applied.
+    const double pendingFactor = this->restoreLineWidth ?
+                                         1. :
+                                         std::sqrt(std::abs(this->lastBounds.width / this->originalBounds.width *
+                                                            this->lastBounds.height / this->originalBounds.height));
+    const auto effectivePressure = [pendingFactor](Stroke* s) {
+        vector<double> pressure = SizeUndoAction::getPressure(s);
+        for (double& p: pressure) {
+            if (p != Point::NO_PRESSURE) {
+                p *= pendingFactor;
+            }
+        }
+        return pressure;
+    };
+
     for (Element* e: this->selected) {
         if (e->getType() == ELEMENT_STROKE) {
             auto* s = dynamic_cast<Stroke*>(e);
@@ -123,14 +140,14 @@ auto EditSelectionContents::setSize(double thicknessPen, double thicknessHighlig
             double originalWidth = s->getWidth();
 
             size_t pointCount = s->getPointCount();
-            vector<double> originalPressure = SizeUndoAction::getPressure(s);
+            vector<double> originalPressure = effectivePressure(s);
 
             if (tool == StrokeTool::PEN) {
-                s->setWidth(thicknessPen);
+                s->setWidth(thicknessPen / pendingFactor);
             } else if (tool == StrokeTool::HIGHLIGHTER) {
-                s->setWidth(thicknessHighlighter);
+                s->setWidth(thicknessHighlighter / pendingFactor);
             } else if (tool == StrokeTool::ERASER) {
-                s->setWidth(thicknessEraser);
+                s->setWidth(thicknessEraser / pendingFactor);
             }
 
             // scale the stroke
@@ -138,9 +155,10 @@ auto EditSelectionContents::setSize(double thicknessPen, double thicknessHighlig
             s->scalePressure(factor);
 
             // save the new pressure
-            vector<double> newPressure = SizeUndoAction::getPressure(s);
+            vector<double> newPressure = effectivePressure(s);
 
-            undo->addStroke(s, originalWidth, s->getWidth(), originalPressure, newPressure, pointCount);
+            undo->addStroke(s, originalWidth * pendingFactor, s->getWidth() * pendingFactor, originalPressure,
+                            newPressure, pointCount);
             found = true;
         }
     }
@@ -182,7 +200,7 @@ auto EditSelectionContents::setFill(int alphaPen, int alphaHighligther) -> UndoA
                 continue;
             }
 
-            bool originalFill = s->getFill();
+            const int originalFill = s->getFill();
             s->setFill(newFill);
 
             undo->addStroke(s, originalFill, newFill);
@@ -319,14 +337,15 @@ auto EditSelectionContents::setColor(Color color) -> UndoActionPtr {
  * the selection is cleared after
  */
 void EditSelectionContents::fillUndoItem(DeleteUndoAction* undo) {
-    Layer* layer = this->sourceLayer;
+    // The elements must have the coordinates that the undo actions of this selection expect: apply what is on the undo
+    // stack, and drop a drag that is still running
+    InsertionOrder elts = this->makeMoveEffective(this->lastBounds, this->lastSnappedBounds, this->lastRotation);
 
-    for (auto& [e, pos]: this->insertionOrder) {
-        undo->addElement(layer, std::move(e), pos);
+    // DeleteUndoAction puts the elements back starting with the last one added, and the indices are valid if the
+    // lowest element is inserted first
+    for (auto it = elts.rbegin(); it != elts.rend(); ++it) {
+        undo->addElement(this->sourceLayer, std::move(it->e), it->pos);
     }
-
-    this->selected.clear();
-    this->insertionOrder.clear();
 }
 
 /**
@@ -352,33 +371,50 @@ void EditSelectionContents::deleteViewBuffer() {
     }
 }
 
-InsertionOrder EditSelectionContents::makeMoveEffective(const xoj::util::Rectangle<double>& bounds,
-                                                        const xoj::util::Rectangle<double>& snappedBounds) {
+void EditSelectionContents::applyTransformation(Element* e, const xoj::util::Rectangle<double>& bounds,
+                                                const xoj::util::Rectangle<double>& snappedBounds,
+                                                double rotation) const {
     double fx = bounds.width / this->originalBounds.width;
     double fy = bounds.height / this->originalBounds.height;
 
     bool scale = (bounds.width != this->originalBounds.width || bounds.height != this->originalBounds.height);
-    bool rotate = (std::abs(this->rotation) > std::numeric_limits<double>::epsilon());
+    bool rotate = (std::abs(rotation) > std::numeric_limits<double>::epsilon());
 
     double mx = bounds.x - this->originalBounds.x;
     double my = bounds.y - this->originalBounds.y;
 
     bool move = mx != 0 || my != 0;
 
+    if (move) {
+        e->move(mx, my);
+    }
+    if (scale) {
+        e->scale(bounds.x, bounds.y, fx, fy, 0, this->restoreLineWidth);
+    }
+    if (rotate) {
+        e->rotate(snappedBounds.x + snappedBounds.width / 2, snappedBounds.y + snappedBounds.height / 2, rotation);
+    }
+}
+
+InsertionOrder EditSelectionContents::makeMoveEffective(const xoj::util::Rectangle<double>& bounds,
+                                                        const xoj::util::Rectangle<double>& snappedBounds,
+                                                        double rotation) {
     for (auto&& [e, _]: this->insertionOrder) {
-        if (move) {
-            e->move(mx, my);
-        }
-        if (scale) {
-            e->scale(bounds.x, bounds.y, fx, fy, 0, this->restoreLineWidth);
-        }
-        if (rotate) {
-            e->rotate(snappedBounds.x + this->lastSnappedBounds.width / 2,
-                      snappedBounds.y + this->lastSnappedBounds.height / 2, this->rotation);
-        }
+        this->applyTransformation(e.get(), bounds, snappedBounds, rotation);
     }
     this->selected.clear();
-    return std::move(this->insertionOrder);
+    return std::exchange(this->insertionOrder, {});
+}
+
+auto EditSelectionContents::cloneTransformedElements(const xoj::util::Rectangle<double>& bounds,
+                                                     const xoj::util::Rectangle<double>& snappedBounds,
+                                                     double rotation) const -> std::vector<ElementPtr> {
+    std::vector<ElementPtr> copies;
+    copies.reserve(this->insertionOrder.size());
+    for (auto&& [e, _]: this->insertionOrder) {
+        this->applyTransformation(copies.emplace_back(e->clone()).get(), bounds, snappedBounds, rotation);
+    }
+    return copies;
 }
 
 auto EditSelectionContents::getOriginalX() const -> double { return this->originalBounds.x; }
@@ -391,26 +427,33 @@ auto EditSelectionContents::getOriginalBounds() const -> Rectangle<double> {
 
 auto EditSelectionContents::getSourceView() -> XojPageView* { return this->sourceView; }
 
+void EditSelectionContents::setSourceLayer(Layer* layer) { this->sourceLayer = layer; }
+
 
 void EditSelectionContents::updateContent(Rectangle<double> bounds, Rectangle<double> snappedBounds, double rotation,
                                           Layer* layer, const PageRef& targetPage, UndoRedoHandler* undo,
                                           CursorSelectionType type) {
     double mx = snappedBounds.x - this->lastSnappedBounds.x;
     double my = snappedBounds.y - this->lastSnappedBounds.y;
-    bool move = mx != 0 || my != 0;
+    // The elements can land on another page at the coordinates they had before
+    bool move = mx != 0 || my != 0 || targetPage != this->sourcePage;
 
     this->rotation = rotation;
 
-    double fx = snappedBounds.width / this->lastSnappedBounds.width;
-    double fy = snappedBounds.height / this->lastSnappedBounds.height;
+    // The snapped bounds have the same factors, but their size can be 0 (e.g. the height of a horizontal line)
+    double fx = bounds.width / this->lastBounds.width;
+    double fy = bounds.height / this->lastBounds.height;
 
     bool rotate = (std::abs(this->rotation - this->lastRotation) > std::numeric_limits<double>::epsilon());
-    bool scale = (snappedBounds.width != this->lastSnappedBounds.width ||
-                  snappedBounds.height != this->lastSnappedBounds.height);
+    bool scale = (bounds.width != this->lastBounds.width || bounds.height != this->lastBounds.height);
 
     if (type == CURSOR_SELECTION_MOVE && move) {
+        std::vector<Element::Index> positions;
+        positions.reserve(this->insertionOrder.size());
+        std::transform(this->insertionOrder.begin(), this->insertionOrder.end(), std::back_inserter(positions),
+                       [](auto const& p) { return p.pos; });
         undo->addUndoAction(std::make_unique<MoveUndoAction>(this->sourceLayer, this->sourcePage, this->selected, mx,
-                                                             my, layer, targetPage));
+                                                             my, layer, targetPage, std::move(positions)));
     } else if (type == CURSOR_SELECTION_ROTATE && rotate) {
         undo->addUndoAction(std::make_unique<RotateUndoAction>(
                 this->sourcePage, &this->selected, snappedBounds.x + snappedBounds.width / 2,
@@ -479,9 +522,7 @@ void EditSelectionContents::paint(cairo_t* cr, double x, double y, double rotati
         this->relativeY = y;
     }
 
-    if (std::abs(rotation) > std::numeric_limits<double>::epsilon()) {
-        this->rotation = rotation;
-    }
+    this->rotation = rotation;
 
     if (this->crBuffer == nullptr) {
         this->crBuffer = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, static_cast<int>(std::abs(width) * zoom),
@@ -513,7 +554,8 @@ void EditSelectionContents::paint(cairo_t* cr, double x, double y, double rotati
     double sx = static_cast<double>(wTarget) / wImg;
     double sy = static_cast<double>(hTarget) / hImg;
 
-    if (wTarget != wImg || hTarget != hImg || std::abs(rotation) > std::numeric_limits<double>::epsilon()) {
+    // The buffer is not rotated, so a rotation never makes it stale
+    if (wTarget != wImg || hTarget != hImg) {
         if (!this->rescaleId) {
             this->rescaleId = g_idle_add(xoj::util::wrap_v<repaintSelection>, this);
         }
@@ -566,6 +608,7 @@ void EditSelectionContents::readSerialized(ObjectInputStream& in) {
     this->lastSnappedBounds = Rectangle<double>{snappedX, snappedY, snappedW, snappedH};
 
     this->rotation = in.readDouble();
+    this->lastRotation = this->rotation;  // the next undo action must only contain what happens after pasting
 
     this->relativeX = in.readDouble();
     this->relativeY = in.readDouble();

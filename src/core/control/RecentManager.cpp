@@ -1,9 +1,11 @@
 #include "RecentManager.h"
 
-#include <algorithm>   // for sort, max
+#include <algorithm>  // for copy_n, min, sort
 #include <ctime>       // for time_t
 #include <functional>  // for greater, less
+#include <iterator>    // for back_inserter
 #include <string>      // for string, allocator, operator+
+#include <vector>      // for vector
 
 #include "util/GListView.h"          // for GListView, GListView<>::GListVie...
 #include "util/PathUtil.h"           // for fromUri, toUri, hasPdfFileExt
@@ -129,22 +131,28 @@ auto RecentManager::getRecentFiles() -> RecentFiles {
     GtkRecentManager* recentManager = gtk_recent_manager_get_default();
     GList* items = gtk_recent_manager_get_items(recentManager);
 
-    RecentFiles res;
+    // The list is in the order in which the files were first added, so look at all of them
+    std::vector<GtkRecentInfoSPtr> xoppFiles;
+    std::vector<GtkRecentInfoSPtr> pdfFiles;
     for (auto& recent: GListView<GtkRecentInfo>(items)) {
         auto fileType = getFileType(recent);
-        if (fileType == PDF_FILE_TYPE && res.recentPdfFiles.size() < MAX_RECENT) {
-            res.recentPdfFiles.emplace_back(&recent, xoj::util::ref);
+        if (fileType == PDF_FILE_TYPE) {
+            pdfFiles.emplace_back(&recent, xoj::util::ref);
         }
-        if (fileType == XOURNAL_FILE_TYPE && res.recentXoppFiles.size() < MAX_RECENT) {
-            res.recentXoppFiles.emplace_back(&recent, xoj::util::ref);
+        if (fileType == XOURNAL_FILE_TYPE) {
+            xoppFiles.emplace_back(&recent, xoj::util::ref);
         }
     }
     g_list_free_full(items, GDestroyNotify(gtk_recent_info_unref));
 
-    auto comp = [](const GtkRecentInfoSPtr& p1, const GtkRecentInfoSPtr& p2) { return *p1.get() > *p2.get(); };
-
-    std::sort(res.recentPdfFiles.begin(), res.recentPdfFiles.end(), comp);
-    std::sort(res.recentXoppFiles.begin(), res.recentXoppFiles.end(), comp);
+    auto copyMostRecent = [](std::vector<GtkRecentInfoSPtr>& files, auto& target) {
+        std::sort(files.begin(), files.end(),
+                  [](const GtkRecentInfoSPtr& p1, const GtkRecentInfoSPtr& p2) { return *p1.get() > *p2.get(); });
+        std::copy_n(files.begin(), std::min<size_t>(files.size(), MAX_RECENT), std::back_inserter(target));
+    };
+    RecentFiles res;
+    copyMostRecent(pdfFiles, res.recentPdfFiles);
+    copyMostRecent(xoppFiles, res.recentXoppFiles);
 
     return res;
 }

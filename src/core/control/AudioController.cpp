@@ -27,7 +27,7 @@ AudioController::AudioController(const Settings& settings, Control& control):
         audioRecorder(std::make_unique<AudioRecorder>(settings)),
         audioPlayer(std::make_unique<AudioPlayer>(control, settings)) {}
 
-AudioController::~AudioController() = default;
+AudioController::~AudioController() { stopWatchingInputDevice(); }
 
 
 auto AudioController::startRecording() -> bool {
@@ -35,6 +35,7 @@ auto AudioController::startRecording() -> bool {
         if (getAudioFolder().empty()) {
             return false;
         }
+        stopRecording();  // The last one may have lost its device and not been noticed yet
 
         this->timestamp = static_cast<size_t>(g_get_monotonic_time() / 1000);
 
@@ -56,6 +57,8 @@ auto AudioController::startRecording() -> bool {
         if (!isRecording) {
             audioFilename = "";
             this->timestamp = 0;
+        } else {
+            this->inputDeviceWatch = g_timeout_add_seconds(1, G_SOURCE_FUNC(checkInputDevice), this);
         }
 
         return isRecording;
@@ -64,15 +67,36 @@ auto AudioController::startRecording() -> bool {
 }
 
 auto AudioController::stopRecording() -> bool {
-    if (this->audioRecorder->isRecording()) {
-        audioFilename = "";
-        this->timestamp = 0;
-
+    stopWatchingInputDevice();
+    if (!audioFilename.empty()) {
         g_message("Stop recording");
-
-        this->audioRecorder->stop();
     }
+    audioFilename = "";
+    this->timestamp = 0;
+
+    // Even if the device is gone and isRecording() is false: this completes the file
+    this->audioRecorder->stop();
     return true;
+}
+
+auto AudioController::checkInputDevice(AudioController* self) -> gboolean {
+    if (self->isRecording()) {
+        return G_SOURCE_CONTINUE;
+    }
+    self->inputDeviceWatch = 0;  // Removed by the return value
+    self->stopRecording();
+    self->control.getActionDatabase()->setActionState(Action::AUDIO_RECORD, false);
+    XojMsgBox::showErrorToUser(self->control.getGtkWindow(),
+                               _("The recording has stopped because the audio input device is no longer available. "
+                                 "The audio recorded up to that point has been saved."));
+    return G_SOURCE_REMOVE;
+}
+
+void AudioController::stopWatchingInputDevice() {
+    if (this->inputDeviceWatch) {
+        g_source_remove(this->inputDeviceWatch);
+        this->inputDeviceWatch = 0;
+    }
 }
 
 auto AudioController::isRecording() -> bool { return this->audioRecorder->isRecording(); }

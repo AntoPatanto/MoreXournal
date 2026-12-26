@@ -14,7 +14,9 @@
 #include <array>    // for array
 #include <atomic>   // for atomic_bool
 #include <cstddef>  // for size_t
+#include <cstdint>  // for uint64_t
 #include <memory>   // for unique_ptr
+#include <optional>  // for optional
 #include <string>   // for string
 
 #include <gdk/gdk.h>      // for GdkDragContext, GdkEvent
@@ -35,10 +37,15 @@ class VerticalScrollbarRevealController;
 class ToolMenuHandler;
 class ToolbarData;
 class XournalView;
+
+namespace xoj::mcp {
+enum class ServerProof;
+}  // namespace xoj::mcp
 class PdfFloatingToolbox;
 class ShapeToolbox;
 class FloatingToolbox;
 class FloatingTools;
+class PointerPressTracker;
 class GladeSearchpath;
 
 class Menubar;
@@ -87,6 +94,7 @@ public:
 
     /// Shows a dismissible notice once when another MoreXournal window already holds the MCP port
     void showMcpAddressInUseNoticeOnce();
+    void hideMcpAddressInUseNotice();
 
     void setMaximized(bool maximized);
     bool isMaximized() const;
@@ -100,6 +108,7 @@ public:
     /// Always show the menu bar (true), or only after a lone Alt press (false)
     void setMenubarVisible(bool visible);
     /// A pen, mouse or touch press on the page: Alt is now a drawing modifier, and the menu bar shown with Alt hides
+    /// when the press is over
     void onPagePressed();
     void setSidebarVisible(bool visible);
     void setToolbarVisible(bool visible);
@@ -121,7 +130,7 @@ public:
 
     /// Re-evaluates the touch chrome layout from Settings::getTouchMode() (e.g. after Preferences closes)
     void updateTouchMode();
-    /// Updates touch chrome layout from a press/touch event (when TouchMode::AUTO is active)
+    /// Updates touch chrome layout from a press/touch event (when TouchMode::AUTO is active), once the press is over
     void onPointerInput(const GdkEvent* event);
     bool isTouchLayout() const;
 
@@ -193,6 +202,12 @@ private:
     void setMenubarTemporarilyVisible(bool visible);
     void updateMenubarReveal();
     void setTouchLayout(bool touch);
+    /// Makes the layout changes that had to wait for the end of a press
+    void onPressSettled();
+    /// The window entered or left fullscreen, on our request or not
+    void onFullscreenChanged(bool fullscreen);
+    void showMcpAddressInUseNoticeBar(xoj::mcp::ServerProof proof, int port);
+    void dismissMcpAddressInUseNotice();
 
 private:
     Control* control;
@@ -217,8 +232,9 @@ private:
     std::unique_ptr<TopBar> topBar;
 
     xoj::util::GObjectSPtr<GtkCssProvider> themeCssProvider;
-    xoj::util::GObjectSPtr<GtkGesture> pointerGesture;
+    std::unique_ptr<PointerPressTracker> pressTracker;
     bool touchLayout = false;
+    std::optional<bool> pendingTouchLayout;  ///< Layout to switch to when the current press is over
     int lastAllocatedWidth = 0;
     int pendingAllocatedWidth = 0;
     guint resizeIdleId = 0;
@@ -233,16 +249,22 @@ private:
 #endif
     GtkWidget* menubarRevealer = nullptr;  ///< Owned by the window
     GtkWidget* menubarWidget = nullptr;    ///< Owned by menubarRevealer
-    bool mcpPortNoticeShown = false;
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+    std::optional<int> mcpPortNoticePort;  ///< Port whose conflict is already shown or dismissed
+    uint64_t mcpPortProbeGen = 0;          ///< Invalidates stale off-thread port probes
+    GCancellable* mcpPortProbeCancellable = nullptr;
+    xoj::util::WidgetSPtr mcpPortNotice;  ///< Set until the notice is closed
 
     bool menubarPinned = false;     ///< The menu bar is always shown
     bool menubarTemporary = false;  ///< Shown by a lone Alt press
+    bool menubarHidePending = false;  ///< Hide the temporary menu bar when the current press is over
     bool altArmed = false;          ///< Alt is down and nothing else happened since it was pressed
 
     size_t pageNumber = 0;
     size_t pageCount = 0;
 
     bool maximized = false;
+    bool followingFullscreen = false;  ///< Adopting a fullscreen change the window already made
     bool darkMode = false;
     bool modifiedGtkSettingsTheme = false;
 

@@ -6,7 +6,7 @@
 #include <glib.h>         // for g_error_free, GError, g_warning
 
 #include "util/PlaceholderString.h"  // for PlaceholderString
-#include "util/StringUtils.h"        // for char_cast
+#include "util/StringUtils.h"        // for char_cast, StringUtils
 #include "util/XojMsgBox.h"          // for XojMsgBox
 #include "util/i18n.h"               // for FS, _F
 
@@ -30,6 +30,7 @@ GladeGui::GladeGui(GladeSearchpath* gladeSearchPath, const std::string& glade, c
             msg += error->message;
             g_error_free(error);
         }
+        msg = StringUtils::markup_escape(msg);
         XojMsgBox::showErrorAndQuit(msg, -1);
     }
 

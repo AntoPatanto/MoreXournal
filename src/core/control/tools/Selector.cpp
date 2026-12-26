@@ -16,6 +16,8 @@ Selector::Selector(bool multiLayer):
 
 Selector::~Selector() = default;
 
+void Selector::cancel() { this->viewPool->dispatchAndClear(xoj::view::SelectorView::DELETE_VIEWS_REQUEST, this->bbox); }
+
 auto Selector::finalize(PageRef page, bool disableMultilayer, Document* doc) -> size_t {
     this->page = page;
 
@@ -163,13 +165,15 @@ void LassoSelector::extendAtPageEdges() {
                p.y <= EDGE_TOUCHING_THRESHOLD || p.y >= pageHeight - EDGE_TOUCHING_THRESHOLD;
     };
 
-    // Project edge-touching coordinates to infinity while leaving interior coordinates unchanged.
+    // Project edge-touching coordinates far away while leaving interior coordinates unchanged.
+    // Not to the largest double: contains() multiplies differences of coordinates, which would overflow.
+    constexpr double EXTENSION = 1e6;
     auto const extendCoordinate = [&](double value, double pageExtent) -> double {
         if (value <= EDGE_TOUCHING_THRESHOLD) {
-            return std::numeric_limits<double>::lowest();
+            return -EXTENSION;
         }
         if (value >= pageExtent - EDGE_TOUCHING_THRESHOLD) {
-            return std::numeric_limits<double>::max();
+            return EXTENSION;
         }
         return value;
     };

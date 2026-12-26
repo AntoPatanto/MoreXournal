@@ -15,6 +15,7 @@
 #include "pdf/base/XojPdfExport.h"          // for XojPdfExport
 #include "pdf/base/XojPdfExportFactory.h"   // for XojPdfExportFactory
 #include "util/ElementRange.h"              // for parse, PageRangeVector
+#include "util/StringUtils.h"               // for char_cast
 #include "util/i18n.h"                      // for _
 #include "util/raii/GObjectSPtr.h"          // for GObjectSPtr
 
@@ -27,8 +28,11 @@ void exportImg(Document* doc, fs::path outfile, const char* range, const char* l
 
     ExportFormat format = EXPORT_GRAPHICS_PNG;
 
-    if (outfile.extension() == ".svg") {
+    const auto extension = outfile.extension().u8string();
+    if (g_ascii_strcasecmp(char_cast(extension.c_str()), ".svg") == 0) {
         format = EXPORT_GRAPHICS_SVG;
+    } else if (g_ascii_strcasecmp(char_cast(extension.c_str()), ".png") != 0) {
+        g_warning("%s", FC(_F("Unknown image file extension \"{1}\": exporting as PNG") % extension));
     }
 
     PageRangeVector exportRange;
@@ -73,7 +77,8 @@ void exportPdf(Document* doc, const fs::path& output, const char* range, const c
     auto backgroundPDF = doc->getPdfFilepath();
     try {
         if (!backgroundPDF.empty() && fs::exists(backgroundPDF)) {
-            if (fs::weakly_canonical(output) == fs::weakly_canonical(backgroundPDF)) {
+            // Not a comparison of the paths: they can differ in case, or be links to the same file
+            if (fs::exists(output) && fs::equivalent(output, backgroundPDF)) {
                 throw std::invalid_argument{_("Do not overwrite the background PDF! This will cause errors!")};
             }
         }

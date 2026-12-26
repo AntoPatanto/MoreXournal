@@ -122,27 +122,31 @@ void PdfCache::render(cairo_t* cr, size_t pdfPageNo, double zoom, double pageWid
 
     auto cacheResult = lookup(pdfPageNo);
 
+    auto popplerPage = cacheResult ? cacheResult->popplerPage : pdfDocument.getPage(pdfPageNo);
+
+    if (!popplerPage) {
+        g_warning("PdfCache::render Could not get the pdf page %zu from the document", pdfPageNo);
+        renderMissingPdfPage(cr, pageWidth, pageHeight);
+        return;
+    }
+
+    // The buffer inherits the device scale of the target
+    double deviceScale = 1.0;
+    cairo_surface_get_device_scale(cairo_get_target(cr), &deviceScale, &deviceScale);
+    const double renderZoom = xoj::view::Mask::limitZoom(std::max(zoom, 1.0), popplerPage->getWidth(),
+                                                         popplerPage->getHeight(), deviceScale);
+
     bool needsRefresh = cacheResult == nullptr;
 
     if (!needsRefresh) {
         // If we do have a cached result, is its rendering quality
         // acceptable for our current zoom?
         std::lock_guard dataLock(this->dataMutex);
-        needsRefresh =
-                (zoom > 1.0 && getPercentZoomChange(cacheResult->buffer.getZoom(), zoom) > this->zoomRefreshThreshold);
+        needsRefresh = (zoom > 1.0 &&
+                        getPercentZoomChange(cacheResult->buffer.getZoom(), renderZoom) > this->zoomRefreshThreshold);
     }
 
     if (needsRefresh) {
-        double renderZoom = std::max(zoom, 1.0);
-
-        auto popplerPage = cacheResult ? cacheResult->popplerPage : pdfDocument.getPage(pdfPageNo);
-
-        if (!popplerPage) {
-            g_warning("PdfCache::render Could not get the pdf page %zu from the document", pdfPageNo);
-            renderMissingPdfPage(cr, pageWidth, pageHeight);
-            return;
-        }
-
         xoj::view::Mask buffer(cairo_get_target(cr), Range(0, 0, popplerPage->getWidth(), popplerPage->getHeight()),
                                renderZoom, CAIRO_CONTENT_COLOR_ALPHA);
         popplerPage->render(buffer.get());
@@ -165,4 +169,5 @@ void PdfCache::renderMissingPdfPage(cairo_t* cr, double pageWidth, double pageHe
     cairo_text_extents(cr, strMissing.c_str(), &extents);
     cairo_move_to(cr, pageWidth / 2 - extents.width / 2, pageHeight / 2 - extents.height / 2);
     cairo_text_path(cr, strMissing.c_str());
+    cairo_fill(cr);
 }

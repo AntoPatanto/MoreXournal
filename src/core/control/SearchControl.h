@@ -33,6 +33,11 @@ public:
 
     bool search(const std::string& text, size_t index, size_t* occurrences, XojPdfRectangle* UpperMostMatch);
 
+    /// To be called when elements or layers of the page may have changed: the results are out of date
+    void contentChanged() { outdated = true; }
+    /// Updates the results if they are out of date
+    void refresh();
+
     const std::vector<XojPdfRectangle>& getResults() const { return results; }
 
     const XojPdfRectangle* getHighlightRect() const { return highlightRect; }
@@ -47,6 +52,8 @@ private:
     std::string currentText;
     XojPdfRectangle* highlightRect = nullptr;
 
+    std::vector<XojPdfRectangle> pdfResults;  ///< The results in the PDF page only
     std::vector<XojPdfRectangle> results;
+    bool outdated = false;
     std::shared_ptr<xoj::util::DispatchPool<xoj::view::SearchResultView>> viewPool;
 };

@@ -2,6 +2,7 @@
 
 #include <algorithm>  // for max, min, minmax
 #include <memory>     // for __shared_ptr_access
+#include <mutex>      // for lock_guard
 
 #include <gdk/gdk.h>  // for GDK_KEY_Control_L
 
@@ -120,12 +121,20 @@ auto VerticalToolHandler::finalize() -> std::unique_ptr<MoveUndoAction> {
     }
 
     const double dY = this->endY - this->startY;
-    auto undo = std::make_unique<MoveUndoAction>(this->layer, this->page, this->refElements(), 0, dY, this->layer,
-                                                 this->page);
+    std::unique_ptr<MoveUndoAction> undo;
+    if (dY != 0.0) {
+        undo = std::make_unique<MoveUndoAction>(this->layer, this->page, this->refElements(), 0, dY, this->layer,
+                                                this->page);
+    }
 
-    for (auto&& e: this->elements) {
-        e->move(0, dY);
-        this->layer->addElement(std::move(e));
+    {
+        std::lock_guard lock(*this->control->getDocument());
+        for (auto&& e: this->elements) {
+            if (dY != 0.0) {
+                e->move(0, dY);
+            }
+            this->layer->addElement(std::move(e));
+        }
     }
     this->elements.clear();
 
@@ -133,6 +142,15 @@ auto VerticalToolHandler::finalize() -> std::unique_ptr<MoveUndoAction> {
     page->fireRangeChanged(this->ownedElementsOriginalBoundingBox);
 
     return undo;
+}
+
+auto VerticalToolHandler::cloneMovedElements() const -> InsertionOrder {
+    InsertionOrder copies;
+    copies.reserve(this->elements.size());
+    for (auto const& e: this->elements) {
+        copies.emplace_back(e->clone()).e->move(0, this->endY - this->startY);
+    }
+    return copies;
 }
 
 double VerticalToolHandler::getPageWidth() const { return page->getWidth(); }

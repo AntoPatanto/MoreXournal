@@ -128,12 +128,16 @@ auto SidebarIndexPage::treeSearchFunction(GtkTreeModel* model, gint column, cons
         return true;
     }
 
-    gchar* tmp = g_utf8_normalize(key, -1, G_NORMALIZE_DEFAULT);
-    gchar* enteredstring = g_utf8_casefold(tmp, -1);
+    gchar* tmp = g_utf8_normalize(text, -1, G_NORMALIZE_DEFAULT);
+    g_free(text);
+    if (tmp == nullptr) {  // Not valid UTF-8
+        return true;
+    }
+    gchar* normalized = g_utf8_casefold(tmp, -1);
     g_free(tmp);
 
-    tmp = g_utf8_normalize(text, -1, G_NORMALIZE_DEFAULT);
-    gchar* normalized = g_utf8_casefold(tmp, -1);
+    tmp = g_utf8_normalize(key, -1, G_NORMALIZE_DEFAULT);
+    gchar* enteredstring = g_utf8_casefold(tmp, -1);
     g_free(tmp);
 
     if (g_str_has_prefix(normalized, enteredstring)) {
@@ -151,7 +155,7 @@ auto SidebarIndexPage::treeSearchFunction(GtkTreeModel* model, gint column, cons
 
     gchar* word = normalized;
     gboolean result = true;
-    for (size_t i = 0; i < (len - 1); i++) {
+    for (size_t i = 0; i < len; i++) {
         if (log_attrs[i].is_word_start && g_str_has_prefix(word, enteredstring)) {
             result = false;
             break;

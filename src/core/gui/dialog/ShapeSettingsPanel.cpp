@@ -87,12 +87,6 @@ GtkScale* makeScale(double minVal, double maxVal, double step, double page, doub
     gtk_scale_add_mark(GTK_SCALE(scale), markVal, GTK_POS_BOTTOM, nullptr);
     gtk_widget_set_hexpand(scale, true);
     gtk_widget_set_valign(scale, GTK_ALIGN_CENTER);
-    // Let mouse-wheel scrolling scroll the Preferences pane instead of accidentally moving sliders under the pointer.
-    g_signal_connect(scale, "scroll-event", G_CALLBACK(+[](GtkWidget* widget, GdkEventScroll*, gpointer) -> gboolean {
-                         g_signal_stop_emission_by_name(widget, "scroll-event");
-                         return false;
-                     }),
-                     nullptr);
     return GTK_SCALE(scale);
 }
 
@@ -591,10 +585,7 @@ void ShapeSettingsPanel::onAdvancedParamChanged() {
 void ShapeSettingsPanel::onRestoreDefaults() {
     updatingSliders = true;
 
-    gtk_range_set_value(GTK_RANGE(delayScale), 400.0);
-    gtk_range_set_value(GTK_RANGE(jitterScale), xoj::shapes::HOLD_TOLERANCE_PX_RANGE.def);
     gtk_range_set_value(GTK_RANGE(sensitivityScale), xoj::shapes::SHAPE_SENSITIVITY_DEFAULT);
-    gtk_range_set_value(GTK_RANGE(minSizeScale), xoj::shapes::STROKE_MIN_SIZE_RANGE.def);
     applyParamsToAdvancedSliders(ShapeRecognizerParams{});
     customThresholds = false;
 

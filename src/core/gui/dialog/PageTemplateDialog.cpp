@@ -21,9 +21,10 @@
 #include "model/PageType.h"           // for PageType
 #include "util/Color.h"               // for GdkRGBA_to_argb, rgb_t...
 #include "util/PathUtil.h"            // for fromGFile, readString
+#include "util/PlaceholderString.h"   // for PlaceholderString
 #include "util/PopupWindowWrapper.h"  // for PopupWindowWrapper
 #include "util/XojMsgBox.h"           // for XojMsgBox
-#include "util/i18n.h"                // for _
+#include "util/i18n.h"                // for _, _F, FS
 #include "util/serdesstream.h"        // for serdes_stream
 
 #include "FormatDialog.h"  // for FormatDialog
@@ -143,7 +144,11 @@ void PageTemplateDialog::loadFromFile() {
         if (!contents.has_value()) {
             return;
         }
-        model.parse(*contents);
+        if (!model.parse(*contents)) {
+            const auto msg = FS(_F("Error reading template file \"{1}\"") % path.u8string());
+            XojMsgBox::showErrorToUser(this->getWindow(), msg);
+            return;
+        }
 
         updateDataFromModel();
     });

@@ -37,14 +37,16 @@
 #include "util/gtk4_helper.h"
 #include "util/raii/CStringWrapper.h"
 #include "util/raii/GObjectSPtr.h"
+#include "util/safe_casts.h"
 
 #include "config.h"
 #include "filesystem.h"
 
 static constexpr const char* UI_RESOURCE = "/org/xournalpp/wrapper/ui/crashDialog.glade";
 
-// See CrashHandler::emergencySave()
+// See emergencySave() in CrashHandler.cpp
 static constexpr const char* EMERGENCY_SAVE_MSG_REGEX = "Successfully saved document to \"(.*)\"";
+static constexpr const char* NOTHING_TO_SAVE_MSG = "There are no unsaved changes to recover";
 
 static auto escape(const std::string& str) {
     return xoj::util::OwnedCString::assumeOwnership(g_uri_escape_string(str.c_str(), nullptr, true));
@@ -82,6 +84,19 @@ static std::string makeCrashReportURL() {
     return str.str();
 }
 
+/// Consumes the bytes. Unlike g_subprocess_communicate_utf8(), this keeps the output if some of it is not valid UTF-8
+static std::string toString(GBytes* bytes) {
+    std::string res;
+    if (bytes) {
+        gsize size = 0;
+        if (const auto* data = static_cast<const char*>(g_bytes_get_data(bytes, &size)); data) {
+            res.assign(data, size);
+        }
+        g_bytes_unref(bytes);
+    }
+    return res;
+}
+
 static void activate(GtkApplication* app, std::string* str) {
     xoj::util::GObjectSPtr<GtkBuilder> builder(gtk_builder_new_from_resource(UI_RESOURCE), xoj::util::adopt);
     auto* window = GTK_WIDGET(gtk_builder_get_object(builder.get(), "crashDialog"));
@@ -92,7 +107,9 @@ static void activate(GtkApplication* app, std::string* str) {
     auto* entry = GTK_ENTRY(gtk_builder_get_object(builder.get(), "entryPathEmergencySave"));
     std::smatch res;
     std::regex_search(*str, res, std::regex(EMERGENCY_SAVE_MSG_REGEX));
-    if (res.empty()) {
+    if (str->find(NOTHING_TO_SAVE_MSG) != std::string::npos) {
+        gtk_editable_set_text(GTK_EDITABLE(entry), "All changes were already saved");
+    } else if (res.empty()) {
         gtk_editable_set_text(GTK_EDITABLE(entry), "FAILED");
         gtk_widget_add_css_class(GTK_WIDGET(entry), "error");
     } else {
@@ -214,21 +231,25 @@ auto main(int argc, char* argv[]) -> int {
         g_error_free(err);
         err = nullptr;
     } else {
-        xoj::util::OwnedCString stdoutBuffer;
+        GBytes* stdoutBytes = nullptr;
 #ifdef _WIN32  // On Windows, STDERR_MERGE does not work. See https://gitlab.gnome.org/GNOME/glib/-/issues/3723
-        xoj::util::OwnedCString stderrBuffer;
+        GBytes* stderrBytes = nullptr;
 #endif
 
         std::cout << "MoreXournal started with PID: " << g_subprocess_get_identifier(p.get()) << std::endl;
         errorlog << "MoreXournal started with PID: " << g_subprocess_get_identifier(p.get()) << std::endl;
 
-        g_subprocess_communicate_utf8(p.get(), nullptr, nullptr, stdoutBuffer.contentReplacer(),
+        g_subprocess_communicate(p.get(), nullptr, nullptr, &stdoutBytes,
 #ifdef _WIN32  // On Windows, STDERR_MERGE does not work. See https://gitlab.gnome.org/GNOME/glib/-/issues/3723
-                                      stderrBuffer.contentReplacer(),
+                                 &stderrBytes,
 #else
-                                      nullptr,
+                                 nullptr,
 #endif
-                                      &err);
+                                 &err);
+        const std::string stdoutBuffer = toString(stdoutBytes);
+#ifdef _WIN32
+        const std::string stderrBuffer = toString(stderrBytes);
+#endif
 
         if (g_subprocess_get_if_exited(p.get())) {
             exitstatus = g_subprocess_get_exit_status(p.get());
@@ -258,15 +279,21 @@ auto main(int argc, char* argv[]) -> int {
         errorlog << xoj::util::getVersionInfo();
         errorlog << "  (The GDK backend is probably printed out below)\n";
 
-        errorlog << "\n*** Output: ***\n\n" << stdoutBuffer.get();
+        errorlog << "\n*** Output: ***\n\n" << stdoutBuffer;
 
 #ifdef _WIN32
-        errorlog << "\n\n*** Cerr: ***\n\n" << stderrBuffer.get();
+        errorlog << "\n\n*** Cerr: ***\n\n" << stderrBuffer;
 #endif
     }
 
-    GtkApplication* app = gtk_application_new("io.github.antopatanto.morexournal", G_APPLICATION_FLAGS_NONE);
-    g_signal_connect_data(app, "activate", xoj::util::wrap_for_g_callback_v<activate>, new std::string(errorlog.str()),
+    // The arguments, the output and the paths may contain any byte, but GTK only shows valid UTF-8
+    const std::string log = errorlog.str();
+    const auto validLog =
+            xoj::util::OwnedCString::assumeOwnership(g_utf8_make_valid(log.data(), as_signed(log.size())));
+
+    // Non-unique: if two windows crash, each one needs its own report
+    GtkApplication* app = gtk_application_new("io.github.antopatanto.morexournal", G_APPLICATION_NON_UNIQUE);
+    g_signal_connect_data(app, "activate", xoj::util::wrap_for_g_callback_v<activate>, new std::string(validLog.get()),
                           xoj::util::closure_notify_cb<std::string>, GConnectFlags(0));
 
     g_application_run(G_APPLICATION(app), 0, nullptr);

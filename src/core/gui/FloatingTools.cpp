@@ -159,7 +159,10 @@ GtkWidget* FloatingTools::createLayer() {
     gtk_style_context_add_class(gtk_widget_get_style_context(box), "mx-chip");
     gtk_widget_set_halign(box, GTK_ALIGN_START);
     gtk_widget_set_valign(box, GTK_ALIGN_START);
-    gtk_box_pack_start(GTK_BOX(box), item.get(), false, false, 0);
+    // GTK shows no tooltips in a child of an overlay without a window of its own, and the tooltip has the full name
+    GtkWidget* eventBox = gtk_event_box_new();
+    gtk_container_add(GTK_CONTAINER(eventBox), item.get());
+    gtk_box_pack_start(GTK_BOX(box), eventBox, true, true, 0);
     gtk_widget_show_all(box);
     return box;
 }
@@ -216,11 +219,22 @@ auto FloatingTools::getChildPosition(GtkOverlay* overlay, GtkWidget* widget, Gdk
         return false;
     }
 
+    if (isPill) {
+        self->pill->fitWidth(areaW - 2 * SIDE_GAP);
+    }
+
     GtkRequisition minimum;
     GtkRequisition natural;
     gtk_widget_get_preferred_size(widget, &minimum, &natural);
-    // Shrink to the page area if the natural size does not fit, never below the minimum size
-    const int w = std::max(minimum.width, std::min(natural.width, areaW - 2 * SIDE_GAP));
+    int available = areaW - 2 * SIDE_GAP;
+    if (isLayer) {
+        // A long layer name must not cover the zoom buttons
+        int zoomWidth = 0;
+        gtk_widget_get_preferred_width(self->zoom.get(), nullptr, &zoomWidth);
+        available = areaW - 2 * CORNER_GAP - zoomWidth;
+    }
+    // Shrink if the natural size does not fit, never below the minimum size
+    const int w = std::max(minimum.width, std::min(natural.width, available));
     const int h = natural.height;
     allocation->width = w;
     allocation->height = h;

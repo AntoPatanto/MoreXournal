@@ -35,7 +35,6 @@ auto Text::cloneText() const -> std::unique_ptr<Text> {
 
     text->font = this->font;
     text->text = this->text;
-    text->inEditing = this->inEditing;
     text->wrapWidth = this->wrapWidth;
     text->align = this->align;
     text->justify = this->justify;
@@ -193,22 +192,21 @@ auto Text::findText(const std::string& search) const -> std::vector<XojPdfRectan
     std::string text = StringUtils::toLowerCase(this->text);
     std::string pattern = StringUtils::toLowerCase(search);
 
-    const auto& origin = this->getOrigin();
-
     std::vector<XojPdfRectangle> list;
 
     for (size_t pos = text.find(pattern); pos != std::string::npos; pos = text.find(pattern, pos + 1)) {
-        XojPdfRectangle mark;
         PangoRectangle rect = {0};
         pango_layout_index_to_pos(layout.get(), static_cast<int>(pos), &rect);
-        mark.x1 = (static_cast<double>(rect.x)) / PANGO_SCALE + origin.x;
-        mark.y1 = (static_cast<double>(rect.y)) / PANGO_SCALE + origin.y;
+        const double x1 = static_cast<double>(rect.x) / PANGO_SCALE;
+        const double y1 = static_cast<double>(rect.y) / PANGO_SCALE;
 
         pango_layout_index_to_pos(layout.get(), static_cast<int>(pos + patternLength - 1), &rect);
-        mark.x2 = (static_cast<double>(rect.x) + rect.width) / PANGO_SCALE + origin.x;
-        mark.y2 = (static_cast<double>(rect.y) + rect.height) / PANGO_SCALE + origin.y;
+        const double x2 = (static_cast<double>(rect.x) + rect.width) / PANGO_SCALE;
+        const double y2 = (static_cast<double>(rect.y) + rect.height) / PANGO_SCALE;
 
-        list.push_back(mark);
+        // The bounds of the mark on the page, where the text may be scaled or rotated
+        const auto r = this->getTransformation() * Rectangle<double>(x1, y1, x2 - x1, y2 - y1);
+        list.emplace_back(r.x, r.y, r.x + r.width, r.y + r.height);
     }
 
     return list;

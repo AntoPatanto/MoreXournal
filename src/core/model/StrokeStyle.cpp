@@ -1,5 +1,6 @@
 #include "StrokeStyle.h"
 
+#include <cmath>     // for isfinite
 #include <cstring>   // for memcmp, strcmp, strncmp
 #include <iomanip>   // for setprecision
 #include <iterator>  // for ostream_iterator
@@ -55,11 +56,18 @@ auto StrokeStyle::parseStyle(const std::string& style) -> LineStyle {
     std::vector<double> dashes;
 
     dashStream.seekg(strlen(CUSTOM_KEY));
+    double sum = 0.0;
     for (double value; dashStream >> value;) {
+        if (!std::isfinite(value) || value < 0.0) {
+            return LineStyle();
+        }
+        sum += value;
         dashes.push_back(value);
     }
 
-    if (dashes.empty()) {
+    // Reject patterns that sum to zero or below formatStyle()'s 2-decimal precision, which stall rendering or put Cairo
+    // in an error state.
+    if (dashes.empty() || !std::isfinite(sum) || sum < 0.01) {
         return LineStyle();
     }
 

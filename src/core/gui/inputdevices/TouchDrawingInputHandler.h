@@ -13,6 +13,7 @@
 
 #include <gdk/gdk.h>  // for GdkEventSequence
 
+#include "DeviceId.h"         // for DeviceId
 #include "PenInputHandler.h"  // for PenInputHandler
 
 class InputContext;
@@ -22,12 +23,16 @@ class TouchDrawingInputHandler: public PenInputHandler {
 private:
     GdkEventSequence* primarySequence = nullptr;
     GdkEventSequence* secondarySequence = nullptr;
+    DeviceId primaryDeviceId;
 
 public:
     explicit TouchDrawingInputHandler(InputContext* inputContext);
     ~TouchDrawingInputHandler() override;
 
     bool handleImpl(InputEvent const& event) override;
+    void onBlock() override;
+    void onUnblock() override;
+    void resetTouchState();
 
 protected:
     /**

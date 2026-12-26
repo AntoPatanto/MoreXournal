@@ -90,6 +90,7 @@ void SidebarPreviewBaseEntry::drawLoadingPage() {
     cairo_move_to(cr2, (page->getWidth() - ex.width) / 2 - ex.x_bearing,
                   (page->getHeight() - ex.height) / 2 - ex.y_bearing);
     cairo_text_path(cr2, txtLoading);
+    cairo_fill(cr2);
 
     cairo_destroy(cr2);
 }

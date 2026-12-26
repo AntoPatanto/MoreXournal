@@ -45,7 +45,14 @@ auto PortAudioProducer::getSelectedInputDevice() const -> DeviceInfo {
     }
 }
 
-auto PortAudioProducer::isRecording() const -> bool { return this->inputStream && this->inputStream->isActive(); }
+auto PortAudioProducer::isRecording() const -> bool {
+    try {
+        return this->inputStream && this->inputStream->isActive();
+    } catch (const portaudio::PaException& e) {
+        g_message("PortAudioProducer: The state of the stream is unknown\nCaused by: %s", e.what());
+        return false;
+    }
+}
 
 auto PortAudioProducer::startRecording() -> bool {
     // Check if there already is a recording

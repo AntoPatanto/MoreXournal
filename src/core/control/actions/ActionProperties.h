@@ -219,22 +219,12 @@ struct ActionProperties<Action::ARRANGE_SELECTION_ORDER> {
 
 template <>
 struct ActionProperties<Action::MOVE_SELECTION_LAYER_UP> {
-    static void callback(GSimpleAction*, GVariant*, Control* ctrl) {
-        // moveSelectionToLayer takes layer number (layerid - 1) not id
-        // therefore the new layer is "layerid - 1 + 1"
-        ctrl->moveSelectionToLayer(ctrl->getCurrentPage()->getSelectedLayerId());
-    }
+    static void callback(GSimpleAction*, GVariant*, Control* ctrl) { ctrl->moveSelectionToNextLayer(/*up=*/true); }
 };
 
 template <>
 struct ActionProperties<Action::MOVE_SELECTION_LAYER_DOWN> {
-    static void callback(GSimpleAction*, GVariant*, Control* ctrl) {
-        if (ctrl->getLayerController()->getCurrentLayerId() >= 2) {
-            // moveSelectionToLayer takes layer number (layerid - 1) not id
-            // therefore the new layer is "layerid - 1 - 1"
-            ctrl->moveSelectionToLayer(ctrl->getCurrentPage()->getSelectedLayerId() - 2);
-        }
-    }
+    static void callback(GSimpleAction*, GVariant*, Control* ctrl) { ctrl->moveSelectionToNextLayer(/*up=*/false); }
 };
 
 template <>
@@ -330,7 +320,10 @@ struct ActionProperties<Action::SHOW_SIDEBAR> {
 template <>
 struct ActionProperties<Action::SHOW_TOOLBAR> {
     using state_type = bool;
-    static state_type initialState(Control* ctrl) { return ctrl->getSettings()->isToolbarVisible(); }
+    static state_type initialState(Control* ctrl) {
+        Settings* settings = ctrl->getSettings();
+        return settings->getViewModes().at(settings->getActiveViewMode()).showToolbar;
+    }
     static void callback(GSimpleAction*, GVariant* p, Control* ctrl) { ctrl->setShowToolbar(g_variant_get_boolean(p)); }
 };
 
@@ -1134,9 +1127,8 @@ struct ActionProperties<Action::LAYER_MERGE_DOWN> {
 template <>
 struct ActionProperties<Action::LAYER_RENAME> {
     static void callback(GSimpleAction*, GVariant*, Control* ctrl) {
-        xoj::popup::PopupWindowWrapper<RenameLayerDialog> dialog(
-                ctrl->getGladeSearchPath(), ctrl->getUndoRedoHandler(), ctrl->getLayerController(),
-                ctrl->getLayerController()->getCurrentPage()->getSelectedLayer());
+        xoj::popup::PopupWindowWrapper<RenameLayerDialog> dialog(ctrl->getGladeSearchPath(), ctrl->getUndoRedoHandler(),
+                                                                 ctrl->getLayerController());
         dialog.show(ctrl->getGtkWindow());
     }
 };

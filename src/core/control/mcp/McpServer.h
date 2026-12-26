@@ -11,7 +11,9 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <list>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -27,6 +29,34 @@ namespace xoj::mcp {
 struct ConnectedClient {
     std::string name;
     std::chrono::steady_clock::time_point lastSeen;
+};
+
+struct ConnectionSlot {
+    /// Ends the reads and writes of this connection
+    GCancellable* cancellable = g_cancellable_new();
+    bool authorized = false;
+
+    ConnectionSlot() = default;
+    ConnectionSlot(const ConnectionSlot&) = delete;
+    ConnectionSlot& operator=(const ConnectionSlot&) = delete;
+    ~ConnectionSlot() { g_object_unref(cancellable); }
+};
+
+/// Tracks open connections and enforces the limits on unauthorized and authorized requests.
+class ConnectionPool {
+public:
+    /// Register a new connection. Evicts the oldest unauthorized one if the limit is reached.
+    /// Returns nullptr once closed.
+    auto admit() -> std::shared_ptr<ConnectionSlot>;
+    /// Promote an admitted connection to authorized; returns false if evicted, closed, or at capacity.
+    auto authorize(ConnectionSlot& connection) -> bool;
+    void release(const std::shared_ptr<ConnectionSlot>& connection);
+    void close();
+
+private:
+    std::mutex mutex;
+    bool closed = false;
+    std::list<std::shared_ptr<ConnectionSlot>> connections;
 };
 
 class McpServer {
@@ -69,6 +99,9 @@ private:
     static gboolean onIncomingConnection(GThreadedSocketService* service, GSocketConnection* connection,
                                          GObject* sourceObject, gpointer userData);
     static void handleConnection(const std::shared_ptr<SharedState>& state, GSocketConnection* connection);
+    /// Reads and answers one request. Calls authorize once the client has shown the token; false means no free place.
+    static void handleRequest(const std::shared_ptr<SharedState>& state, GSocketConnection* connection,
+                              GCancellable* cancellable, const std::function<bool()>& authorize);
 
     std::shared_ptr<SharedState> state;
     GSocketService* service = nullptr;

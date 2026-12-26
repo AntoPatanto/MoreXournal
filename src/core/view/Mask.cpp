@@ -1,5 +1,7 @@
 #include "Mask.h"
 
+#include <algorithm>  // for max, min
+#include <cmath>      // for floor
 #include <iostream>
 
 #include <cairo.h>
@@ -98,27 +100,47 @@ void Mask::constructorImpl(DPIInfoType dpiInfo, const Range& extent, double zoom
     });
 }
 
+auto Mask::limitZoom(double zoom, double width, double height, double DPIScaling) -> double {
+    constexpr double MAX_SURFACE_SIZE = 32767;  // Not exposed by cairo
+    // One less, as the size of a mask is rounded up
+    return std::min(zoom, (std::floor(MAX_SURFACE_SIZE / DPIScaling) - 1) / std::max({width, height, 1.0}));
+}
+
 auto Mask::get() -> cairo_t* { return cr.get(); }
 
 bool Mask::isInitialized() const { return cr; }
 
+bool Mask::hasUsableSurface() const {
+    return cairo_surface_status(cairo_get_target(const_cast<cairo_t*>(cr.get()))) == CAIRO_STATUS_SUCCESS;
+}
+
 void Mask::blitTo(cairo_t* targetCr) const {
     xoj_assert(isInitialized());
+    if (!hasUsableSurface()) {
+        return;
+    }
     xoj::util::CairoSaveGuard guard(targetCr);
     cairo_scale(targetCr, 1. / zoom, 1. / zoom);
     cairo_mask_surface(targetCr, cairo_get_target(const_cast<cairo_t*>(cr.get())), xOffset, yOffset);
 }
 
-void Mask::paintTo(cairo_t* targetCr) const {
+void Mask::paintTo(cairo_t* targetCr, cairo_filter_t filter) const {
     xoj_assert(isInitialized());
+    if (!hasUsableSurface()) {
+        return;
+    }
     xoj::util::CairoSaveGuard guard(targetCr);
     cairo_scale(targetCr, 1. / zoom, 1. / zoom);
     cairo_set_source_surface(targetCr, cairo_get_target(const_cast<cairo_t*>(cr.get())), xOffset, yOffset);
+    cairo_pattern_set_filter(cairo_get_source(targetCr), filter);
     cairo_paint(targetCr);
 }
 
 void Mask::paintToWithAlpha(cairo_t* targetCr, uint8_t alpha) const {
     xoj_assert(isInitialized());
+    if (!hasUsableSurface()) {
+        return;
+    }
     xoj::util::CairoSaveGuard guard(targetCr);
     cairo_scale(targetCr, 1. / zoom, 1. / zoom);
     cairo_set_source_surface(targetCr, cairo_get_target(const_cast<cairo_t*>(cr.get())), xOffset, yOffset);

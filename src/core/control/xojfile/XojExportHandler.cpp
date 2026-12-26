@@ -24,7 +24,14 @@ XojExportHandler::XojExportHandler() = default;
 
 XojExportHandler::~XojExportHandler() = default;
 
-void XojExportHandler::visitImage(XmlImageNode* image, const Image* i) { image->setImage(i->getImage()); }
+void XojExportHandler::visitImage(XmlImageNode* image, const Image* i) {
+    if (auto* surface = i->getImage(); surface) {
+        image->setImage(surface);
+    } else {
+        // Damaged image
+        image->setImageData(i->getBinaryData());
+    }
+}
 
 /**
  * Export the fill attributes

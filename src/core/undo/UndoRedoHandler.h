@@ -11,8 +11,9 @@
 
 #pragma once
 
-#include <string>  // for string
-#include <vector>  // for vector
+#include <cstdint>  // for uint64_t
+#include <string>   // for string
+#include <vector>   // for vector
 
 #include "model/PageRef.h"  // for PageRef
 
@@ -51,8 +52,16 @@ public:
 
     bool isChanged();
     bool isChangedAutosave();
-    void documentAutosaved();
-    void documentSaved();
+    /**
+     * A state of the document is identified by the id of the last action that led to it, or by 0 if there was none.
+     * Ids and not pointers: a new action may get the address of a deleted one.
+     */
+    uint64_t currentState();
+    /// @param state The state that was written, which may be older than the current one
+    void documentAutosaved(uint64_t state);
+    void documentSaved(uint64_t state);
+    /// The document exists nowhere but in a recovery file: it counts as changed, whatever is undone, until it is saved
+    void documentRecovered();
 
 private:
     void clearRedo();
@@ -79,8 +88,12 @@ private:
     };
     UndoStack stack;
 
-    UndoAction* savedUndo = nullptr;
-    UndoAction* autosavedUndo = nullptr;
+    uint64_t savedState = 0;
+    uint64_t autosavedState = 0;
+    /// State of the document when everything that can be undone is undone: the last action dropped by a full stack
+    uint64_t oldestState = 0;
+    bool neverSaved = false;
+    bool neverAutosaved = false;
 
     std::vector<UndoRedoListener*> listener;
 

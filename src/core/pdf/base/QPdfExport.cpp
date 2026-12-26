@@ -3,6 +3,7 @@
 #ifdef ENABLE_QPDF
 
 #include <algorithm>
+#include <memory>  // for make_unique, unique_ptr
 #include <sstream>  // for ostringstream
 #include <vector>   // for vector
 
@@ -11,7 +12,9 @@
 #define POINTERHOLDER_TRANSITION 4  // Only used for QPDF 11
 #endif
 #include <qpdf/QPDF.hh>
+#include <qpdf/QPDFAcroFormDocumentHelper.hh>
 #include <qpdf/QPDFPageDocumentHelper.hh>
+#include <qpdf/QPDFPageLabelDocumentHelper.hh>
 #include <qpdf/QPDFPageObjectHelper.hh>
 #include <qpdf/QPDFWriter.hh>
 
@@ -29,6 +32,62 @@ QPdfExport::QPdfExport(const Document* doc, ProgressListener* progressListener):
 
 QPdfExport::~QPdfExport() = default;
 
+static void updatePageLabels(QPDF& background, size_t originalPageCount,
+                             const std::vector<HybridPdfExport::OutputPageInfo>& outputPageInfos) {
+    QPDFPageLabelDocumentHelper labelHelper(background);
+    if (!labelHelper.hasPageLabels()) {
+        return;
+    }
+
+    // Keep the original /PageLabels tree untouched when output pages match the original order.
+    bool isIdentity = outputPageInfos.size() == originalPageCount;
+    if (isIdentity) {
+        for (size_t i = 0; i < originalPageCount; ++i) {
+            if (outputPageInfos[i].pdfBackgroundPageNumber != i) {
+                isIdentity = false;
+                break;
+            }
+        }
+    }
+    if (isIdentity) {
+        return;
+    }
+
+    bool hasAnyPdfPage = std::any_of(outputPageInfos.begin(), outputPageInfos.end(),
+                                     [](const auto& info) { return info.pdfBackgroundPageNumber != npos; });
+    if (!hasAnyPdfPage) {
+        background.getRoot().removeKey("/PageLabels");
+        return;
+    }
+
+    std::vector<QPDFObjectHandle> newLabels;
+    size_t i = 0;
+    while (i < outputPageInfos.size()) {
+        const size_t bgStart = outputPageInfos[i].pdfBackgroundPageNumber;
+        if (bgStart == npos) {
+            // Give inserted non-PDF pages an empty label entry so following PDF pages keep their labels.
+            newLabels.push_back(QPDFObjectHandle::newInteger(as_signed(i)));
+            newLabels.push_back(QPDFObjectHandle::newDictionary());
+            while (i < outputPageInfos.size() && outputPageInfos[i].pdfBackgroundPageNumber == npos) {
+                ++i;
+            }
+        } else {
+            const size_t runStart = i;
+            size_t bgEnd = bgStart;
+            ++i;
+            while (i < outputPageInfos.size() && outputPageInfos[i].pdfBackgroundPageNumber == bgEnd + 1) {
+                bgEnd = outputPageInfos[i].pdfBackgroundPageNumber;
+                ++i;
+            }
+            labelHelper.getLabelsForPageRange(as_signed(bgStart), as_signed(bgEnd), as_signed(runStart), newLabels);
+        }
+    }
+
+    QPDFObjectHandle pageLabels = QPDFObjectHandle::newDictionary();
+    pageLabels.replaceKey("/Nums", QPDFObjectHandle::newArray(newLabels));
+    background.getRoot().replaceKey("/PageLabels", background.makeIndirectObject(pageLabels));
+}
+
 static void reorderBackgrounds(QPDF& background, const std::vector<HybridPdfExport::OutputPageInfo>& outputPageInfos) {
     auto pageHelper = QPDFPageDocumentHelper(background);
     // We may need to shuffle the pages around: Remember the original pages addresses.
@@ -36,6 +95,7 @@ static void reorderBackgrounds(QPDF& background, const std::vector<HybridPdfExpo
     auto count = backgroundPages.size();
     // Count occurrences of background pages: the user might have duplicated or removed pages
     auto occurrences = HybridPdfExport::countOccurrences(count, outputPageInfos);
+    updatePageLabels(background, count, outputPageInfos);
 
     size_t nbValidPages = 0;
     std::optional<QPDFPageObjectHelper> lastPageSet;
@@ -92,7 +152,11 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
         overlay.processMemoryFile("overlay", overlaydata.data(), overlaydata.length());
 
         QPDF background;
-        background.processFile(char_cast(doc->getPdfFilepath().u8string().c_str()));  // TODO: UTF8 is ok?
+        if (auto memData = doc->getPdfDocument().getMemoryData(); memData.has_value()) {
+            background.processMemoryFile("attached.pdf", memData->data(), memData->size());
+        } else {
+            background.processFile(char_cast(doc->getPdfFilepath().u8string().c_str()));  // TODO: UTF8 is ok?
+        }
 
         reorderBackgrounds(background, outputPageInfos);
 
@@ -104,6 +168,9 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
             auto&& xobj = overlaysAsXObjects.emplace_back(p.getFormXObjectForPage());
             xobj.getDict().getKey("/Group").removeKey("/I");
         }
+
+        std::unique_ptr<QPDFAcroFormDocumentHelper> bgAcroForm;
+        std::unique_ptr<QPDFAcroFormDocumentHelper> overlayAcroForm;
 
         auto outputPages = QPDFPageDocumentHelper(background).getAllPages();
         for (size_t n = 0, overlayPagesConsumed = 0; n < outputPageInfos.size(); n++) {
@@ -120,10 +187,20 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
 
                     auto localXObj = background.copyForeignObject(overlaysAsXObjects[overlayPagesConsumed]);
 
-                    // Generate content to place the form XObject centered within destination page's trim box.
+                    // Poppler clips the crop box to the media box and ignores /UserUnit, so place the overlay
+                    // across the visible rectangle and allow scaling up when /UserUnit > 1.
+                    auto crop = page.getCropBox().getArrayAsRectangle();
+                    auto media = page.getMediaBox().getArrayAsRectangle();
+                    QPDFObjectHandle::Rectangle visibleRect(
+                            std::max(crop.llx, media.llx), std::max(crop.lly, media.lly), std::min(crop.urx, media.urx),
+                            std::min(crop.ury, media.ury));
+                    if (visibleRect.llx >= visibleRect.urx || visibleRect.lly >= visibleRect.ury) {
+                        visibleRect = media;
+                    }
                     QPDFMatrix m;
-                    std::string content =
-                            page.placeFormXObject(localXObj, name, page.getCropBox().getArrayAsRectangle(), m);
+                    std::string content = page.placeFormXObject(localXObj, name, visibleRect, m,
+                                                                /*invert_transformations=*/true,
+                                                                /*allow_shrink=*/true, /*allow_expand=*/true);
                     if (!content.empty()) {
                         // Append the content to the page's content. Surround the original content with q...Q to
                         // the new content from the page's original content.
@@ -136,6 +213,20 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
                         page.addPageContents(QPDFObjectHandle::newStream(&background, "q\n"), true);
                         page.addPageContents(QPDFObjectHandle::newStream(&background, "\nQ\n" + content), false);
 #endif
+                        if (overlayPages[overlayPagesConsumed].getObjectHandle().hasKey("/Annots")) {
+                            if (!bgAcroForm) {
+                                bgAcroForm = std::make_unique<QPDFAcroFormDocumentHelper>(background);
+                                overlayAcroForm = std::make_unique<QPDFAcroFormDocumentHelper>(overlay);
+                            }
+                            // Copies of a page share an indirect array, and copyAnnotations() adds to it in place
+                            if (auto annots = page.getObjectHandle().getKey("/Annots");
+                                annots.isArray() && annots.isIndirect()) {
+                                page.getObjectHandle().replaceKey("/Annots", annots.shallowCopy());
+                            }
+                            // Form XObjects carry drawing commands only, not /Annots such as Cairo link tags.
+                            page.copyAnnotations(overlayPages[overlayPagesConsumed], m, bgAcroForm.get(),
+                                                 overlayAcroForm.get());
+                        }
                     }
                 } else {
                     // Simply insert the overlay as a page
@@ -169,7 +260,8 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
         replaceKey("/Producer", (std::string(PROJECT_STRING) + " + QPDF " + QPDF_VERSION));
         replaceKey("/ModDate", createPDFDateStringForNow());
 
-        QPDFWriter writer(background, char_cast(saveDestination.u8string().data()));  // is UTF8 ok?
+        const auto destination = saveDestination.u8string();            // The writer keeps a pointer to it
+        QPDFWriter writer(background, char_cast(destination.c_str()));  // is UTF8 ok?
         writer.setObjectStreamMode(qpdf_o_generate);  // Compress the remaining document structure
         writer.write();
     } catch (const std::exception& e) {

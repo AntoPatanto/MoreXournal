@@ -114,9 +114,7 @@ auto Stroke::cloneStroke() const -> std::unique_ptr<Stroke> {
     s->applyStyleFrom(this);
     s->points = this->points;
     s->shape = this->shape;
-    s->boundingBox = this->boundingBox;
-    s->snappedBounds = this->snappedBounds;
-    s->sizeCalculated = this->sizeCalculated;
+    s->copySizeFrom(*this);
     return s;
 }
 
@@ -497,7 +495,9 @@ void Stroke::scalePressure(double factor) {
         return;
     }
     for (auto&& p: this->points) {
-        p.z *= factor;
+        if (p.z != Point::NO_PRESSURE) {  // e.g. the last point
+            p.z *= factor;
+        }
     }
     this->sizeCalculated = false;
 }
@@ -596,7 +596,10 @@ double Stroke::distanceTo(double x, double y) const {
     double distance = std::numeric_limits<double>::max();
     for (auto&& [p1, p2]: PairView(this->points)) {
         xoj::util::Point<double> v(p2.x - p1.x, p2.y - p1.y);
-        double ratio = std::clamp(((x - p1.x) * v.x + (y - p1.y) * v.y) / (v.x * v.x + v.y * v.y), 0., 1.);
+        const double squaredLength = v.x * v.x + v.y * v.y;
+        // Dots are made of two equal points
+        double ratio =
+                squaredLength == 0. ? 0. : std::clamp(((x - p1.x) * v.x + (y - p1.y) * v.y) / squaredLength, 0., 1.);
         /// Projection of (x,y) onto the segment [p1,p2]
         xoj::util::Point<double> projection(p1.x + ratio * v.x, p1.y + ratio * v.y);
         double width = p1.z == Point::NO_PRESSURE ? this->width : p1.z;
@@ -910,12 +913,13 @@ void Stroke::calcSize() const {
     if (this->points.empty()) {
         Element::boundingBox = Rectangle<double>{};
         Element::snappedBounds = Rectangle<double>{};
+        return;
     }
 
     double minSnapX = std::numeric_limits<double>::max();
-    double maxSnapX = std::numeric_limits<double>::min();
+    double maxSnapX = std::numeric_limits<double>::lowest();
     double minSnapY = std::numeric_limits<double>::max();
-    double maxSnapY = std::numeric_limits<double>::min();
+    double maxSnapY = std::numeric_limits<double>::lowest();
 
     auto halfThick = 0.0;
 

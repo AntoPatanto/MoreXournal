@@ -12,6 +12,8 @@
 #pragma once
 
 #include <cstddef>   // for size_t
+#include <cstdint>   // for uint64_t
+#include <functional>  // for function
 #include <memory>    // for unique_ptr
 #include <optional>  // for optional
 #include <string>    // for string, allocator
@@ -33,6 +35,7 @@
 #include "model/GeometryTool.h"                     // for GeometryTool
 #include "model/PageRef.h"                          // for PageRef
 #include "undo/UndoRedoHandler.h"                   // for UndoRedoHandler (ptr only)
+#include "util/raii/GSourceURef.h"                  // for GSourceURef
 
 #include "ClipboardHandler.h"  // for ClipboardListener
 #include "ToolHandler.h"       // for ToolListener
@@ -70,6 +73,7 @@ class XojFont;
 class XojPdfRectangle;
 class ActionDatabase;
 class NavigationHistory;
+struct FloatingElements;
 
 namespace xoj::mcp {
 class McpServer;
@@ -132,9 +136,27 @@ public:
     void saveAs(std::function<void(bool)> callback = [](bool) {});
 
     /**
-     * Marks the current document as saved if it is currently marked as unsaved.
+     * To be called when the document has been written to its file
+     * @param undoState What was written, see UndoRedoHandler::currentState()
      */
-    void resetSavedStatus();
+    void documentSaved(uint64_t undoState);
+
+    /**
+     * To be called when the current document was loaded from a recovery file: it counts as unsaved, and the file is
+     * kept until the document is saved or discarded.
+     */
+    void documentRecovered(fs::path file);
+    /// The recovery file of the current document, if any
+    const fs::path& getRecoveryFile() const { return recoveryFile; }
+
+    /// Whether the document is being written to its file. It can be edited in the meantime.
+    bool isSavingDocument() const { return isSaving; }
+
+    /// Changes whenever the current document is replaced by another one
+    size_t getDocumentSession() const { return documentSession; }
+
+    /// Copies of the elements that are not on their layer at the moment, as they would be put back
+    FloatingElements getFloatingElements() const;
 
     /**
      * Close the current document, prompting to save unsaved changes.
@@ -195,6 +217,8 @@ public:
     void setViewLayoutB2T(bool b2t);
 
     void setFullscreen(bool enabled);
+    /// Loads the matching view mode if the window manager put the window in or out of fullscreen
+    void followFullscreenState(bool fullscreen);
     void setShowSidebar(bool enabled);
     void setShowToolbar(bool enabled);
     void setShowMenubar(bool enabled);
@@ -266,13 +290,21 @@ public:
     /// applies to the tool and not to that shape
     void dismissTransientSelection();
 
-    void moveSelectionToLayer(size_t layerNo);
+    /// Moves the selection to the layer above (or below) its own one, on the page of the selection
+    void moveSelectionToNextLayer(bool up);
 
     void setCopyCutEnabled(bool enabled);
 
     void enableAutosave(bool enable);
 
     void clearSelectionEndText();
+    /// Like clearSelectionEndText(), and also puts everything else the user has not finished yet into the document
+    void finishPendingInput();
+
+    /// Remove the compass or setsquare, if there is one
+    void resetGeometryTool();
+    /// Remove the compass or setsquare if it is on the given view, which is about to be destroyed
+    void resetGeometryToolOn(const XojPageView* view);
 
     void selectAllOnPage();
 
@@ -331,6 +363,9 @@ public:
     PluginController* getPluginController() const;
     xoj::mcp::McpServer* getMcpServer() const;
     void applyMcpSettings();
+    /// If another program has the port of the MCP server, try again to get it
+    void retryMcpPort();
+    void stopMcpServer();
     bool isBusy() const;
     const Palette& getPalette() const;
 
@@ -406,8 +441,13 @@ protected:
     static bool loadMetadataCallback(MetadataCallbackData* data);
 
     void saveImpl(bool saveAs, std::function<void(bool)> callback);
+    void askWhereToSave(std::function<void(bool)> callback);
+    void startSaving(fs::path target, std::function<void(bool)> callback);
 
 private:
+    /// The part of quit() that follows once the settings are saved, or the user has seen that they can't be
+    void closeAndQuit(bool allowCancel);
+
     /**
      * @brief Creates the specified geometric tool if it's not on the current page yet. Deletes it if it already exists.
      * @return true if a geometric tool was created
@@ -415,7 +455,6 @@ private:
     template <class ToolClass, class ViewClass, class ControllerClass, class InputHandlerClass,
               GeometryToolType toolType>
     bool toggleGeometryTool();
-    void resetGeometryTool();
 
     /**
      * @brief Creates a compass if it's not on the current page yet. Deletes it if it already exists.
@@ -443,6 +482,14 @@ private:
      * "Closes" the document, preparing the editor for a new document.
      */
     void closeDocument();
+
+    /**
+     * To be used if a dialog was open after a successful call to close(). Asks about the changes made in the meantime.
+     * @param state The undo state right after close()
+     */
+    void closeIfChangedSince(uint64_t state, std::function<void()> callback);
+
+    void deleteRecoveryFile();
 
     /**
      * Forcibly replaces the opened document.
@@ -541,6 +588,15 @@ private:
      */
     guint autosaveTimeout = 0;
     fs::path lastAutosaveFilename;
+    bool isAutosaving = false;
+    bool autosaveFailed = false;
+
+    fs::path recoveryFile;
+
+    bool isSaving = false;
+    /// To be called once the running save is finished. The parameter tells whether it worked.
+    std::vector<std::function<void(bool)>> afterSave;
+    size_t documentSession = 0;
 
     XournalScheduler* scheduler;
 
@@ -553,6 +609,8 @@ private:
     size_t maxState = 0;
     bool isBlocking;
     bool isPrinting = false;
+    bool quitAfterPrinting = false;  ///< The user asked to quit while printing
+    bool savingBeforeQuit = false;   ///< quit() shows an error itself
 
     GladeSearchpath* gladeSearchPath;
 
@@ -582,4 +640,6 @@ private:
     std::unique_ptr<AudioController> audioController;
 
     std::unique_ptr<xoj::mcp::McpServer> mcpServer;
+    /// Runs while another program has the port of the MCP server
+    xoj::util::GSourceURef mcpRetryTimer;
 };

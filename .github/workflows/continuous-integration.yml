@@ -128,9 +128,9 @@ jobs:
       - name: 'Run gtk-integration tests'
         # Todo: Port this to MacOS and Windows
         run: |
-          sudo apt install xvfb
+          sudo apt-get install -y xvfb
           cmake --build . --target test-gtk-integration
-          CI=true xvfb-run -a ./test/test-gtk-integration
+          CI=true xvfb-run -a ctest -L gtk --output-on-failure --no-tests=error
         working-directory: ${{github.workspace}}/build
   Windows:
     needs: ['prepare']

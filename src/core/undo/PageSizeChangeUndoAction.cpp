@@ -22,6 +22,7 @@ auto PageSizeChangeUndoAction::swapSizes(Control* control) -> bool {
     doc->lock();
     auto pageNr = doc->indexOf(this->page);
     if (pageNr == npos) {
+        doc->unlock();
         return false;
     }
 

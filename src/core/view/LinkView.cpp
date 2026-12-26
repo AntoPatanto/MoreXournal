@@ -1,11 +1,49 @@
 #include "LinkView.h"
 
+#include <cstdio>
+#include <string>
+#include <string_view>
+
 #include "model/Link.h"               // for Link
 #include "util/Color.h"               // for cairo_set_source_rgbi
 #include "util/Matrix.h"              // for Matrix
 #include "util/raii/CairoWrappers.h"  // for CairoSaveGuard
 
 using namespace xoj::view;
+
+namespace {
+/**
+ * Cairo stops the whole export if a URI has anything but printable ASCII characters. Version 1.16 also writes the URI
+ * to the PDF as it is, where a backslash or a parenthesis without its counterpart breaks the file.
+ */
+std::string percentEncode(std::string_view uri) {
+    std::string encoded;
+    encoded.reserve(uri.size());
+    for (char c: uri) {
+        if (const auto byte = static_cast<unsigned char>(c);
+            byte < 0x20 || byte > 0x7e || c == '\\' || c == '(' || c == ')') {
+            char hex[4];
+            std::snprintf(hex, sizeof(hex), "%%%02X", static_cast<unsigned int>(byte));
+            encoded += hex;
+        } else {
+            encoded.push_back(c);
+        }
+    }
+    return encoded;
+}
+
+std::string escapeCairoTagAttr(std::string_view value) {
+    std::string escaped;
+    escaped.reserve(value.size());
+    for (char c: value) {
+        if (c == '\'') {
+            escaped.push_back('\\');
+        }
+        escaped.push_back(c);
+    }
+    return escaped;
+}
+}  // namespace
 
 LinkView::LinkView(const Link* link): link(link) {}
 
@@ -23,7 +61,8 @@ void LinkView::draw(const Context& ctx) const {
     cairo_set_operator(ctx.cr, CAIRO_OPERATOR_SOURCE);
     Util::cairo_set_source_rgbi(ctx.cr, link->getColor());
 
-    cairo_tag_begin(ctx.cr, CAIRO_TAG_LINK, ("uri='" + link->getUrl() + "'").c_str());
+    const std::string attrs = "uri='" + escapeCairoTagAttr(percentEncode(link->getUrl())) + "'";
+    cairo_tag_begin(ctx.cr, CAIRO_TAG_LINK, attrs.c_str());
 
     link->getTransformation().transformCairo(ctx.cr);
 

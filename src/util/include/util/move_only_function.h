@@ -65,6 +65,6 @@ public:
 
 private:
     std::unique_ptr<void, void (*)(void*)> callable{nullptr, +[](void*) {}};
-    void (*invoke)(void*, Args...) = nullptr;
+    R (*invoke)(void*, Args...) = nullptr;
 };
 }  // namespace xoj::util

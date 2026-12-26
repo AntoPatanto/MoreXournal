@@ -3,6 +3,7 @@
 #include <algorithm>  // for max, min
 #include <cmath>      // for ceil, floor, NAN
 #include <cstdint>    // for uint32_t
+#include <mutex>      // for mutex, lock_guard
 
 #include <glib.h>  // for gint
 
@@ -15,21 +16,45 @@ using xoj::util::Rectangle;
 
 Element::Element(ElementType type): type(type) {}
 
+Element::Element(const Element& o): Serializable(o), type(o.type), color(o.color) { copySizeFrom(o); }
+
+Element& Element::operator=(const Element& o) {
+    this->type = o.type;
+    this->color = o.color;
+    copySizeFrom(o);
+    return *this;
+}
+
+void Element::copySizeFrom(const Element& o) {
+    this->sizeCalculated = o.sizeCalculated;
+    if (this->sizeCalculated) {
+        this->boundingBox = o.boundingBox;
+        this->snappedBounds = o.snappedBounds;
+    }
+}
+
 auto Element::getType() const -> ElementType { return this->type; }
 
-auto Element::getBoundingBox() const -> const Rectangle<double>& {
-    if (!this->sizeCalculated) {
-        this->sizeCalculated = true;
-        calcSize();
+void Element::ensureSizeCalculated() const {
+    if (this->sizeCalculated) {
+        return;
     }
+    // One mutex for all elements: sizes are rarely computed twice
+    static std::mutex mutex;
+    std::lock_guard lock(mutex);
+    if (!this->sizeCalculated) {
+        calcSize();
+        this->sizeCalculated = true;
+    }
+}
+
+auto Element::getBoundingBox() const -> const Rectangle<double>& {
+    ensureSizeCalculated();
     return this->boundingBox;
 }
 
 auto Element::getSnappedBounds() const -> const Rectangle<double>& {
-    if (!this->sizeCalculated) {
-        this->sizeCalculated = true;
-        calcSize();
-    }
+    ensureSizeCalculated();
     return this->snappedBounds;
 }
 

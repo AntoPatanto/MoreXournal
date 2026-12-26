@@ -61,7 +61,10 @@ auto BackgroundView::createForPage(ConstPageRef page, BackgroundFlags bgFlags, P
     const double width = page->getWidth();
     const double height = page->getHeight();
     if (!bgFlags.forceVisible && !page->isLayerVisible(0)) {
-        return std::make_unique<TransparentCheckerboardBackgroundView>(width, height);
+        if (bgFlags.showCheckerboard) {
+            return std::make_unique<TransparentCheckerboardBackgroundView>(width, height);
+        }
+        return std::make_unique<BackgroundView>(width, height);  // Dummy no-op view
     }
 
     const auto pt = page->getBackgroundType();

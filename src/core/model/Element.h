@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <atomic>  // for atomic
 #include <cstddef>  // for ptrdiff_t
 #include <memory>   // for unique_ptr
 #include <vector>   // for vector
@@ -44,8 +45,8 @@ using ElementPtr = std::unique_ptr<Element>;
 class Element: public Serializable {
 protected:
     Element(ElementType type);
-    Element(const Element&) = default;
-    Element& operator=(const Element&) = default;
+    Element(const Element& o);
+    Element& operator=(const Element& o);
     Element(Element&&) = default;
     Element& operator=(Element&&) = default;
 
@@ -90,9 +91,37 @@ private:
 protected:
     virtual void calcSize() const = 0;
 
+    /// Fill the size cache if needed. The render threads and the main thread may do this at the same time.
+    void ensureSizeCalculated() const;
+
+    /**
+     * Copy the size cache if it is filled. Otherwise another thread may be filling it right now, so it must not be
+     * read: this element computes its size itself.
+     */
+    void copySizeFrom(const Element& o);
+
 protected:
+    /**
+     * An atomic bool that is copied by value along with its element.
+     * It is written after the values it announces, and has to be read (or copied) before them.
+     */
+    class SizeFlag {
+    public:
+        SizeFlag() = default;
+        SizeFlag(const SizeFlag& o): value(o.value.load()) {}
+        SizeFlag& operator=(const SizeFlag& o) { return *this = o.value.load(); }
+        SizeFlag& operator=(bool b) {
+            value.store(b);
+            return *this;
+        }
+        operator bool() const { return value.load(); }
+
+    private:
+        std::atomic<bool> value = false;
+    };
+
     /// Whether the size has been calculated or not
-    mutable bool sizeCalculated = false;
+    mutable SizeFlag sizeCalculated;
 
     /// Rectangular area containing the element as drawn
     mutable xoj::util::Rectangle<double> boundingBox{};

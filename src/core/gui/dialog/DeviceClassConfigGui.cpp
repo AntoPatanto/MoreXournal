@@ -57,6 +57,9 @@ void DeviceClassConfigGui::loadSettings() {
 }
 
 void DeviceClassConfigGui::saveSettings() {
+    if (this->device.getName().empty()) {
+        return;
+    }
     const gchar* deviceClassId = gtk_combo_box_get_active_id(GTK_COMBO_BOX(this->cbDeviceClass));
     xoj_assert(deviceClassId != nullptr);
     auto deviceClass = static_cast<InputDeviceTypeOption>(g_ascii_strtoll(deviceClassId, nullptr, 10));

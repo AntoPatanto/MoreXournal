@@ -2,7 +2,8 @@
 
 #include <algorithm>  // for max, min
 #include <iterator>   // for begin
-#include <memory>     // for unique_ptr, make_unique
+#include <memory>     // for make_shared, make_unique, shared_ptr, unique_ptr
+#include <mutex>      // for lock_guard
 #include <optional>   // for optional
 #include <unordered_set>
 
@@ -16,6 +17,7 @@
 #include "control/ToolHandler.h"                        // for ToolHandler
 #include "control/actions/ActionDatabase.h"             // for ActionDatabase
 #include "control/jobs/XournalScheduler.h"              // for XournalScheduler
+#include "control/layer/LayerController.h"              // for LayerController
 #include "control/settings/MetadataManager.h"           // for MetadataManager
 #include "control/settings/Settings.h"                  // for Settings
 #include "control/tools/CursorSelectionType.h"          // for CURSOR_SELECTION_NONE
@@ -71,7 +73,7 @@ XournalView::XournalView(GtkWidget* parent, Control* control, ScrollHandling* sc
     Document* doc = control->getDocument();
     doc->lock_shared();
     if (doc->getPdfPageCount() != 0) {
-        this->cache = std::make_unique<PdfCache>(doc->getPdfDocument(), control->getSettings());
+        this->cache = std::make_shared<PdfCache>(doc->getPdfDocument(), control->getSettings());
     }
     doc->unlock_shared();
 
@@ -121,17 +123,13 @@ auto XournalView::clearMemoryTimer(XournalView* widget) -> gboolean {
 }
 
 auto XournalView::cleanupBufferCache() -> void {
-    const auto& [pagesLower, pagesUpper] = this->preloadPageBounds(this->currentPage, this->viewPages.size());
-    xoj_assert(pagesLower <= pagesUpper);
-
     std::unordered_set<size_t> retainedPdfPages;
+    const auto retained = getPagesToRetain();
 
     for (size_t i = 0; i < this->viewPages.size(); i++) {
         auto&& page = this->viewPages[i];
-        const bool isPreload = pagesLower <= i && i < pagesUpper;
-        const bool shouldRetain = isPreload || page->isVisible();
 
-        if (shouldRetain) {
+        if (retained.find(page.get()) != retained.end()) {
             const size_t pdfPageNo = page->getPage()->getPdfPageNr();
             if (pdfPageNo != npos) {
                 retainedPdfPages.insert(pdfPageNo);
@@ -445,7 +443,7 @@ void XournalView::pageSelected(size_t page) {
     }
 }
 
-void XournalView::dropStaleRenderJobs() {
+auto XournalView::getPagesToRetain() -> std::unordered_set<const XojPageView*> {
     const auto& [pagesLower, pagesUpper] = this->preloadPageBounds(this->currentPage, this->viewPages.size());
 
     std::unordered_set<const XojPageView*> retained;
@@ -456,8 +454,11 @@ void XournalView::dropStaleRenderJobs() {
     this->getLayout()->forEachEntriesIntersectingRange(
             Range(this->getLayout()->getVisibleRect()),
             [&](size_t i, const Range&, xoj::util::Point<int>) { retained.insert(this->viewPages[i].get()); });
+    return retained;
+}
 
-    for (XojPageView* view: this->control->getScheduler()->dropRenderJobsExcept(retained)) {
+void XournalView::dropStaleRenderJobs() {
+    for (XojPageView* view: this->control->getScheduler()->dropRenderJobsExcept(getPagesToRetain())) {
         view->discardPendingRender();
     }
 }
@@ -531,6 +532,12 @@ void XournalView::finalizeErasingAllPages() const {
     }
 }
 
+void XournalView::finalizeVerticalSpaceAllPages() const {
+    for (auto& v: this->viewPages) {
+        v->finalizeVerticalSpace();
+    }
+}
+
 void XournalView::layerChanged(size_t page) {
     if (page != npos && page < this->viewPages.size()) {
         this->viewPages[page]->rerenderPage();
@@ -566,14 +573,17 @@ auto XournalView::getVisibleRect(const XojPageView* redrawable) const -> Rectang
 }
 
 void XournalView::recreatePdfCache() {
-    this->cache.reset();
+    std::shared_ptr<PdfCache> newCache;
 
     Document* doc = control->getDocument();
     doc->lock_shared();
     if (doc->getPdfPageCount() != 0) {
-        this->cache = std::make_unique<PdfCache>(doc->getPdfDocument(), control->getSettings());
+        newCache = std::make_shared<PdfCache>(doc->getPdfDocument(), control->getSettings());
     }
     doc->unlock_shared();
+
+    std::lock_guard lock(this->cacheMutex);
+    this->cache.swap(newCache);
 }
 
 /**
@@ -638,17 +648,26 @@ void XournalView::pageChanged(size_t page) {
 }
 
 void XournalView::pageDeleted(size_t page) {
-    const size_t currentPageNo = control->getCurrentPageNo();
+    control->resetGeometryToolOn(viewPages[page].get());
 
     viewPages.erase(begin(viewPages) + static_cast<long>(page));
 
+    // Keep the same page current, or the one that follows a deleted current page. The number must stay in range even
+    // when the last page goes, otherwise there is no current page until the user scrolls.
+    if (currentPage != npos) {
+        if (currentPage > page || (currentPage == viewPages.size() && currentPage > 0)) {
+            currentPage--;
+        }
+    }
+    if (lastSelectedPage == page) {
+        lastSelectedPage = npos;
+    } else if (lastSelectedPage != npos && lastSelectedPage > page) {
+        lastSelectedPage--;
+    }
+
     layoutPages();
 
-    if (currentPageNo > page) {
-        control->getScrollHandler()->scrollToPage(currentPageNo - 1);
-    } else {
-        control->getScrollHandler()->scrollToPage(currentPageNo);
-    }
+    control->getScrollHandler()->scrollToPage(currentPage);
 }
 
 auto XournalView::getTextEditor() const -> TextEditor* {
@@ -661,7 +680,14 @@ auto XournalView::getTextEditor() const -> TextEditor* {
     return nullptr;
 }
 
-auto XournalView::getCache() const -> PdfCache* { return this->cache.get(); }
+auto XournalView::isUserWriting() const -> bool {
+    return this->getTextEditor() != nullptr || GTK_XOURNAL(this->widget)->input->isInputRunning();
+}
+
+auto XournalView::getCache() const -> std::shared_ptr<PdfCache> {
+    std::lock_guard lock(this->cacheMutex);
+    return this->cache;
+}
 
 void XournalView::pageInserted(size_t page) {
     Document* doc = control->getDocument();
@@ -670,6 +696,14 @@ void XournalView::pageInserted(size_t page) {
     doc->unlock_shared();
 
     viewPages.insert(begin(viewPages) + as_signed(page), std::move(pageView));
+
+    // The pages from the insertion point on have a new number
+    if (currentPage != npos && currentPage >= page && currentPage + 1 < viewPages.size()) {
+        currentPage++;
+    }
+    if (lastSelectedPage != npos && lastSelectedPage >= page) {
+        lastSelectedPage++;
+    }
 
     layoutPages();
     // check which pages are visible and select the most visible page
@@ -699,6 +733,7 @@ void XournalView::clearSelection() {
     if (MainWindow* win = control->getWindow()) {
         win->onSelectionChanged();
     }
+    control->getLayerController()->updateSelectionActions();
 }
 
 void XournalView::updateShapeToolbox() {
@@ -777,6 +812,7 @@ void XournalView::setSelection(EditSelection* selection) {
     if (MainWindow* win = control->getWindow()) {
         win->onSelectionChanged();
     }
+    control->getLayerController()->updateSelectionActions();
 }
 
 void XournalView::repaintSelection(bool evenWithoutSelection) {
@@ -847,6 +883,7 @@ void XournalView::documentChanged(DocumentChangeType type) {
     scheduler->removeAllJobs();
 
     clearSelection();
+    control->resetGeometryTool();
 
     recreatePdfCache();
 

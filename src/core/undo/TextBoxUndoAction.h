@@ -13,19 +13,19 @@
 
 #include <string>  // for string
 
+#include "model/Element.h"  // for Element, Element::Index
 #include "model/PageRef.h"  // for PageRef
 
 #include "UndoAction.h"  // for UndoAction
 
-class Element;
 class Layer;
 class Control;
 
-using ElementPtr = std::unique_ptr<Element>;
-
 class TextBoxUndoAction: public UndoAction {
 public:
-    TextBoxUndoAction(const PageRef& page, Layer* layer, Element* element, ElementPtr oldelement);
+    /// @param oldPosition The index oldelement had in the layer
+    TextBoxUndoAction(const PageRef& page, Layer* layer, Element* element, ElementPtr oldelement,
+                      Element::Index oldPosition);
     ~TextBoxUndoAction() override;
 
 public:
@@ -38,4 +38,5 @@ private:
     Layer* layer;
     Element* element;
     ElementPtr oldelement;
+    Element::Index oldPosition;
 };

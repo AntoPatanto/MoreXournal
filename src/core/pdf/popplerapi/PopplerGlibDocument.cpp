@@ -17,9 +17,13 @@ using std::string;
 
 PopplerGlibDocument::PopplerGlibDocument(): mutex(std::make_shared<std::mutex>()) {}
 
-PopplerGlibDocument::PopplerGlibDocument(const PopplerGlibDocument& doc): document(doc.document), mutex(doc.mutex) {
+PopplerGlibDocument::PopplerGlibDocument(const PopplerGlibDocument& doc):
+        document(doc.document), dataBytes(doc.dataBytes), mutex(doc.mutex) {
     if (document) {
         g_object_ref(document);
+    }
+    if (dataBytes) {
+        g_bytes_ref(dataBytes);
     }
 }
 
@@ -28,17 +32,23 @@ PopplerGlibDocument::~PopplerGlibDocument() {
         g_object_unref(document);
         document = nullptr;
     }
+    g_clear_pointer(&dataBytes, g_bytes_unref);
 }
 
 void PopplerGlibDocument::assign(XojPdfDocumentInterface* doc) {
     if (document) {
         g_object_unref(document);
     }
+    g_clear_pointer(&dataBytes, g_bytes_unref);
 
     auto* popplerdoc = dynamic_cast<PopplerGlibDocument*>(doc);
     document = popplerdoc->document;
     if (document) {
         g_object_ref(document);
+    }
+    dataBytes = popplerdoc->dataBytes;
+    if (dataBytes) {
+        g_bytes_ref(dataBytes);
     }
 
     mutex = popplerdoc->mutex;
@@ -69,6 +79,7 @@ auto PopplerGlibDocument::load(fs::path const& file, string password, GError** e
     if (document) {
         g_object_unref(document);
     }
+    g_clear_pointer(&dataBytes, g_bytes_unref);
 
     this->document = poppler_document_new_from_file(uri->c_str(), password.c_str(), error);
 
@@ -78,13 +89,20 @@ auto PopplerGlibDocument::load(fs::path const& file, string password, GError** e
 auto PopplerGlibDocument::load(std::unique_ptr<std::string> data, string password, GError** error) -> bool {
     if (document) {
         g_object_unref(document);
+        document = nullptr;
     }
+    g_clear_pointer(&dataBytes, g_bytes_unref);
 
     GBytes* bytes = g_bytes_new_with_free_func(
             data->data(), data->size(), [](gpointer d) { delete reinterpret_cast<std::string*>(d); }, data.get());
     data.release();  // the string will be deleted with the bytes object
     this->document = poppler_document_new_from_bytes(bytes, password.c_str(), error);
-    g_bytes_unref(bytes);  // a reference is now held by the document
+    if (this->document != nullptr) {
+        // Keep a ref so QPDF export can load an attached PDF directly from memory.
+        this->dataBytes = bytes;
+    } else {
+        g_bytes_unref(bytes);
+    }
 
     return this->document != nullptr;
 }
@@ -96,6 +114,16 @@ void PopplerGlibDocument::reset() {
         g_object_unref(document);
         document = nullptr;
     }
+    g_clear_pointer(&dataBytes, g_bytes_unref);
+}
+
+auto PopplerGlibDocument::getMemoryData() const -> std::optional<std::string_view> {
+    if (!this->dataBytes) {
+        return std::nullopt;
+    }
+    gsize size = 0;
+    const auto* ptr = static_cast<const char*>(g_bytes_get_data(this->dataBytes, &size));
+    return std::string_view(ptr, size);
 }
 
 auto PopplerGlibDocument::getPage(size_t page) const -> XojPdfPageSPtr {

@@ -40,12 +40,12 @@ def get_files_from_copyright_format(file: str) -> Set[str]:
 
     files = set()
     for l in lines:
-        if re.match("^Files: |^ {7}[a-zA-Z0-9/_\-.*]* *$", l):
+        if re.match(r"^Files: |^ {7}[a-zA-Z0-9/_\-.*]* *$", l):
             files.add(l[7:].strip())
     return files
 
 def get_all_files():
-    stdout = os.popen('rg --files').readlines()
+    stdout = subprocess.run(['rg', '--files'], capture_output=True, text=True, check=False).stdout.splitlines()
     files = [f.strip() for f in stdout]
     return set(files)
 
@@ -56,17 +56,17 @@ def get_files_containing_copyright_or_license():
     (case insensitive)
     Exluding .po files as they create only false positives
     """
-    stdout = os.popen('rg -i -e "copyright" -e "license" -l | rg -v "\.po"').readlines()
+    stdout = subprocess.run(r'rg -i -e "copyright" -e "license" -l | rg -v "\.po"', shell=True, capture_output=True, text=True, check=False).stdout.splitlines()
     files = [f.strip() for f in stdout]
     lc_files = set(files)
 
-    stdout = os.popen('rg --files-without-match "@author Xournal\+\+"').readlines()
+    stdout = subprocess.run(['rg', '--files-without-match', '-e', r'@author Xournal\+\+', '-e', r'^ \* MoreXournal$'], capture_output=True, text=True, check=False).stdout.splitlines()
     files = [f.strip() for f in stdout]
     xpp_files = set(files)
     return (lc_files & xpp_files)
 
 def get_changed_files_since(git_hash:str):
-    stdout = os.popen(f'git diff {git_hash} HEAD --name-only').readlines()
+    stdout = subprocess.run(['git', 'diff', git_hash, 'HEAD', '--name-only'], stdout=subprocess.PIPE, text=True, check=True).stdout.splitlines()
     files = [f.strip() for f in stdout]
     return set(files)
 
@@ -81,9 +81,9 @@ def get_source_files_missing_license_of_header(scanned_files:Set[str], all_files
     scanned_source_files = set()
     for f in scanned_files:
         if f.endswith(".h"):
-            scanned_header_files.add(f.strip('.h'))
+            scanned_header_files.add(f.removesuffix('.h'))
         elif f.endswith('.cpp'):
-            scanned_source_files.add(f.strip('.cpp'))
+            scanned_source_files.add(f.removesuffix('.cpp'))
 
     missing_source_files = scanned_header_files - scanned_source_files
     source_file_exists = lambda x: (x+'.cpp') in all_files
@@ -102,6 +102,7 @@ def get_whitelist_not_listed():
     white_list.add("scripts/compare_license.py") # this very script
     white_list.add("CMakeLists.txt") # false positive
     white_list.add("LICENSE") # main license file
+    white_list.add("README.md") # false positive
     white_list.add("rpm/fedora/morexournal.spec") # false positive
     white_list.add("windows-setup/morexournal.nsi") # false positive
     white_list.add("ui/about.glade") # false positive
@@ -139,6 +140,7 @@ def get_whitelist_not_found():
     white_list.add("ui/iconsColor-light/*")
     white_list.add("ui/iconsLucide-dark/*")
     white_list.add("ui/iconsLucide-light/*")
+    white_list.add("ui/iconsMore/*")
     white_list.add("ui/iconsColor-dark/hicolor/scalable/actions/xopp-compass.svg")
     white_list.add("ui/iconsColor-dark/hicolor/scalable/actions/xopp-setsquare.svg")
     white_list.add("ui/iconsColor-light/hicolor/scalable/actions/xopp-Tselect-pdf-text-area.svg")
@@ -156,7 +158,7 @@ def get_whitelist_not_found():
 
 # III: Update git commit hash to current commit once you checked
 # that the changes do not affect the licensing information in copyright.txt
-last_checked_git_commit_hash = "c00f7b74009716c488bd666fa8ba7587ea0fed2f"
+last_checked_git_commit_hash = "2307af16efa89dc387c160a8a72b210710e8e537"
 
 changed_files = get_changed_files_since(last_checked_git_commit_hash)
 
@@ -167,8 +169,8 @@ found = summary_files & scanned_files
 not_found = summary_files - scanned_files - get_whitelist_not_found()
 not_listed = scanned_files - summary_files - get_whitelist_not_listed()
 
-# Copyright could change with the same commit. Hence, it needs to be exluded.
-all_whitelisted = (get_whitelist_not_found() | get_whitelist_not_listed()) - set(["copyright.txt"])
+# Copyright and this script could change with the same commit. Hence, they need to be excluded.
+all_whitelisted = (get_whitelist_not_found() | get_whitelist_not_listed()) - set(["copyright.txt", "scripts/compare_license.py"])
 # Files inside copyright.txt or mentioned in whitelist should be checked for
 # diffs affecting the license/copyright
 out_of_date = (all_whitelisted | summary_files) & changed_files
@@ -213,11 +215,11 @@ if not_found or not_listed:
     exit(1)
 
 if out_of_date:
-    "⚠️ Recheck required"
+    print("⚠️ Recheck required")
     exit(1)
 
 if missing_source_license:
-    "⚠️ Adding license header required"
+    print("⚠️ Adding license header required")
     exit(1)
 
 print("🎉 Success")

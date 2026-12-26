@@ -13,8 +13,10 @@
 
 #include <cstddef>  // for size_t
 #include <limits>   // for numeric_limits
-#include <memory>   // for unique_ptr
+#include <memory>   // for shared_ptr, unique_ptr
+#include <mutex>    // for mutex
 #include <string>   // for string
+#include <unordered_set>
 #include <utility>  // for pair
 #include <vector>   // for vector
 
@@ -92,6 +94,8 @@ public:
     /// Finalize the undo action of a running eraser drag on any page (see XojPageView::finalizeErasing())
     void finalizeErasingAllPages() const;
 
+    void finalizeVerticalSpaceAllPages() const;
+
     int getDisplayWidth() const;
     int getDisplayHeight() const;
 
@@ -109,13 +113,17 @@ public:
     xoj::handles::DeviceKind getLastPressDeviceKind() const;
 
     TextEditor* getTextEditor() const;
+
+    /// Whether a stroke is being drawn, something is being dragged or a text is open
+    bool isUserWriting() const;
     std::vector<std::unique_ptr<XojPageView>> const& getViewPages() const;
 
     Control* getControl() const;
     double getZoom() const;
     int getDpiScaleFactor() const;
     Document* getDocument() const;
-    PdfCache* getCache() const;
+    /// Can be called from any thread. A job using the cache must keep the pointer: the cache may be replaced meanwhile.
+    std::shared_ptr<PdfCache> getCache() const;
     RepaintHandler* getRepaintHandler() const;
     GtkWidget* getWidget() const;
     XournalppCursor* getCursor() const;
@@ -176,6 +184,9 @@ private:
 
     void cleanupBufferCache();
 
+    /// The pages whose rendering is worth keeping: those on screen and those to be preloaded
+    std::unordered_set<const XojPageView*> getPagesToRetain();
+
     /// Drop the queued rendering of pages which are neither visible nor to be preloaded
     void dropStaleRenderJobs();
 
@@ -198,7 +209,8 @@ private:
     size_t lastSelectedPage = npos;
     xoj::handles::DeviceKind lastPressDeviceKind = xoj::handles::DeviceKind::Fine;
 
-    std::unique_ptr<PdfCache> cache;
+    std::shared_ptr<PdfCache> cache;  ///< Only replaced by the UI thread
+    mutable std::mutex cacheMutex;    ///< Protects the pointer: the jobs read it from their thread
 
     /**
      * Handler for rerendering pages / repainting pages

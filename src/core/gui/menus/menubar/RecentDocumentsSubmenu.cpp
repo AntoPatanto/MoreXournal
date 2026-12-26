@@ -202,12 +202,13 @@ void RecentDocumentsSubmenu::updateMenu() {
                                   G_MENU_MODEL(removePdfMenu.get()));
         }
 
-        GMenuItem* removeSubmenuItem =
+        xoj::util::GObjectSPtr<GMenuItem> removeSubmenuItem(
                 g_menu_item_new_submenu(C_("This opens a submenu of the recent files list, and clicking on individual "
                                            "entries in this submenu will remove it from the recent files list",
                                            "Dismiss a single document"),
-                                        G_MENU_MODEL(removeSubmenu));
-        g_menu_append_item(recentFilesSubmenu.get(), removeSubmenuItem);
+                                        G_MENU_MODEL(removeSubmenu)),
+                xoj::util::adopt);
+        g_menu_append_item(recentFilesSubmenu.get(), removeSubmenuItem.get());
 
         g_object_unref(removeSubmenu);
     } else {
@@ -223,19 +224,28 @@ void RecentDocumentsSubmenu::addToMenubar(Menubar& menubar) {
 void RecentDocumentsSubmenu::setDisabled(bool disabled) {
     g_simple_action_set_enabled(openFileAction.get(), !disabled);
     g_simple_action_set_enabled(clearListAction.get(), !disabled);
+    g_simple_action_set_enabled(removeFileAction.get(), !disabled);
+}
+
+auto RecentDocumentsSubmenu::getFile(size_t index) const -> std::optional<fs::path> {
+    if (index < xoppFiles.size()) {
+        return xoppFiles[index];
+    }
+    index -= xoppFiles.size();
+    return index < pdfFiles.size() ? std::optional(pdfFiles[index]) : std::nullopt;
 }
 
 void RecentDocumentsSubmenu::openFileCallback(GSimpleAction* ga, GVariant* parameter, RecentDocumentsSubmenu* self) {
     auto index = g_variant_get_uint64(parameter);
-    auto& path =
-            index < self->xoppFiles.size() ? self->xoppFiles[index] : self->pdfFiles[index - self->xoppFiles.size()];
-    self->control->openFile(path);
+    if (auto path = self->getFile(index)) {
+        self->control->openFile(*path);
+    }
 }
 
 void RecentDocumentsSubmenu::removeFileCallback(GSimpleAction* ga, GVariant* parameter, RecentDocumentsSubmenu* self) {
     auto index = g_variant_get_uint64(parameter);
-    auto& path =
-            index < self->xoppFiles.size() ? self->xoppFiles[index] : self->pdfFiles[index - self->xoppFiles.size()];
-    RecentManager::removeRecentFileFilename(path);
-    self->updateMenu();
+    if (auto path = self->getFile(index)) {
+        RecentManager::removeRecentFileFilename(*path);
+        self->updateMenu();
+    }
 }

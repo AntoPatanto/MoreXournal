@@ -26,6 +26,7 @@ class MergeLayerDownUndoAction: public UndoAction {
 public:
     MergeLayerDownUndoAction(LayerController* layerController, const PageRef& page, Layer* upperLayer,
                              Layer::Index upperLayerPos, Layer* lowerLayer, size_t selectedPage);
+    ~MergeLayerDownUndoAction() override;
 
 public:
     bool undo(Control* control) override;

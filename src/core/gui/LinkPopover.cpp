@@ -1,6 +1,7 @@
 #include "LinkPopover.h"
 
 #include <gdk/gdk.h>  // for GdkRectangle, Gdk...
+#include <glib.h>     // for g_markup_escape_text
 
 #include "gui/PageView.h"               // for PageView
 #include "gui/XournalView.h"            // for XournalView
@@ -8,6 +9,7 @@
 #include "util/XojMsgBox.h"             // for XojMsgBox
 #include "util/gtk4_helper.h"           // for gtk_box_append...
 #include "util/i18n.h"                  // for _, FS
+#include "util/raii/CStringWrapper.h"   // for OwnedCString
 #include "util/safe_casts.h"            // for round_cast
 
 LinkPopover::LinkPopover(XournalView* view, bool markup): view(view), markup(markup) {
@@ -66,10 +68,13 @@ void LinkPopover::updateLabel() {
         return;
     }
     if (this->markup) {
-        std::string url = this->link->getUrl();
+        const std::string& url = this->link->getUrl();
         std::string explanation = FS(_F("Double click to edit. CTRL + click to open."));
-        std::string str = "<a href=\"" + url + "\"> " + url + "</a> \n" + "<span size=\"smaller\"><i> " + explanation +
-                          " </i></span>";
+        auto escapedUrl = xoj::util::OwnedCString::assumeOwnership(g_markup_escape_text(url.c_str(), -1));
+        auto escapedExplanation =
+                xoj::util::OwnedCString::assumeOwnership(g_markup_escape_text(explanation.c_str(), -1));
+        std::string str = std::string("<a href=\"") + escapedUrl.get() + "\"> " + escapedUrl.get() + "</a> \n" +
+                          "<span size=\"smaller\"><i> " + escapedExplanation.get() + " </i></span>";
         gtk_label_set_markup(this->label, str.c_str());
     } else {
         gtk_label_set_text(this->label, this->link->getUrl().c_str());

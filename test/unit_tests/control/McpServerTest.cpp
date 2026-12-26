@@ -6,15 +6,22 @@
  * @license GNU GPLv2 or later
  */
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #ifndef _WIN32
 #include <sys/stat.h>
@@ -24,7 +31,9 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "control/Control.h"
 #include "control/mcp/McpHttp.h"
+#include "control/mcp/McpProof.h"
 #include "control/mcp/McpProtocol.h"
 #include "control/mcp/McpServer.h"
 #include "control/mcp/McpToken.h"
@@ -88,6 +97,108 @@ auto sendRawHttp(uint16_t port, const std::string& rawRequest) -> std::string {
     }
     while (g_main_context_iteration(nullptr, FALSE)) {}
     return fut.get();
+}
+
+/// Run the main loop, which accepts the connections of the server, while a worker does its job
+template <class T>
+auto pumpUntilReady(std::future<T> fut) -> T {
+    while (fut.wait_for(std::chrono::milliseconds(2)) != std::future_status::ready) {
+        while (g_main_context_iteration(nullptr, FALSE)) {}
+    }
+    return fut.get();
+}
+
+void pumpFor(std::chrono::milliseconds duration) {
+    const auto end = std::chrono::steady_clock::now() + duration;
+    do {
+        while (g_main_context_iteration(nullptr, FALSE)) {}
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));  // Takes much longer with the timer of Windows
+    } while (std::chrono::steady_clock::now() < end);
+    while (g_main_context_iteration(nullptr, FALSE)) {}
+}
+
+/// A connection whose requests can be sent in parts
+class RawClient {
+public:
+    explicit RawClient(uint16_t port) {
+        GSocketClient* client = g_socket_client_new();
+        g_socket_client_set_timeout(client, 20);
+        connection = g_socket_client_connect_to_host(client, "127.0.0.1", port, nullptr, nullptr);
+        g_object_unref(client);
+    }
+    RawClient(const RawClient&) = delete;
+    RawClient& operator=(const RawClient&) = delete;
+    ~RawClient() { g_clear_object(&connection); }
+
+    auto send(const std::string& data) -> bool {
+        return g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(connection)), data.data(),
+                                         data.size(), nullptr, nullptr, nullptr);
+    }
+    /// Everything until the server closes the connection
+    auto readAll() -> std::string {
+        return pumpUntilReady(std::async(std::launch::async, [this] {
+            std::string res;
+            char buf[4096];
+            gssize n = 0;
+            while ((n = g_input_stream_read(g_io_stream_get_input_stream(G_IO_STREAM(connection)), buf, sizeof(buf),
+                                            nullptr, nullptr)) > 0) {
+                res.append(buf, static_cast<size_t>(n));
+            }
+            return res;
+        }));
+    }
+
+    GSocketConnection* connection = nullptr;
+};
+
+/// A program that listens on a port and is not MoreXournal. Runs the handler for one connection.
+class FakeServer {
+public:
+    explicit FakeServer(std::function<void(GSocketConnection*)> handler): listener(g_socket_listener_new()) {
+        port = g_socket_listener_add_any_inet_port(listener, nullptr, nullptr);
+        thread = std::thread([this, handler = std::move(handler)] {
+            GMainContext* context = g_main_context_new();
+            g_main_context_push_thread_default(context);
+            if (GSocketConnection* c = g_socket_listener_accept(listener, nullptr, cancellable, nullptr)) {
+                handler(c);
+                g_object_unref(c);
+            }
+            g_main_context_pop_thread_default(context);
+            g_main_context_unref(context);
+        });
+    }
+    FakeServer(const FakeServer&) = delete;
+    FakeServer& operator=(const FakeServer&) = delete;
+    ~FakeServer() {
+        g_cancellable_cancel(cancellable);
+        thread.join();
+        g_object_unref(listener);
+        g_object_unref(cancellable);
+    }
+
+    uint16_t port = 0;
+
+private:
+    GSocketListener* listener;
+    GCancellable* cancellable = g_cancellable_new();
+    std::thread thread;
+};
+
+auto readSome(GSocketConnection* c) -> std::string {
+    char buf[4096];
+    const gssize n = readUntilDeadline(c, buf, sizeof(buf), std::chrono::steady_clock::now() + std::chrono::seconds(5));
+    return n > 0 ? std::string(buf, static_cast<size_t>(n)) : std::string();
+}
+
+auto askForProof(uint16_t port, const std::string& token, std::chrono::milliseconds timeout) -> ServerProof {
+    return pumpUntilReady(std::async(std::launch::async, [=] {
+        RawClient client(port);
+        return requestServerProof(client.connection, port, token, timeout);
+    }));
+}
+
+auto deeplyNested(const std::string& before, const std::string& after) -> std::string {
+    return before + std::string(100000, '[') + std::string(100000, ']') + after;
 }
 
 auto extractHttpStatus(const std::string& rawResponse) -> int {
@@ -617,6 +728,17 @@ TEST(McpToolsValidationTest, busyGuardBlocksAllTools) {
     EXPECT_FALSE(checkToolPreconditions(false, "get_document_info", false).has_value());
     EXPECT_FALSE(checkToolPreconditions(false, "add_text", true).has_value());
 
+    // Tools that move the view wait for the user to stop writing, the others don't disturb
+    for (const char* tool: {"add_page", "go_to_page"}) {
+        auto blocked = checkToolPreconditions(false, tool, true, true);
+        ASSERT_TRUE(blocked.has_value());
+        EXPECT_TRUE(blocked->isError);
+        EXPECT_EQ(blocked->content[0]["text"], WRITING_ERROR);
+        EXPECT_FALSE(checkToolPreconditions(false, tool, true, false).has_value());
+    }
+    EXPECT_FALSE(checkToolPreconditions(false, "add_text", true, true).has_value());
+    EXPECT_FALSE(checkToolPreconditions(false, "get_page_content", true, true).has_value());
+
     auto editsOff = checkToolPreconditions(false, "add_text", false);
     ASSERT_TRUE(editsOff.has_value());
     EXPECT_TRUE(editsOff->isError);
@@ -720,6 +842,7 @@ TEST(McpServerLiveTest, handlerExceptionReturns500JsonRpcError) {
     EXPECT_EQ(extractHttpStatus(resp), 500);
     auto j = nlohmann::json::parse(extractHttpBody(resp));
     EXPECT_EQ(j["error"]["code"], -32603);
+    EXPECT_EQ(j["id"], 7);
     EXPECT_NE(j["error"]["message"].get<std::string>().find("simulated tool failure"), std::string::npos);
 
     server.stop();
@@ -740,3 +863,547 @@ TEST(McpServerLiveTest, bindAddressInUseReported) {
     second.stop();
     first.stop();
 }
+
+TEST(McpProtocolTest, findsTheIdOfMessagesThatAreNotParsed) {
+    EXPECT_EQ(findRequestId(R"({"id":7,"method":"x"})"), 7);
+    EXPECT_EQ(findRequestId(R"( { "params" : {"id": 1, "a": ["]", "\"id\":2"]}, "id" : "a\"b" })"), "a\"b");
+    EXPECT_EQ(findRequestId(R"({"id":18446744073709551615})"), 18446744073709551615ULL);
+    EXPECT_EQ(findRequestId(R"({"method":"id","params":{"id":1}})"), std::nullopt);
+    EXPECT_EQ(findRequestId(R"([{"id":1}])"), std::nullopt);
+    for (const char* broken:
+         {"", "{", R"({"id)", R"({"id":)", R"({"id":[1]})", R"({"id":1)", R"({"id":"a\)", "\"id\":1"}) {
+        EXPECT_EQ(findRequestId(broken), std::nullopt) << broken;
+    }
+}
+
+TEST(McpProtocolTest, hostileMessagesGetAnErrorWithTheirId) {
+    size_t calls = 0;
+    ToolCallHandler handler = [&](const std::string&, const nlohmann::json&) {
+        ++calls;
+        return ToolCallResult::text("ok");
+    };
+    auto post = [&](std::string body, const char* version = nullptr) {
+        HttpRequest req;
+        req.body = std::move(body);
+        if (version) {
+            req.headers["mcp-protocol-version"] = version;
+        }
+        return dispatchMcpRequest(req, handler, "1").response;
+    };
+    auto expectError = [](const HttpResponse& resp, int code, const nlohmann::json& id) {
+        EXPECT_EQ(resp.status, 400);
+        const auto j = nlohmann::json::parse(resp.body);
+        EXPECT_EQ(j["error"]["code"], code);
+        EXPECT_EQ(j["id"], id);
+    };
+
+    // Used to overflow the stack
+    expectError(post(deeplyNested(R"({"jsonrpc":"2.0","id":1,"method":"ping","params":)", "}")), -32600, 1);
+    expectError(post(deeplyNested(R"({"jsonrpc":"2.0","method":"ping","params":)", R"(,"id":"z"})")), -32600, "z");
+    expectError(post(std::string(100000, '[')), -32600, nullptr);
+    // Brackets in a string are not nested, and reasonable depth is fine
+    EXPECT_EQ(
+            post(R"({"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":")" + std::string(1000, '[') + "\"}}").status,
+            200);
+    EXPECT_EQ(post(R"({"jsonrpc":"2.0","id":1,"method":"ping","params":)" + std::string(60, '[') +
+                   std::string(60, ']') + "}")
+                      .status,
+              200);
+
+    // Too large for a double
+    expectError(
+            post(R"({"jsonrpc":"2.0","method":"tools/call","params":{"name":"add_text","arguments":{"x":1e999}},"id":5})"),
+            -32700, 5);
+    // A version from the future
+    expectError(post(R"({"jsonrpc":"2.0","id":8,"method":"ping"})", "2099-01-01"), -32600, 8);
+    EXPECT_EQ(calls, 0U);
+
+    // Without an id nobody waits for the result, so nothing is done
+    EXPECT_EQ(post(R"({"jsonrpc":"2.0","method":"tools/call","params":{"name":"add_text","arguments":{}}})").status,
+              202);
+    EXPECT_EQ(calls, 0U);
+}
+
+TEST(McpToolsValidationTest, hugeNumbersAreRefused) {
+    for (const auto& page: {nlohmann::json(18446744073709551615ULL), nlohmann::json(4294967297LL),
+                            nlohmann::json(std::numeric_limits<int64_t>::min()), nlohmann::json(1e300)}) {
+        EXPECT_TRUE(std::holds_alternative<std::string>(validateGoToPageArgs({{"page", page}}, 3))) << page;
+        EXPECT_TRUE(std::holds_alternative<std::string>(validateAddPageArgs({{"after", page}}, 3, 0))) << page;
+    }
+    EXPECT_TRUE(std::holds_alternative<std::string>(
+            validateAddTextArgs({{"page", 1}, {"x", 1e308}, {"y", 1}, {"text", "a"}}, 1, fixedPageSize())));
+}
+
+TEST(McpToolsValidationTest, largeUnsignedIntegersDoNotWrapAndWholeFloatsAreAccepted) {
+    // Unsigned integer above INT64_MAX must clamp to max, not wrap to -1 and clamp to min
+    {
+        auto res = validatePageImageArgs({{"max_size_px", 18446744073709551615ULL}}, 3, 0);
+        ASSERT_TRUE(std::holds_alternative<PageImageArgs>(res));
+        EXPECT_EQ(std::get<PageImageArgs>(res).maxSizePx, MAX_PAGE_IMAGE_MAX_PX);
+    }
+    {
+        auto res = validatePageImageArgs({{"max_size_px", 1e300}}, 3, 0);
+        ASSERT_TRUE(std::holds_alternative<PageImageArgs>(res));
+        EXPECT_EQ(std::get<PageImageArgs>(res).maxSizePx, MAX_PAGE_IMAGE_MAX_PX);
+
+        auto neg = validatePageImageArgs({{"max_size_px", -1e300}}, 3, 0);
+        ASSERT_TRUE(std::holds_alternative<PageImageArgs>(neg));
+        EXPECT_EQ(std::get<PageImageArgs>(neg).maxSizePx, MIN_PAGE_IMAGE_MAX_PX);
+    }
+
+    // Error message for huge page/after numbers must not report "-1"
+    {
+        auto res = validateGoToPageArgs({{"page", 18446744073709551615ULL}}, 3);
+        ASSERT_TRUE(std::holds_alternative<std::string>(res));
+        const auto& msg = std::get<std::string>(res);
+        EXPECT_NE(msg.find("18446744073709551615"), std::string::npos) << msg;
+        EXPECT_EQ(msg.find("-1"), std::string::npos) << msg;
+    }
+    {
+        auto res = validateAddPageArgs({{"after", 18446744073709551615ULL}}, 3, 0);
+        ASSERT_TRUE(std::holds_alternative<std::string>(res));
+        const auto& msg = std::get<std::string>(res);
+        EXPECT_NE(msg.find("18446744073709551615"), std::string::npos) << msg;
+        EXPECT_EQ(msg.find("-1"), std::string::npos) << msg;
+    }
+
+    // JSON numbers without a fractional part (e.g. 1.0) are accepted as integers
+    {
+        auto p = validateGoToPageArgs({{"page", 2.0}}, 3);
+        ASSERT_TRUE(std::holds_alternative<GoToPageArgs>(p));
+        EXPECT_EQ(std::get<GoToPageArgs>(p).pageIndex, 1U);
+
+        auto img = validatePageImageArgs({{"page", 1.0}, {"max_size_px", 800.0}}, 3, 0);
+        ASSERT_TRUE(std::holds_alternative<PageImageArgs>(img));
+        EXPECT_EQ(std::get<PageImageArgs>(img).pageIndex, 0U);
+        EXPECT_EQ(std::get<PageImageArgs>(img).maxSizePx, 800);
+
+        auto add = validateAddPageArgs({{"after", 2.0}}, 3, 0);
+        ASSERT_TRUE(std::holds_alternative<AddPageArgs>(add));
+        EXPECT_EQ(std::get<AddPageArgs>(add).insertPosition, 2U);
+
+        auto shape = validateAddShapeArgs({{"page", 1.0},
+                                           {"type", "rectangle"},
+                                           {"x1", 10},
+                                           {"y1", 10},
+                                           {"x2", 50},
+                                           {"y2", 50},
+                                           {"fill_opacity", 128.0}},
+                                          1, fixedPageSize());
+        ASSERT_TRUE(std::holds_alternative<AddShapeArgs>(shape));
+        EXPECT_EQ(std::get<AddShapeArgs>(shape).fillOpacity, 128);
+    }
+
+    // Fractional floats are still refused
+    EXPECT_TRUE(std::holds_alternative<std::string>(validateGoToPageArgs({{"page", 1.5}}, 3)));
+    EXPECT_TRUE(std::holds_alternative<std::string>(validatePageImageArgs({{"max_size_px", 800.5}}, 3, 0)));
+    EXPECT_TRUE(std::holds_alternative<std::string>(validateAddPageArgs({{"after", 1.5}}, 3, 0)));
+    EXPECT_TRUE(std::holds_alternative<std::string>(validateAddShapeArgs({{"page", 1},
+                                                                          {"type", "rectangle"},
+                                                                          {"x1", 10},
+                                                                          {"y1", 10},
+                                                                          {"x2", 50},
+                                                                          {"y2", 50},
+                                                                          {"fill_opacity", 12.5}},
+                                                                         1, fixedPageSize())));
+}
+
+TEST(McpProtocolTest, addStrokesPointSchemaUsesItemsWithoutPrefixItems) {
+    const auto tools = buildToolListJson();
+    const nlohmann::json* addStrokes = nullptr;
+    for (const auto& t: tools) {
+        if (t["name"] == "add_strokes") {
+            addStrokes = &t;
+            break;
+        }
+    }
+    ASSERT_NE(addStrokes, nullptr);
+    const auto& pointSchema =
+            (*addStrokes)["inputSchema"]["properties"]["strokes"]["items"]["properties"]["points"]["items"];
+    EXPECT_EQ(pointSchema["type"], "array");
+    EXPECT_FALSE(pointSchema.contains("prefixItems"));
+    ASSERT_TRUE(pointSchema.contains("items"));
+    EXPECT_EQ(pointSchema["items"]["type"], "number");
+    EXPECT_EQ(pointSchema["minItems"], 2);
+    EXPECT_EQ(pointSchema["maxItems"], 2);
+}
+
+TEST(McpToolsValidationTest, unknownArgumentsAreRejectedByName) {
+    auto expectUnknown = [](const auto& res, const char* name) {
+        ASSERT_TRUE(std::holds_alternative<std::string>(res)) << "Expected rejection for " << name;
+        const auto& msg = std::get<std::string>(res);
+        EXPECT_NE(msg.find(name), std::string::npos) << msg;
+    };
+
+    expectUnknown(validatePageImageArgs({{"page", 1}, {"bogus_img", 1}}, 3, 0), "bogus_img");
+    expectUnknown(validatePageContentArgs({{"page", 1}, {"bogus_content", true}}, 3, 0), "bogus_content");
+    expectUnknown(validateAddTextArgs({{"page", 1}, {"x", 10}, {"y", 10}, {"text", "hi"}, {"bogus_text", 1}}, 1,
+                                      fixedPageSize()),
+                  "bogus_text");
+    expectUnknown(validateAddStrokesArgs(
+                          {{"page", 1}, {"strokes", {{{"points", {{10, 10}, {20, 20}}}}}}, {"bogus_strokes", 1}}, 1,
+                          fixedPageSize()),
+                  "bogus_strokes");
+    expectUnknown(
+            validateAddStrokesArgs({{"page", 1}, {"strokes", {{{"points", {{10, 10}, {20, 20}}}, {"bogus_item", 1}}}}},
+                                   1, fixedPageSize()),
+            "bogus_item");
+    expectUnknown(
+            validateAddShapeArgs(
+                    {{"page", 1}, {"type", "line"}, {"x1", 10}, {"y1", 10}, {"x2", 50}, {"y2", 50}, {"bogus_shape", 1}},
+                    1, fixedPageSize()),
+            "bogus_shape");
+    expectUnknown(validateAddPageArgs({{"after", 1}, {"bogus_page", 1}}, 3, 0), "bogus_page");
+    expectUnknown(validateGoToPageArgs({{"page", 1}, {"bogus_goto", 1}}, 3), "bogus_goto");
+}
+
+TEST(McpServerLiveTest, evictedConnectionCannotBeAuthorized) {
+    ConnectionPool pool;
+    std::vector<std::shared_ptr<ConnectionSlot>> slots;
+    for (size_t i = 0; i <= MAX_UNAUTHORIZED_CONNECTIONS; ++i) {
+        slots.push_back(pool.admit());
+        ASSERT_TRUE(slots.back());
+    }
+    EXPECT_TRUE(g_cancellable_is_cancelled(slots.front()->cancellable));
+    EXPECT_FALSE(pool.authorize(*slots.front()));
+    EXPECT_FALSE(slots.front()->authorized);
+
+    EXPECT_TRUE(pool.authorize(*slots.back()));
+    EXPECT_TRUE(slots.back()->authorized);
+
+    pool.close();
+    EXPECT_FALSE(pool.authorize(*slots[1]));
+}
+
+TEST(McpServerLiveTest, stoppingWithSilentConnectionsLeavesTheMainLoopIdle) {
+    McpServer server([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
+    ASSERT_TRUE(server.start(0, generateToken(), false)) << server.getLastError();
+    std::vector<std::unique_ptr<RawClient>> silent;
+    for (int i = 0; i < 8; ++i) {
+        ASSERT_TRUE(silent.emplace_back(std::make_unique<RawClient>(server.getBoundPort()))->connection);
+    }
+    pumpFor(std::chrono::milliseconds(200));
+    server.stop();
+
+    // The service used to be started again on its closed socket, and then failed to accept in an endless loop
+    size_t dispatched = 0;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+    while (std::chrono::steady_clock::now() < end) {
+        dispatched += g_main_context_iteration(nullptr, FALSE) ? 1 : 0;
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+    EXPECT_LT(dispatched, 50U);
+}
+
+TEST(McpServerLiveTest, silentConnectionsDoNotKeepOthersOut) {
+    const std::string token = generateToken();
+    McpServer server([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
+    ASSERT_TRUE(server.start(0, token, false)) << server.getLastError();
+    std::vector<std::unique_ptr<RawClient>> silent;
+    for (int i = 0; i < 20; ++i) {
+        ASSERT_TRUE(silent.emplace_back(std::make_unique<RawClient>(server.getBoundPort()))->connection);
+        pumpFor(std::chrono::milliseconds(5));  // The queue for connections that are not accepted yet is short
+    }
+    pumpFor(std::chrono::milliseconds(200));
+
+    const auto start = std::chrono::steady_clock::now();
+    const std::string resp =
+            sendRawHttp(server.getBoundPort(), makeRawPost("/mcp", R"({"jsonrpc":"2.0","id":1,"method":"ping"})",
+                                                           "Authorization: Bearer " + token + "\r\n"));
+    EXPECT_EQ(extractHttpStatus(resp), 200);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+    // The oldest ones had to go
+    EXPECT_EQ(silent.front()->readAll(), "");
+}
+
+TEST(McpServerLiveTest, slowHeadersAreCutOff) {
+    McpServer server([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
+    ASSERT_TRUE(server.start(0, generateToken(), false)) << server.getLastError();
+    RawClient client(server.getBoundPort());
+    ASSERT_TRUE(client.connection);
+
+    std::atomic<bool> done = false;
+    std::thread drip([&] {
+        // A byte now and then keeps a limit per read from running out
+        while (!done && client.send("X")) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
+    });
+    const auto start = std::chrono::steady_clock::now();
+    client.readAll();
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    done = true;
+    drip.join();
+    EXPECT_LT(elapsed, std::chrono::seconds(HTTP_HEADER_TIMEOUT_SECONDS + 3));
+}
+
+TEST(McpServerLiveTest, requestsWithTheTokenAreLimited) {
+    const std::string token = generateToken();
+    McpServer server([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
+    ASSERT_TRUE(server.start(0, token, false)) << server.getLastError();
+    const std::string request = makeRawPost("/mcp", R"({"jsonrpc":"2.0","id":1,"method":"ping"})",
+                                            "Authorization: Bearer " + token + "\r\n");
+    const std::string headers = request.substr(0, request.find("\r\n\r\n") + 4);
+
+    std::vector<std::unique_ptr<RawClient>> busy;
+    for (size_t i = 0; i < MAX_AUTHORIZED_CONNECTIONS; ++i) {
+        ASSERT_TRUE(busy.emplace_back(std::make_unique<RawClient>(server.getBoundPort()))->connection);
+        ASSERT_TRUE(busy.back()->send(headers));
+        pumpFor(std::chrono::milliseconds(10));
+    }
+    pumpFor(std::chrono::milliseconds(200));
+    EXPECT_EQ(extractHttpStatus(sendRawHttp(server.getBoundPort(), headers)), 503);
+
+    // They have shown the token, so newcomers don't push them out
+    ASSERT_TRUE(busy.front()->send(request.substr(headers.size())));
+    EXPECT_EQ(extractHttpStatus(busy.front()->readAll()), 200);
+    EXPECT_EQ(extractHttpStatus(sendRawHttp(server.getBoundPort(), request)), 200);
+}
+
+TEST(McpServerLiveTest, aNewTokenAlsoAppliesToRequestsThatHaveStarted) {
+    const std::string token = generateToken();
+    std::atomic<int> calls = 0;
+    McpServer server(
+            [&](const std::string&, const nlohmann::json&) {
+                ++calls;
+                return ToolCallResult::text("ok");
+            },
+            "1");
+    ASSERT_TRUE(server.start(0, token, true)) << server.getLastError();
+    const std::string request =
+            makeRawPost("/mcp", R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_text"}})",
+                        "Authorization: Bearer " + token + "\r\n");
+    const size_t bodyStart = request.find("\r\n\r\n") + 4;
+
+    RawClient client(server.getBoundPort());
+    ASSERT_TRUE(client.connection);
+    ASSERT_TRUE(client.send(request.substr(0, bodyStart)));
+    pumpFor(std::chrono::milliseconds(200));
+    server.updateRuntimeConfig(generateToken(), true);
+    ASSERT_TRUE(client.send(request.substr(bodyStart)));
+    EXPECT_EQ(extractHttpStatus(client.readAll()), 401);
+    EXPECT_EQ(calls, 0);
+}
+
+TEST(McpServerLiveTest, toolsNeverRunOnAWorkerThread) {
+    // While the application closes, nobody owns the main context. An empty Control is enough: it must not be used.
+    alignas(Control) static std::byte noControl[sizeof(Control)]{};
+    const std::string token = generateToken();
+    McpServer server(reinterpret_cast<Control*>(noControl));
+    ASSERT_TRUE(server.start(0, token, true)) << server.getLastError();
+    const std::string request = makeRawPost(
+            "/mcp", R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_document_info"}})",
+            "Authorization: Bearer " + token + "\r\n");
+    const size_t bodyStart = request.find("\r\n\r\n") + 4;
+
+    RawClient client(server.getBoundPort());
+    ASSERT_TRUE(client.connection);
+    ASSERT_TRUE(client.send(request.substr(0, bodyStart)));
+    pumpFor(std::chrono::milliseconds(200));
+
+    // From here on the main loop does not run
+    auto reply = std::async(std::launch::async, [&] {
+        client.send(request.substr(bodyStart));
+        return readSome(client.connection);
+    });
+    EXPECT_EQ(reply.wait_for(std::chrono::milliseconds(500)), std::future_status::timeout);
+    server.stop();
+    EXPECT_EQ(reply.get().find("No document"), std::string::npos);
+}
+
+TEST(McpProofTest, theServerProvesThatItKnowsTheToken) {
+    const std::string token = generateToken();
+    McpServer server([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
+    ASSERT_TRUE(server.start(0, token, false)) << server.getLastError();
+    const uint16_t port = server.getBoundPort();
+
+    EXPECT_EQ(askForProof(port, generateToken(), std::chrono::seconds(5)), ServerProof::WRONG);
+
+    // The request follows on the same connection
+    RawClient client(port);
+    ASSERT_TRUE(client.connection);
+    EXPECT_EQ(pumpUntilReady(std::async(
+                      std::launch::async,
+                      [&] { return requestServerProof(client.connection, port, token, std::chrono::seconds(5)); })),
+              ServerProof::PROVEN);
+    ASSERT_TRUE(client.send(makeRawPost("/mcp", R"({"jsonrpc":"2.0","id":1,"method":"ping"})",
+                                        "Authorization: Bearer " + token + "\r\n")));
+    EXPECT_EQ(extractHttpStatus(client.readAll()), 200);
+
+    // A proof does not replace the token, and web pages can't ask for one
+    const std::string ask =
+            "GET /mcp/identity HTTP/1.1\r\nHost: 127.0.0.1\r\nMoreXournal-Challenge: " + std::string(64, 'a') + "\r\n";
+    const std::string twice =
+            sendRawHttp(port, ask + "\r\n" + makeRawPost("/mcp", R"({"jsonrpc":"2.0","id":1,"method":"ping"})"));
+    EXPECT_EQ(extractHttpStatus(twice), 200);
+    EXPECT_NE(twice.find("401 Unauthorized"), std::string::npos);
+    EXPECT_EQ(extractHttpStatus(sendRawHttp(port, ask + "Origin: https://evil.example\r\n\r\n")), 403);
+    EXPECT_EQ(extractHttpStatus(sendRawHttp(port, "GET /mcp/identity HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")), 400);
+}
+
+TEST(McpProofTest, otherProgramsOnThePortCannotProveAnything) {
+    const std::string token = generateToken();
+    {
+        FakeServer silent([](GSocketConnection* c) {
+            readSome(c);
+            readSome(c);  // returns when the client gives up
+        });
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_EQ(askForProof(silent.port, token, std::chrono::milliseconds(500)), ServerProof::NO_ANSWER);
+        EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(3));
+    }
+    {
+        FakeServer liar([](GSocketConnection* c) {
+            readSome(c);
+            const std::string answer = "HTTP/1.1 200 OK\r\nMoreXournal-Proof: " + std::string(64, '0') + "\r\n\r\n";
+            g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(c)), answer.data(), answer.size(),
+                                      nullptr, nullptr, nullptr);
+        });
+        EXPECT_EQ(askForProof(liar.port, token, std::chrono::seconds(5)), ServerProof::WRONG);
+    }
+}
+
+TEST(McpProofTest, aProofFromAnotherConnectionIsWrong) {
+    const std::string token = generateToken();
+    McpServer server([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
+    ASSERT_TRUE(server.start(0, token, false)) << server.getLastError();
+
+    // Somebody was on the port first and asks the real server for the answer
+    std::string relayed;
+    {
+        FakeServer relay([&](GSocketConnection* c) {
+            RawClient upstream(server.getBoundPort());
+            upstream.send(readSome(c));
+            relayed = readSome(upstream.connection);
+            g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(c)), relayed.data(), relayed.size(),
+                                      nullptr, nullptr, nullptr);
+        });
+        EXPECT_EQ(askForProof(relay.port, token, std::chrono::seconds(5)), ServerProof::WRONG);
+    }
+    EXPECT_NE(relayed.find("morexournal-proof"), std::string::npos);
+}
+
+#ifndef _WIN32  // GSubprocess needs a helper program there that may be missing in a test environment
+namespace {
+
+/// Send the lines to a new bridge and return its answers
+auto runBridge(uint16_t port, const std::string& token, const std::string& input) -> std::vector<nlohmann::json> {
+    const std::string portStr = std::to_string(port);
+    GSubprocessLauncher* launcher = g_subprocess_launcher_new(static_cast<GSubprocessFlags>(
+            G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE));
+    g_subprocess_launcher_setenv(launcher, "MOREXOURNAL_MCP_TOKEN", token.c_str(), TRUE);
+    GSubprocess* process =
+            g_subprocess_launcher_spawn(launcher, nullptr, MCP_BRIDGE_PATH, "--port", portStr.c_str(), nullptr);
+    g_object_unref(launcher);
+    if (!process) {
+        ADD_FAILURE() << "Can't start " << MCP_BRIDGE_PATH;
+        return {};
+    }
+    GBytes* out = pumpUntilReady(std::async(std::launch::async, [&] {
+        GBytes* in = g_bytes_new(input.data(), input.size());
+        GBytes* res = nullptr;
+        g_subprocess_communicate(process, in, nullptr, &res, nullptr, nullptr);
+        g_bytes_unref(in);
+        return res;
+    }));
+    EXPECT_TRUE(g_subprocess_get_if_exited(process) && g_subprocess_get_exit_status(process) == 0);
+    g_object_unref(process);
+
+    std::vector<nlohmann::json> answers;
+    if (out) {
+        std::istringstream lines(
+                std::string(static_cast<const char*>(g_bytes_get_data(out, nullptr)), g_bytes_get_size(out)));
+        for (std::string line; std::getline(lines, line);) {
+            answers.push_back(nlohmann::json::parse(line));
+        }
+        g_bytes_unref(out);
+    }
+    return answers;
+}
+
+auto unusedPort() -> uint16_t {
+    GSocketListener* listener = g_socket_listener_new();
+    const uint16_t port = g_socket_listener_add_any_inet_port(listener, nullptr, nullptr);
+    g_socket_listener_close(listener);
+    g_object_unref(listener);
+    return port;
+}
+
+}  // namespace
+
+TEST(McpBridgeTest, answersWhileTheApplicationIsClosed) {
+    const auto answers =
+            runBridge(unusedPort(), generateToken(),
+                      R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"ping"}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_document_info"}}
+)");
+    ASSERT_EQ(answers.size(), 4U);
+    EXPECT_EQ(answers[0]["result"]["protocolVersion"], "2025-06-18");
+    EXPECT_EQ(answers[1]["result"]["tools"], buildToolListJson());
+    EXPECT_EQ(answers[2]["id"], 3);
+    EXPECT_TRUE(answers[2].contains("result"));
+    EXPECT_EQ(answers[3]["id"], 4);
+    EXPECT_EQ(answers[3]["error"]["code"], -32000);
+}
+
+TEST(McpBridgeTest, survivesHostileMessages) {
+    const auto answers = runBridge(unusedPort(), generateToken(),
+                                   "{\"id\":1,\"x\":1e999}\n{\"x\":1e999}\n" + deeplyNested("{\"id\":2,\"x\":", "}\n") +
+                                           deeplyNested("{\"x\":", "}\n") + "{\"x\":\"" + std::string(9 << 20, 'a') +
+                                           "\",\"id\":3}\n{\"x\":\"" + std::string(9 << 20, 'a') +
+                                           "\"}\nnot json\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}\n");
+    ASSERT_EQ(answers.size(), 5U);
+    EXPECT_EQ(answers[0]["id"], 1);
+    EXPECT_EQ(answers[0]["error"]["code"], -32700);
+    EXPECT_EQ(answers[1]["id"], 2);
+    EXPECT_EQ(answers[1]["error"]["code"], -32600);
+    EXPECT_EQ(answers[2]["id"], 3);
+    EXPECT_EQ(answers[2]["error"]["code"], -32600);
+    EXPECT_EQ(answers[3]["id"], nullptr);
+    EXPECT_EQ(answers[3]["error"]["code"], -32700);
+    EXPECT_EQ(answers[4]["id"], 4);
+}
+
+TEST(McpBridgeTest, forwardsToTheApplicationOnly) {
+    const std::string token = generateToken();
+    const std::string call =
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_document_info","arguments":{}}})"
+            "\n";
+
+    McpServer server([](const std::string& name, const nlohmann::json&) { return ToolCallResult::text("ran " + name); },
+                     "1");
+    ASSERT_TRUE(server.start(0, token, false)) << server.getLastError();
+    const std::string future =
+            R"({"jsonrpc":"2.0","id":8,"method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01"}}})"
+            "\n"
+            R"({"jsonrpc":"2.0","method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01"}}})"
+            "\n";
+    auto answers = runBridge(server.getBoundPort(), token, call + future);
+    ASSERT_EQ(answers.size(), 2U);
+    EXPECT_EQ(answers[0]["result"]["content"][0]["text"], "ran get_document_info");
+    EXPECT_EQ(answers[1]["id"], 8);
+    EXPECT_EQ(answers[1]["error"]["code"], -32600);
+
+    // Something else on the port
+    std::string received;
+    {
+        FakeServer thief([&](GSocketConnection* c) {
+            received = readSome(c);
+            const std::string answer = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+            g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(c)), answer.data(), answer.size(),
+                                      nullptr, nullptr, nullptr);
+            received += readSome(c);
+        });
+        answers = runBridge(thief.port, token, call);
+    }
+    ASSERT_EQ(answers.size(), 1U);
+    EXPECT_EQ(answers[0]["id"], 1);
+    EXPECT_EQ(answers[0]["error"]["code"], -32001);
+    EXPECT_FALSE(received.empty());
+    EXPECT_EQ(received.find(token), std::string::npos);
+    EXPECT_EQ(received.find("get_document_info"), std::string::npos);
+}
+#endif

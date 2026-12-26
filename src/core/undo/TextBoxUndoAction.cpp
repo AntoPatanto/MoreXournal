@@ -16,8 +16,13 @@
 
 using xoj::util::Rectangle;
 
-TextBoxUndoAction::TextBoxUndoAction(const PageRef& page, Layer* layer, Element* element, ElementPtr oldelement):
-        UndoAction("TextBoxUndoAction"), layer(layer), element(element), oldelement(std::move(oldelement)) {
+TextBoxUndoAction::TextBoxUndoAction(const PageRef& page, Layer* layer, Element* element, ElementPtr oldelement,
+                                     Element::Index oldPosition):
+        UndoAction("TextBoxUndoAction"),
+        layer(layer),
+        element(element),
+        oldelement(std::move(oldelement)),
+        oldPosition(oldPosition) {
     this->page = page;
 }
 
@@ -32,8 +37,9 @@ auto TextBoxUndoAction::undo(Control* control) -> bool {
     rect.unite(oldelement->getBoundingBox());
 
     // swap them to be memory safe
-    auto elementPtr = this->layer->removeElement(std::exchange(this->element, this->oldelement.get())).e;
-    this->layer->addElement(std::exchange(this->oldelement, std::move(elementPtr)));
+    auto [elementPtr, pos] = this->layer->removeElement(std::exchange(this->element, this->oldelement.get()));
+    this->layer->insertElement(std::exchange(this->oldelement, std::move(elementPtr)),
+                               std::exchange(this->oldPosition, pos));
     doc->unlock();
     this->page->fireRectChanged(rect);
 

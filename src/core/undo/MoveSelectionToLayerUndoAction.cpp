@@ -36,11 +36,12 @@ auto MoveSelectionToLayerUndoAction::undo(Control* control) -> bool {
     Document* doc = control->getDocument();
     doc->lock();
     for (const auto& elem: elements) {
-        this->oldLayer->addElement(elem.layer->removeElement(elem.element).e);
+        this->oldLayer->insertElement(elem.layer->removeElement(elem.element).e, elem.pos);
     }
 
     doc->unlock();
-    this->layerController->switchToLay(oldLayerNo + 1);
+    this->layerController->switchToLayOfPage(this->page, oldLayerNo + 1);
+    this->page->firePageChanged();
     this->undone = false;
     return true;
 }
@@ -58,7 +59,8 @@ auto MoveSelectionToLayerUndoAction::redo(Control* control) -> bool {
     }
 
     doc->unlock();
-    this->layerController->switchToLay(newLayerNo + 1);
+    this->layerController->switchToLayOfPage(this->page, newLayerNo + 1);
+    this->page->firePageChanged();
     this->undone = true;
     return true;
 }

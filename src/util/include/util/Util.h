@@ -84,6 +84,9 @@ extern void writeCoordinateString(OutputStream* out, double xVal, double yVal);
 
 constexpr const gchar* PRECISION_FORMAT_STRING = "%.8g";
 
+/// Writes the number as PRECISION_FORMAT_STRING does in the C locale, but faster
+void writeDouble(OutputStream* out, double value);
+
 constexpr const auto DPI_NORMALIZATION_FACTOR = 72.0;
 
 /**

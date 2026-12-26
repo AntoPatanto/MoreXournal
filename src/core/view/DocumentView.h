@@ -17,6 +17,7 @@
 #include "util/ElementRange.h"
 #include "view/background/BackgroundFlags.h"
 
+class Document;
 class PdfCache;
 
 namespace xoj::view {
@@ -72,6 +73,15 @@ public:
      * Draw the background
      */
     void drawBackground(xoj::view::BackgroundFlags bgFlags) const;
+
+    /**
+     * Draw the PDF background of the page, if it is shown. The document must not be locked by the caller: it gets
+     * locked, but not while the PDF page is rendered, because that can take seconds during which the user must be able
+     * to edit the document.
+     * @return The flags to draw the rest of the page with
+     */
+    xoj::view::BackgroundFlags drawPdfBackgroundUnlocked(Document* doc, const ConstPageRef& page, cairo_t* cr,
+                                                         xoj::view::BackgroundFlags flags) const;
 
     /**
      * Draw background if there is no background shown, like in GIMP etc.

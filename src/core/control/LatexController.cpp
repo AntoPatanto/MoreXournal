@@ -52,18 +52,36 @@ using std::string;
 constexpr Color LIGHT_PREVIEW_BACKGROUND = Colors::white;
 constexpr Color DARK_PREVIEW_BACKGROUND = Colors::black;
 
+/// For a TeX command that never ends. Generous, since a TeX distribution may download packages on the first run.
+constexpr guint RENDER_TIMEOUT_SECONDS = 60;
+/// The same, counted from the first change that makes the result useless
+constexpr guint OUTDATED_RENDER_TIMEOUT_SECONDS = 5;
+
 LatexController::LatexController(Control* control):
         control(control),
         settings(control->getSettings()->latexSettings),
         texTmpDir(Util::getTmpDirSubfolder("tex")),
         generator(settings) {
     Util::ensureFolderExists(this->texTmpDir);
+
+    if (GApplication* app = g_application_get_default()) {
+        application.reset(app, xoj::util::ref);
+        shutdownHandler = g_signal_connect(app, "shutdown", G_CALLBACK(+[](GApplication*, gpointer d) {
+                                               static_cast<LatexController*>(d)->killRenderProcess();
+                                           }),
+                                           this);
+    }
 }
 
 LatexController::~LatexController() {
     if (updating_cancellable) {
         g_cancellable_cancel(updating_cancellable);
         g_object_unref(updating_cancellable);
+    }
+    clearRenderTimeout();
+    killRenderProcess();
+    if (application) {
+        g_signal_handler_disconnect(application.get(), shutdownHandler);
     }
 
     this->control = nullptr;
@@ -110,6 +128,11 @@ void LatexController::showTexEditDialog(std::unique_ptr<LatexController> ctrl) {
 
 void LatexController::triggerImageUpdate(const string& texString) {
     if (isUpdating()) {
+        // Rendered once the running command ends
+        if (const bool outdated = texString != lastPreviewedTex; outdated != renderOutdated) {
+            renderOutdated = outdated;
+            limitRenderTime(outdated ? OUTDATED_RENDER_TIMEOUT_SECONDS : RENDER_TIMEOUT_SECONDS);
+        }
         return;
     }
 
@@ -130,6 +153,10 @@ void LatexController::triggerImageUpdate(const string& texString) {
     } else if (auto** proc = std::get_if<GSubprocess*>(&result)) {
         // Render the TeX and capture the process' output.
         updating_cancellable = g_cancellable_new();
+        renderProcess.reset(*proc, xoj::util::adopt);
+        renderTimedOut = false;
+        renderOutdated = false;
+        limitRenderTime(RENDER_TIMEOUT_SECONDS);
         char* stdinBuff = nullptr;  // No stdin
 
         g_subprocess_communicate_utf8_async(*proc, stdinBuff, updating_cancellable,
@@ -186,12 +213,17 @@ void LatexController::onPdfRenderComplete(GObject* procObj, GAsyncResult* res, L
 
         self->isValidTex = false;
         g_error_free(err);
-    } else if (procExited && g_subprocess_get_exit_status(proc) != 0) {
-        // Command exited with non-zero exit status.
+    } else if (procExited && !g_subprocess_get_successful(proc)) {
+        // Command exited with non-zero exit status or was killed.
 
         self->isValidTex = false;
     } else {
         self->isValidTex = true;
+    }
+
+    if (self->renderTimedOut) {
+        self->texProcessOutput += "\n";
+        self->texProcessOutput += _("The LaTeX command was stopped because it took too long.");
     }
 
     // Delete the PDF if the TeX is invalid.
@@ -203,14 +235,15 @@ void LatexController::onPdfRenderComplete(GObject* procObj, GAsyncResult* res, L
     const string currentTex = self->dlg->getBufferContents();
     bool shouldUpdate = self->lastPreviewedTex != currentTex;
     if (self->isValidTex) {
-        self->temporaryRender = self->loadRendered(currentTex);
+        self->temporaryRender = self->loadRendered(self->lastPreviewedTex);
         if (self->temporaryRender != nullptr) {
             self->dlg->setTempRender(self->temporaryRender->getPdf());
         }
     }
 
     g_clear_object(&self->updating_cancellable);
-    g_clear_object(&proc);
+    self->clearRenderTimeout();
+    self->renderProcess.reset();
 
     self->updateStatus();
 
@@ -218,6 +251,31 @@ void LatexController::onPdfRenderComplete(GObject* procObj, GAsyncResult* res, L
     // have closed itself in the above updateStatus call, causing self->dlg to be nullptr.
     if (shouldUpdate && self->dlg) {
         self->triggerImageUpdate(currentTex);
+    }
+}
+
+void LatexController::limitRenderTime(guint seconds) {
+    clearRenderTimeout();
+    renderTimeout = g_timeout_add_seconds(seconds, G_SOURCE_FUNC(+[](gpointer d) -> gboolean {
+                                              auto* self = static_cast<LatexController*>(d);
+                                              self->renderTimeout = 0;
+                                              self->renderTimedOut = true;
+                                              self->killRenderProcess();
+                                              return G_SOURCE_REMOVE;
+                                          }),
+                                          this);
+}
+
+void LatexController::killRenderProcess() {
+    if (renderProcess) {
+        g_subprocess_force_exit(renderProcess.get());  // Does nothing if it has already ended
+    }
+}
+
+void LatexController::clearRenderTimeout() {
+    if (renderTimeout) {
+        g_source_remove(renderTimeout);
+        renderTimeout = 0;
     }
 }
 

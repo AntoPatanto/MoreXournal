@@ -13,6 +13,7 @@
 
 #include <cstddef>  // for size_t
 #include <list>     // for list
+#include <memory>   // for weak_ptr
 #include <string>   // for string
 
 #include "model/DocumentChangeType.h"  // for DocumentChangeType
@@ -79,8 +80,14 @@ public:
     void copyCurrentLayer();
     void moveCurrentLayer(bool up);
     void mergeCurrentLayerDown();
-    void switchToLay(Layer::Index layerId, bool hideShow = false, bool clearSelection = true);
+    void switchToLay(Layer::Index layerId, bool hideShow = false);
+    /// Selects a layer of any page, not only of the current one, without clearing the selection
+    void switchToLayOfPage(const PageRef& page, Layer::Index layerId);
     void setLayerVisible(Layer::Index layerId, bool visible);
+
+    /// Enables the actions that move the selection to the next layer. To be called when the selection or its layer
+    /// changes
+    void updateSelectionActions();
 
     PageRef getCurrentPage() const;
     size_t getCurrentPageId() const;
@@ -116,6 +123,8 @@ private:
     std::list<LayerCtrlListener*> listener;
 
     size_t selectedPage;
+    /// The page that was at the index selectedPage when it was selected
+    std::weak_ptr<XojPage> selectedPageRef;
 
     friend class LayerRenameUndoAction;
 };

@@ -127,12 +127,20 @@ public:
 
     /// Applies the transformation to the selected elements, empties the selection and return the modified elements
     InsertionOrder makeMoveEffective(const xoj::util::Rectangle<double>& bounds,
-                                     const xoj::util::Rectangle<double>& snappedBounds);
+                                     const xoj::util::Rectangle<double>& snappedBounds, double rotation);
+
+    /// Copies of the selected elements with the transformation applied
+    std::vector<ElementPtr> cloneTransformedElements(const xoj::util::Rectangle<double>& bounds,
+                                                     const xoj::util::Rectangle<double>& snappedBounds,
+                                                     double rotation) const;
 
     void updateContent(xoj::util::Rectangle<double> bounds, xoj::util::Rectangle<double> snappedBounds, double rotation,
                        Layer* layer, const PageRef& targetPage, UndoRedoHandler* undo, CursorSelectionType type);
 
 private:
+    void applyTransformation(Element* e, const xoj::util::Rectangle<double>& bounds,
+                             const xoj::util::Rectangle<double>& snappedBounds, double rotation) const;
+
     /**
      * Delete our internal View buffer,
      * it will be recreated when the selection is painted next time
@@ -150,6 +158,8 @@ public:
      */
     XojPageView* getSourceView();
 
+    /// Changes the layer that the undo actions refer to
+    void setSourceLayer(Layer* layer);
 
     /**
      * Gets the original X of the contents

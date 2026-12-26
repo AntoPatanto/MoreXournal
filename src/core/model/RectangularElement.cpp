@@ -10,6 +10,22 @@ static constexpr auto SERIALIZATION_NAME = "RectangularElement";
 
 RectangularElement::RectangularElement(ElementType type): Element(type) {}
 
+RectangularElement::RectangularElement(const RectangularElement& o):
+        Element(o), transformationMatrix(o.transformationMatrix) {
+    if (this->sizeCalculated) {  // see copySizeFrom()
+        this->naturalSize = o.naturalSize;
+    }
+}
+
+RectangularElement& RectangularElement::operator=(const RectangularElement& o) {
+    Element::operator=(o);
+    this->transformationMatrix = o.transformationMatrix;
+    if (this->sizeCalculated) {  // see copySizeFrom()
+        this->naturalSize = o.naturalSize;
+    }
+    return *this;
+}
+
 void RectangularElement::setTransformation(const xoj::util::Matrix& m) {
     this->transformationMatrix = m;
     this->sizeCalculated = false;
@@ -35,6 +51,7 @@ void RectangularElement::rotate(double x0, double y0, double th) {
 }
 
 auto RectangularElement::distanceTo(double x, double y) const -> double {
+    const auto& naturalSize = getNaturalSize();
     auto p = this->transformationMatrix.inverse() * xoj::util::Point<double>(x, y);
     // Coordinates of the point in the rectangle that is the closest to p, in local Element coordinates
     xoj::util::Point<double> proj(std::clamp(p.x, 0., naturalSize.width), std::clamp(p.y, 0., naturalSize.height));
@@ -45,6 +62,7 @@ auto RectangularElement::distanceTo(double x, double y) const -> double {
 auto RectangularElement::isInSelection(ShapeContainer* container) const -> bool {
     // We consider a rectangular element is selected if its 4 corners are selected.
     // This is not perfect and could give counterintuitive results in corner cases when using the lasso
+    const auto& naturalSize = getNaturalSize();
     const auto& origin = this->transformationMatrix.shift;
     const auto v1 = this->transformationMatrix * xoj::util::Point<double>{0., naturalSize.height};
     const auto v2 = this->transformationMatrix * xoj::util::Point<double>{naturalSize.width, 0.};
@@ -58,9 +76,7 @@ auto RectangularElement::isInSelection(ShapeContainer* container) const -> bool 
 }
 
 auto RectangularElement::getNaturalSize() const -> const xoj::util::Size<double>& {
-    if (!sizeCalculated) {
-        calcSize();
-    }
+    ensureSizeCalculated();
     return naturalSize;
 }
 

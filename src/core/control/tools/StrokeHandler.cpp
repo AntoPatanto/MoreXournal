@@ -75,12 +75,13 @@ auto StrokeHandler::onMotionNotifyEvent(const PositionInputData& pos, double zoo
     if (holdToShapeEnabled) {
         // Use the raw position: stabilizers lag behind the input device
         lastRawPos = Point(pos.x / zoom, pos.y / zoom);
-        if (holdDetector.update({lastRawPos.x, lastRawPos.y}, zoom)) {
+        // The timer is also restarted when the pen comes back to the page, where onPointerOutsidePage() stopped it
+        if (holdDetector.update({lastRawPos.x, lastRawPos.y}, zoom) || (!holdTimer && holdDetector.isArmed())) {
             restartHoldTimer();
         }
     }
 
-    stabilizer->processEvent(pos);
+    stabilizer->processEvent(pos, zoom);
     return true;
 }
 
@@ -137,6 +138,8 @@ void StrokeHandler::drawSegmentTo(const Point& point) {
     this->viewPool->dispatch(xoj::view::StrokeToolView::ADD_POINT_REQUEST, this->stroke->getPointVector().back());
     return;
 }
+
+void StrokeHandler::onPointerOutsidePage() { holdTimer.cancel(); }
 
 void StrokeHandler::onSequenceCancelEvent() {
     holdTimer.cancel();
@@ -315,11 +318,17 @@ void StrokeHandler::snapRecognizedLine(Stroke& recognized) const {
 }
 
 void StrokeHandler::restartHoldTimer() {
-    holdTimer = g_timeout_add(holdToShapeDelay, xoj::util::wrap_for_once_v<holdTimerCallback>, this);
+    // Use a priority strictly below GDK_PRIORITY_EVENTS so queued motion events drain before hold-to-shape fires
+    holdTimer = g_timeout_add_full(G_PRIORITY_HIGH_IDLE, holdToShapeDelay,
+                                   xoj::util::wrap_for_once_v<holdTimerCallback>, this, nullptr);
 }
 
 void StrokeHandler::holdTimerCallback(StrokeHandler* self) {
     self->holdTimer.consume();
+    if (gdk_display_get_default() && gdk_events_pending()) {
+        self->restartHoldTimer();
+        return;
+    }
     self->tryConvertToShape();
 }
 

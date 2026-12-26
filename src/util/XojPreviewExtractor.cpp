@@ -1,7 +1,7 @@
 #include "util/XojPreviewExtractor.h"
 
 #include <array>    // for array
-#include <cstring>  // for strlen, strncmp
+#include <cstring>  // for memcmp, strlen, strncmp
 #include <string>   // for allocator, string
 
 #include <glib.h>     // for g_free, g_base64_decode, g_malloc, gsize
@@ -28,6 +28,23 @@ const size_t TAG_PREVIEW_END_NAME_LEN = strlen(TAG_PREVIEW_END_NAME);
 // see https://stackoverflow.com/a/4715480/2907484
 // round it up a bit
 constexpr auto BUF_SIZE = 68000;
+// Cap zip thumbnail size so untrusted archive headers cannot trigger huge allocations.
+constexpr zip_uint64_t MAX_THUMBNAIL_BYTES = 16U * 1024U * 1024U;
+
+// Our previews have 128 pixels. A tiny PNG can declare a size that takes gigabytes of memory to decode.
+constexpr guint32 MAX_PREVIEW_PIXELS = 4096;
+
+static bool isHugePng(const unsigned char* data, gsize len) {
+    // Signature (8 bytes), length and type of the first chunk (4 bytes each), width, height (4 bytes each, big endian)
+    constexpr gsize SIZE_OFFSET = 16;
+    if (len < SIZE_OFFSET + 8 || memcmp(data, "\x89PNG\r\n\x1a\n", 8) != 0) {
+        return false;
+    }
+    auto readInt = [data](gsize pos) {
+        return guint32{data[pos]} << 24 | guint32{data[pos + 1]} << 16 | guint32{data[pos + 2]} << 8 | data[pos + 3];
+    };
+    return readInt(SIZE_OFFSET) > MAX_PREVIEW_PIXELS || readInt(SIZE_OFFSET + 4) > MAX_PREVIEW_PIXELS;
+}
 
 XojPreviewExtractor::XojPreviewExtractor() = default;
 
@@ -90,7 +107,7 @@ auto XojPreviewExtractor::readPreview(char* buffer, int len) -> PreviewExtractRe
     if (startPreview != -1 && endPreview != -1) {
         buffer[endPreview] = 0;
         this->data = g_base64_decode(buffer + startPreview, &dataLen);
-        return PREVIEW_RESULT_IMAGE_READ;
+        return isHugePng(data, dataLen) ? PREVIEW_RESULT_ERROR_READING_PREVIEW : PREVIEW_RESULT_IMAGE_READ;
     }
 
     if (pageStart != -1) {
@@ -106,6 +123,10 @@ auto XojPreviewExtractor::readPreview(char* buffer, int len) -> PreviewExtractRe
  * @return true if a preview was read, false if not
  */
 auto XojPreviewExtractor::readFile(const fs::path& file) -> PreviewExtractResult {
+    g_free(data);
+    data = nullptr;
+    dataLen = 0;
+
     // check file extensions
     if (!Util::hasXournalFileExt(file)) {
         return PREVIEW_RESULT_BAD_FILE_EXTENSION;
@@ -141,9 +162,7 @@ auto XojPreviewExtractor::readFile(const fs::path& file) -> PreviewExtractResult
         return PREVIEW_RESULT_NO_PREVIEW;
     }
 
-    if (thumbStat.valid & ZIP_STAT_SIZE) {
-        dataLen = thumbStat.size;
-    } else {
+    if (!(thumbStat.valid & ZIP_STAT_SIZE) || thumbStat.size == 0 || thumbStat.size > MAX_THUMBNAIL_BYTES) {
         zip_close(zipFp);
         return PREVIEW_RESULT_ERROR_READING_PREVIEW;
     }
@@ -155,12 +174,20 @@ auto XojPreviewExtractor::readFile(const fs::path& file) -> PreviewExtractResult
         return PREVIEW_RESULT_ERROR_READING_PREVIEW;
     }
 
-    data = static_cast<unsigned char*>(g_malloc(thumbStat.size));
+    data = static_cast<unsigned char*>(g_try_malloc(static_cast<gsize>(thumbStat.size)));
+    if (!data) {
+        zip_fclose(thumb);
+        zip_close(zipFp);
+        return PREVIEW_RESULT_ERROR_READING_PREVIEW;
+    }
+
+    const zip_uint64_t expectedLen = thumbStat.size;
     zip_uint64_t readBytes = 0;
-    while (readBytes < dataLen) {
-        zip_int64_t read = zip_fread(thumb, data, thumbStat.size);
-        if (read == -1) {
+    while (readBytes < expectedLen) {
+        zip_int64_t read = zip_fread(thumb, data + readBytes, expectedLen - readBytes);
+        if (read <= 0) {
             g_free(data);
+            data = nullptr;
             zip_fclose(thumb);
             zip_close(zipFp);
             return PREVIEW_RESULT_ERROR_READING_PREVIEW;
@@ -168,7 +195,8 @@ auto XojPreviewExtractor::readFile(const fs::path& file) -> PreviewExtractResult
         readBytes += static_cast<zip_uint64_t>(read);
     }
 
+    dataLen = static_cast<gsize>(expectedLen);
     zip_fclose(thumb);
     zip_close(zipFp);
-    return PREVIEW_RESULT_IMAGE_READ;
+    return isHugePng(data, dataLen) ? PREVIEW_RESULT_ERROR_READING_PREVIEW : PREVIEW_RESULT_IMAGE_READ;
 }

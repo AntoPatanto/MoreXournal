@@ -1,11 +1,13 @@
 #include "DocumentView.h"
 
 #include <map>
-#include <memory>  // for __shared_ptr_access, uni...
-#include <vector>  // for vector
+#include <memory>        // for __shared_ptr_access, uni...
+#include <shared_mutex>  // for shared_lock
+#include <vector>        // for vector
 
 #include <glib.h>  // for g_message
 
+#include "model/Document.h"                  // for Document
 #include "model/Layer.h"                     // for Layer
 #include "model/XojPage.h"                   // for XojPage
 #include "view/DebugShowRepaintBounds.h"     // for IF_DEBUG_REPAINT
@@ -64,6 +66,22 @@ void DocumentView::finializeDrawing() {
 void DocumentView::drawBackground(xoj::view::BackgroundFlags bgFlags) const {
     auto bgView = xoj::view::BackgroundView::createForPage(page, bgFlags, pdfCache);
     bgView->draw(cr);
+}
+
+auto DocumentView::drawPdfBackgroundUnlocked(Document* doc, const ConstPageRef& page, cairo_t* cr,
+                                             xoj::view::BackgroundFlags flags) const -> xoj::view::BackgroundFlags {
+    std::unique_ptr<xoj::view::BackgroundView> bgView;
+    {
+        std::shared_lock lock(*doc);
+        if (flags.showPDF && page->getBackgroundType().isPdfPage() && (flags.forceVisible || page->isLayerVisible(0))) {
+            bgView = xoj::view::BackgroundView::createForPage(page, flags, pdfCache);
+        }
+    }
+    if (bgView) {
+        bgView->draw(cr);
+        flags.showPDF = xoj::view::HIDE_PDF_BACKGROUND;
+    }
+    return flags;
 }
 
 void DocumentView::drawPage(ConstPageRef page, cairo_t* cr, bool dontRenderEditingStroke,

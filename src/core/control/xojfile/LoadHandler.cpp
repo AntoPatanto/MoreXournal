@@ -117,6 +117,12 @@ void LoadHandler::finalizePage() {
 }
 
 void LoadHandler::addAudioAttachment(const fs::path& filename) {
+    if (!this->zipFp) {
+        logError(FS(_F("Could not open attachment: {1}. Error message: {2}") % filename.u8string() %
+                    _("File is not a zip archive")));
+        return;
+    }
+
     // Verify if attachment exists and is valid
     zip_stat_t attachmentFileStat;
     const int statStatus = zip_stat(this->zipFp.get(), char_cast(filename.u8string().c_str()), 0, &attachmentFileStat);
@@ -158,7 +164,7 @@ void LoadHandler::addAudioAttachment(const fs::path& filename) {
     zip_int64_t readBytes = 0;
     while (readBytes < length) {
         const zip_int64_t read = zip_fread(attachmentFile.get(), data->data(), data->size());
-        if (read == -1) {
+        if (read <= 0) {  // 0: the entry is shorter than it says
             logError(
                     FS(_F("Could not open attachment: {1}. Error message: Could not read file") % filename.u8string()));
             return;
@@ -193,7 +199,9 @@ void LoadHandler::setBgSolid(const PageType& bg, Color color) {
 void LoadHandler::setBgPixmap(bool attach, const fs::path& filename) {
     BackgroundImage img;
 
-    if (this->isGzFile || !attach) {
+    if (auto it = this->attachedBackgrounds.find(filename); attach && it != this->attachedBackgrounds.end()) {
+        img = it->second;
+    } else if (this->isGzFile || !attach) {
         const fs::path fileToLoad = getAbsoluteFilepath(filename, attach);
 
         xoj::util::GErrorGuard error{};
@@ -229,18 +237,22 @@ void LoadHandler::setBgPixmap(bool attach, const fs::path& filename) {
         }
     }
     img.setAttach(attach);
+    if (attach && img.getPixbuf()) {
+        this->attachedBackgrounds.emplace(filename, img);
+    }
     this->page->setBackgroundImage(img);
     this->page->setBackgroundType(PageType{PageTypeFormat::Image});
 }
 
 void LoadHandler::setBgPixmapCloned(size_t pageNr) {
-    if (pageNr >= this->doc->getPageCount()) {
+    // Pages stay in this->pages until finalizeDocument(), and the current page is already the last entry.
+    if (this->pages.empty() || pageNr >= this->pages.size() - 1) {
         logError(FS(_F("Cloned pixmap page background on page {1} references inexistent page {2}") %
-                    this->doc->getPageCount() % pageNr));
+                    (this->pages.empty() ? 0 : this->pages.size() - 1) % pageNr));
         return;
     }
 
-    auto p = this->doc->getPage(pageNr);
+    auto p = this->pages[pageNr];
     if (p) {
         this->page->setBackgroundImage(p->getBackgroundImage());
     }
@@ -256,7 +268,10 @@ void LoadHandler::loadBgPdf(bool attach, const fs::path& filename) {
 
         // pdfFilepath should point to the background PDF file
         if (fs::is_regular_file(pdfFilepath)) {
-            this->doc->readPdf(pdfFilepath, false, attach);
+            if (!this->doc->readPdf(pdfFilepath, false, attach)) {
+                // Keep the PDF attributes even when the file cannot be read so saving does not drop the link.
+                this->doc->setPdfAttributes(pdfFilepath, attach);
+            }
 
             if (!this->doc->getLastErrorMsg().empty()) {
                 logError(FS(_F("Error reading PDF: {1}") % this->doc->getLastErrorMsg()));
@@ -275,7 +290,9 @@ void LoadHandler::loadBgPdf(bool attach, const fs::path& filename) {
         // filename should point to an attachment inside the zip archive
         auto pdfBytes = readZipAttachment(filename);
         if (pdfBytes) {
-            this->doc->readPdf(filename, false, attach, std::move(pdfBytes));
+            if (!this->doc->readPdf(filename, false, attach, std::move(pdfBytes))) {
+                this->doc->setPdfAttributes(filename, attach);
+            }
 
             if (!this->doc->getLastErrorMsg().empty()) {
                 logError(FS(_F("Error reading PDF: {1}") % this->doc->getLastErrorMsg()));
@@ -674,7 +691,6 @@ auto LoadHandler::loadDocument(fs::path const& filepath) -> std::unique_ptr<Docu
     closeFile();
 
     xoj_assert(this->doc);
-    this->doc->setCreateBackupOnSave(true);
 
     if (this->fileVersion == 1 || (this->errorMessages && !this->errorMessages->empty())) {
         // Either, this file was created by Xournal, not Xournal++, or loading
@@ -743,6 +759,12 @@ void LoadHandler::fixNullPressureValues(std::vector<Point> pts) {
 }
 
 auto LoadHandler::readZipAttachment(fs::path const& filename) -> std::unique_ptr<std::string> {
+    if (!this->zipFp) {
+        logError(FS(_F("Could not open attachment: {1}. Error message: {2}") % filename.u8string() %
+                    _("File is not a zip archive")));
+        return {};
+    }
+
     zip_stat_t attachmentFileStat;
     const int statStatus = zip_stat(this->zipFp.get(), char_cast(filename.u8string().c_str()), 0, &attachmentFileStat);
     if (statStatus != 0) {
@@ -765,17 +787,20 @@ auto LoadHandler::readZipAttachment(fs::path const& filename) -> std::unique_ptr
         return {};
     }
 
-    auto data = std::make_unique<std::string>(length, 0);
-    zip_uint64_t readBytes = 0;
-    while (readBytes < length) {
-        const zip_int64_t read = zip_fread(attachmentFile.get(), data->data() + readBytes, length - readBytes);
-        if (read == -1) {
+    // The size is only what the archive claims, so do not reserve the memory for it at once
+    constexpr zip_uint64_t MAX_CHUNK = 1U << 20U;
+    auto data = std::make_unique<std::string>();
+    while (data->size() < length) {
+        const auto readBytes = data->size();
+        const auto chunk = std::min<zip_uint64_t>(length - readBytes, MAX_CHUNK);
+        data->resize(readBytes + chunk);
+        const zip_int64_t read = zip_fread(attachmentFile.get(), data->data() + readBytes, chunk);
+        if (read <= 0) {  // 0: the entry is shorter than it says
             logError(FS(_F("Could not open attachment: {1}. Error message: No valid file size provided") %
                         filename.u8string()));
             return {};
         }
-
-        readBytes += static_cast<zip_uint64_t>(read);
+        data->resize(readBytes + static_cast<size_t>(read));
     }
 
     return data;
@@ -784,6 +809,12 @@ auto LoadHandler::readZipAttachment(fs::path const& filename) -> std::unique_ptr
 void LoadHandler::setAudioAttributes(AudioContent& audio, fs::path filename, size_t timestamp) {
     if (!filename.empty()) {
         if (this->isGzFile) {
+            std::error_code ec;
+            if (!fs::exists(filename, ec)) {
+                if (auto decoded = Util::decodeNonUtf8Path(filename); decoded) {
+                    filename = std::move(*decoded);
+                }
+            }
             audio.setAudioFilename(std::move(filename));
         } else {
             auto tempFile = getTempFileForPath(filename);
@@ -811,21 +842,37 @@ auto LoadHandler::getTempFileForPath(fs::path const& filename) -> fs::path {
 }
 
 auto LoadHandler::getAbsoluteFilepath(const fs::path& filename, bool attach) const -> fs::path {
-    fs::path absolutePath;
-
-    if (attach) {
-        // For a file xyz.xopp, the PDF background is saved in the same
-        // directory as xyz.xopp.[filename]
-        absolutePath = (fs::path{this->xournalFilepath} += ".") += filename;
-    } else {
+    auto resolve = [this, attach](const fs::path& name) -> fs::path {
+        if (attach) {
+            // For a file xyz.xopp, the PDF background is saved in the same
+            // directory as xyz.xopp.[filename]
+            return (fs::path{this->xournalFilepath} += ".") += name;
+        }
         // domain = "absolute" doesn't forcefully mean an absolute path
-        if (filename.is_relative()) {
+        if (name.is_relative()) {
             // The path is relative to the .xopp file's location
             this->doc->setPathStorageMode(Util::PathStorageMode::AS_RELATIVE_PATH);
-            absolutePath = fs::path{this->xournalFilepath}.remove_filename() / filename;
-        } else {
-            this->doc->setPathStorageMode(Util::PathStorageMode::AS_ABSOLUTE_PATH);
-            absolutePath = filename;
+            fs::path path = fs::path{this->xournalFilepath}.remove_filename() / name;
+            std::error_code ec;
+            if (!fs::exists(path, ec)) {
+                auto normalized = path.lexically_normal();
+                if (fs::exists(normalized, ec)) {
+                    path = std::move(normalized);
+                }
+            }
+            return path;
+        }
+        this->doc->setPathStorageMode(Util::PathStorageMode::AS_ABSOLUTE_PATH);
+        return name;
+    };
+
+    fs::path absolutePath = resolve(filename);
+    if (!attach) {
+        std::error_code ec;
+        if (!fs::exists(absolutePath, ec)) {
+            if (auto decoded = Util::decodeNonUtf8Path(filename); decoded) {
+                return resolve(*decoded);
+            }
         }
     }
     return absolutePath;

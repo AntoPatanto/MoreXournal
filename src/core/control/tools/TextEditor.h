@@ -70,6 +70,8 @@ public:
     Text* getTextElement() const;
 
     bool bufferEmpty() const;
+    /// The text as it is now. The text element gets it only when the edition ends.
+    std::string getCurrentText() const;
 
     void setFont(XojFont font);
     void setColor(Color color);

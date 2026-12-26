@@ -246,6 +246,13 @@ void XojPageView::finalizeErasing() {
     }
 }
 
+void XojPageView::finalizeVerticalSpace() {
+    if (this->verticalSpace) {
+        this->xournal->getControl()->getUndoRedoHandler()->addUndoAction(this->verticalSpace->finalize());
+        this->verticalSpace.reset();
+    }
+}
+
 void XojPageView::deleteLaserPointerHandler() {
     xoj_assert(hasNoViewOf(overlayViews, laserPointer.get()));
     laserPointer.reset();
@@ -343,10 +350,7 @@ auto XojPageView::onButtonPressEvent(const PositionInputData& pos) -> bool {
             this->laserPointer->onButtonPressEvent(pos, zoom);
         }
     } else if (h->getToolType() == TOOL_VERTICAL_SPACE) {
-        if (this->verticalSpace) {
-            control->getUndoRedoHandler()->addUndoAction(this->verticalSpace->finalize());
-            this->verticalSpace.reset();
-        }
+        finalizeVerticalSpace();
         auto* zoomControl = this->getXournal()->getControl()->getZoomControl();
         this->verticalSpace = std::make_unique<VerticalToolHandler>(this->page, this->getXournal()->getControl(), y,
                                                                     pos.isControlDown());
@@ -416,10 +420,16 @@ auto XojPageView::onButtonPressEvent(const PositionInputData& pos) -> bool {
             }
 
             if (this->page->getPdfPageNr() != npos && !pdfToolbox->hasSelection()) {
-                pdfToolbox->selectionStyle = PdfElemSelection::selectionStyleForToolType(h->getToolType());
-                auto sel = pdfToolbox->newSelection(x, y);
-                this->overlayViews.emplace_back(
-                        std::make_unique<xoj::view::PdfElementSelectionView>(sel, this, settings->getSelectionColor()));
+                auto* doc = this->xournal->getDocument();
+                doc->lock_shared();
+                const bool hasPdfPage = doc->getPdfPage(this->page->getPdfPageNr()) != nullptr;
+                doc->unlock_shared();
+                if (hasPdfPage) {
+                    pdfToolbox->selectionStyle = PdfElemSelection::selectionStyleForToolType(h->getToolType());
+                    auto sel = pdfToolbox->newSelection(x, y);
+                    this->overlayViews.emplace_back(std::make_unique<xoj::view::PdfElementSelectionView>(
+                            sel, this, settings->getSelectionColor()));
+                }
             }
         } else if (h->getToolType() == TOOL_SELECT_OBJECT) {
             SelectObject select(this, pos.deviceKind);
@@ -611,9 +621,15 @@ auto XojPageView::onMotionNotifyEvent(const PositionInputData& pos) -> bool {
     return false;
 }
 
+void XojPageView::onPointerOutsidePage() {
+    if (this->inputHandler) {
+        this->inputHandler->onPointerOutsidePage();
+    }
+}
+
 void XojPageView::onSequenceCancelEvent(DeviceId deviceId) {
-    if (currentSequenceDeviceId != deviceId) {
-        // This motion event is not from the device which started the sequence: reject it
+    if (!deviceId || currentSequenceDeviceId != deviceId) {
+        // This event is not from the device which started the sequence: reject it
         return;
     }
     currentSequenceDeviceId.reset();
@@ -634,9 +650,46 @@ void XojPageView::onSequenceCancelEvent(DeviceId deviceId) {
     } else if (this->laserPointer) {
         this->laserPointer->onSequenceCancelEvent();
     }
+
+    if (this->inEraser) {
+        finalizeErasing();
+        this->inEraser = false;
+    }
+    this->inLatex = false;
+    this->inLatexDoubleClick = false;
+    this->startEditingOnButtonRelease = false;
+
+    finalizeVerticalSpace();
+
+    if (auto* win = this->xournal->getControl()->getWindow()) {
+        if (auto* pdfToolbox = win->getPdfToolbox()) {
+            if (auto* selection = pdfToolbox->getSelection(); selection && !selection->isFinalized()) {
+                pdfToolbox->userCancelSelection();
+            }
+        }
+    }
+
+    if (this->selector) {
+        this->selector->cancel();
+        xoj_assert(hasNoViewOf(overlayViews, selector.get()));
+        this->selector.reset();
+    } else if (this->textEditor) {
+        this->textEditor->mouseReleased();
+    }
+
+    if (this->imageSizeSelection) {
+        this->imageSizeSelection->finalize();
+        xoj_assert(hasNoViewOf(overlayViews, imageSizeSelection.get()));
+        this->imageSizeSelection.reset();
+    }
 }
 
 void XojPageView::onTapEvent(const PositionInputData& pos) {
+    if (currentSequenceDeviceId) {
+        // Another device is in the middle of an input sequence, e.g. the pen draws while a finger taps
+        return;
+    }
+
     if (this->inputHandler) {
         /*
          * We only want tap events to trigger special actions if no tool is currently under use
@@ -762,10 +815,7 @@ auto XojPageView::onButtonReleaseEvent(const PositionInputData& pos) -> bool {
         LatexController::insertLatex(this->page, this->xournal->getControl(), pos.x / zoom, pos.y / zoom);
     }
 
-    if (this->verticalSpace) {
-        control->getUndoRedoHandler()->addUndoAction(this->verticalSpace->finalize());
-        this->verticalSpace.reset();
-    }
+    finalizeVerticalSpace();
 
     auto* pdfToolbox = control->getWindow()->getPdfToolbox();
     if (auto* selection = pdfToolbox->getSelection()) {
@@ -779,14 +829,17 @@ auto XojPageView::onButtonReleaseEvent(const PositionInputData& pos) -> bool {
     if (xoj::tool::isPdfSelectionTool(toolType)) {
         const double zoom = xournal->getZoom();
         // Attempt PDF selection
-        auto& pdfDoc = this->xournal->getDocument()->getPdfDocument();
         if (this->getPage()->getPdfPageNr() != npos) {
-            auto page = pdfDoc.getPage(this->getPage()->getPdfPageNr());
+            auto* doc = this->xournal->getDocument();
+            doc->lock_shared();
+            auto page = doc->getPdfPage(this->getPage()->getPdfPageNr());
+            doc->unlock_shared();
+            if (page) {
+                const double pageX = pos.x / zoom;
+                const double pageY = pos.y / zoom;
 
-            const double pageX = pos.x / zoom;
-            const double pageY = pos.y / zoom;
-
-            displayLinkPopover(page, pageX, pageY);
+                displayLinkPopover(page, pageX, pageY);
+            }
         }
     }
 
@@ -824,11 +877,12 @@ auto XojPageView::onButtonReleaseEvent(const PositionInputData& pos) -> bool {
     if (this->imageSizeSelection) {
         // size for image has been selected, now the image can be added
         auto spaceForImage = this->imageSizeSelection->getSelectedSpace();
+        // Before the dialog opens: its grab cancels the touch sequences, and with them this selection
+        this->imageSizeSelection->finalize();
+        this->imageSizeSelection.reset();
+
         ImageHandler imgHandler(control);
         imgHandler.insertImageWithSize(this->page, spaceForImage);
-
-        imageSizeSelection->finalize();
-        this->imageSizeSelection.reset();
     }
 
     return false;
@@ -887,6 +941,13 @@ auto XojPageView::onKeyReleaseEvent(const KeyEvent& event) -> bool {
 }
 
 void XojPageView::rerenderPage(bool sizeChanged) {
+    if (this->search) {
+        this->search->contentChanged();
+    }
+    rerenderBuffer(sizeChanged);
+}
+
+void XojPageView::rerenderBuffer(bool sizeChanged) {
     {
         std::lock_guard lock(this->repaintRectMutex);
         this->rerenderComplete = true;
@@ -903,7 +964,12 @@ void XojPageView::repaintArea(double x1, double y1, double x2, double y2) const 
                                                   ceil_cast<int>(x2 * zoom), ceil_cast<int>(y2 * zoom));
 }
 
-void XojPageView::flagDirtyRegion(const Range& rg) const { repaintArea(rg.minX, rg.minY, rg.maxX, rg.maxY); }
+void XojPageView::flagDirtyRegion(const Range& rg) const {
+    if (rg.empty()) {
+        return;  // For example the visible part of a page which is scrolled out of the window
+    }
+    repaintArea(rg.minX, rg.minY, rg.maxX, rg.maxY);
+}
 
 void XojPageView::drawAndDeleteToolView(xoj::view::ToolView* v, const Range& rg) {
     if (v->isViewOf(this->inputHandler.get()) || v->isViewOf(this->verticalSpace.get()) ||
@@ -919,7 +985,7 @@ void XojPageView::drawAndDeleteToolView(xoj::view::ToolView* v, const Range& rg)
     this->deleteOverlayView(v, rg);
 }
 
-void XojPageView::deleteOverlayView(xoj::view::OverlayView* v, const Range& rg) {
+void XojPageView::deleteOverlayView(xoj::view::OverlayView* v, Range rg) {
     this->deleteView(v);
     if (!rg.empty()) {
         xoj_assert(rg.isValid());
@@ -928,6 +994,10 @@ void XojPageView::deleteOverlayView(xoj::view::OverlayView* v, const Range& rg) 
 }
 
 double XojPageView::getZoom() const { return xournal->getZoom(); }
+
+double XojPageView::getBufferZoom() const {
+    return xoj::view::Mask::limitZoom(getZoom(), getWidth(), getHeight(), xournal->getDpiScaleFactor());
+}
 
 ZoomControl* XojPageView::getZoomControl() const { return this->getXournal()->getControl()->getZoomControl(); }
 
@@ -960,6 +1030,10 @@ auto XojPageView::toWidgetCoordinates(const xoj::util::Rectangle<double>& r) con
 
 void XojPageView::rerenderRect(double x, double y, double width, double height) {
     auto rect = Rectangle<double>{x, y, width, height};
+
+    if (this->search) {
+        this->search->contentChanged();
+    }
 
     this->repaintRectMutex.lock();
 
@@ -1043,9 +1117,13 @@ void XojPageView::drawLoadingPage(cairo_t* cr) {
     cairo_move_to(cr, (page->getWidth() - ex.width) / 2 - ex.x_bearing,
                   (page->getHeight() - ex.height) / 2 - ex.y_bearing);
     cairo_text_path(cr, txtLoading.c_str());
+    cairo_fill(cr);
 }
 
 bool XojPageView::displayLinkPopover(std::shared_ptr<XojPdfPage> page, double pageX, double pageY) {
+    if (!page) {
+        return false;
+    }
     // Search for selected link
     const auto links = page->getLinks();
 
@@ -1061,14 +1139,14 @@ bool XojPageView::displayLinkPopover(std::shared_ptr<XojPdfPage> page, double pa
 
         if (auto uriOpt = dest->getURI()) {
             const std::string& uri = uriOpt.value();
-            char* uriLabel = g_markup_escape_text(uri.c_str(), -1);
+            char* escapedUri = g_markup_escape_text(uri.c_str(), -1);
 
             auto labelMarkup = serdes_stream<std::stringstream>();
-            labelMarkup << "<a href=" << std::quoted(uri) << ">" << uriLabel << "</a>";
+            labelMarkup << "<a href=\"" << escapedUri << "\">" << escapedUri << "</a>";
 
             std::string linkMarkup = labelMarkup.str();
 
-            g_free(uriLabel);
+            g_free(escapedUri);
 
             GtkWidget* label = gtk_label_new(nullptr);
             gtk_label_set_markup(GTK_LABEL(label), linkMarkup.c_str());
@@ -1142,9 +1220,9 @@ auto XojPageView::paintPage(cairo_t* cr, GdkRectangle* rect) -> bool {
         std::lock_guard lock(this->drawingMutex);  // Lock the mutex first
         xoj::util::CairoSaveGuard saveGuard(cr);   // see comment at the end of the scope
         const bool loading = !this->buffer.isInitialized();
-        const bool wrongZoom = !loading && this->buffer.getZoom() != zoom;
+        const bool wrongZoom = !loading && this->buffer.getZoom() != getBufferZoom();
         if (loading || wrongZoom) {
-            rerenderPage();
+            rerenderBuffer();
         }
         if (hasPendingRender()) {
             // The page is on screen: its rendering may have been queued as a preload, or dropped
@@ -1156,12 +1234,14 @@ auto XojPageView::paintPage(cairo_t* cr, GdkRectangle* rect) -> bool {
             return true;
         }
 
-        if (wrongZoom) {
-            cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_FAST);
-        }
-        this->buffer.paintTo(cr);
+        // While zooming, scaling the old buffer must be fast. It is replaced soon.
+        this->buffer.paintTo(cr, wrongZoom ? CAIRO_FILTER_FAST : CAIRO_FILTER_GOOD);
     }  // Restore the state of cr and then release the mutex
        // restoring the state of cr ensures this->buffer.surface is not longer referenced as the source in cr.
+
+    if (this->search) {
+        this->search->refresh();  // Do not mark a text that has been changed or deleted
+    }
 
     /**
      * All the overlay painters below follow the assumption:

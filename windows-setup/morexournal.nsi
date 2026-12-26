@@ -11,7 +11,6 @@ Unicode true
 
 !include "MUI2.nsh"
 !include x64.nsh
-!include "${SCRIPT_DIR}\FileAssociation.nsh"
 !include nsDialogs.nsh
 
 ; Options for MultiUser plugin
@@ -52,6 +51,12 @@ Function un.onInit
 	${EndIf}
 
 	!insertmacro MULTIUSER_UNINIT
+
+	; For administrators, the default is the installation for all users, even if they start the uninstaller of their own
+	ReadRegStr $0 HKCU "Software\MoreXournal" ""
+	${If} $0 == $INSTDIR
+		Call un.MultiUser.InstallMode.CurrentUser
+	${EndIf}
 FunctionEnd
 
 ; Name and file
@@ -104,7 +109,7 @@ Section "" SecUninstallPrevious
 		DetailPrint "Removing previous version located at $R0"
 		; _?= runs the uninstaller in place and waits for it. Without it the
 		; uninstaller copies itself to %TEMP% and returns at once, racing the install.
-		ExecWait '"$R0\Uninstall.exe" /S _?=$R0'
+		ExecWait '"$R0\Uninstall.exe" /S /$MultiUser.InstallMode _?=$R0'
 		; In-place uninstall leaves Uninstall.exe behind
 		Delete "$R0\Uninstall.exe"
 		RMDir "$R0"
@@ -228,15 +233,15 @@ Section "MoreXournal" SecMoreXournal
 	SetOutPath "$INSTDIR"
 
 	; Files to put into the setup
-	File /r ${SETUP_DIR}\*
+	File /r "${SETUP_DIR}\*"
 
 	; Set install information
 	WriteRegStr SHCTX "Software\MoreXournal" "" "$INSTDIR"
 
 	; Set program information
-	WriteRegStr SHCTX "Software\Classes\Applications\morexournal.exe" "" '"$INSTDIR\bin\morexournal-wrapper.exe"'
 	WriteRegStr SHCTX "Software\Classes\Applications\morexournal.exe" "FriendlyAppName" "MoreXournal"
-	WriteRegExpandStr SHCTX "Software\Classes\Applications\morexournal.exe" "DefaultIcon" '"$INSTDIR\bin\morexournal-wrapper.exe",0'
+	WriteRegStr SHCTX "Software\Classes\Applications\morexournal.exe\DefaultIcon" "" '"$INSTDIR\bin\morexournal-wrapper.exe",0'
+	WriteRegStr SHCTX "Software\Classes\Applications\morexournal.exe\shell\open\command" "" '"$INSTDIR\bin\morexournal-wrapper.exe" "%1"'
 	WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\App Paths\morexournal.exe" "" '"$INSTDIR\bin\morexournal-wrapper.exe"'
 
 	; Add file type information
@@ -262,7 +267,7 @@ Section "MoreXournal" SecMoreXournal
 	WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "Publisher" "Xournal++ developers and MoreXournal contributors"
 	WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "URLInfoAbout" "https://github.com/AntoPatanto/MoreXournal"
 	WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "InstallLocation" '"$INSTDIR"'
-	WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+	WriteRegStr SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "UninstallString" '"$INSTDIR\Uninstall.exe" /$MultiUser.InstallMode'
 	WriteRegDWORD SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "NoModify" 1
 	WriteRegDWORD SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoreXournal" "NoRepair" 1
 
@@ -270,10 +275,10 @@ Section "MoreXournal" SecMoreXournal
 		;Create shortcuts
 		CreateDirectory "$SMPROGRAMS\$StartMenuFolder"
 		CreateShortcut "$SMPROGRAMS\$StartMenuFolder\MoreXournal.lnk" '"$INSTDIR\bin\morexournal-wrapper.exe"'
-		CreateShortcut "$SMPROGRAMS\$StartMenuFolder\Uninstall.lnk" '"$INSTDIR\Uninstall.exe"'
+		CreateShortcut "$SMPROGRAMS\$StartMenuFolder\Uninstall.lnk" '"$INSTDIR\Uninstall.exe"' "/$MultiUser.InstallMode"
 	!insertmacro MUI_STARTMENU_WRITE_END
 
-	!insertmacro RefreshShellIcons
+	System::Call 'shell32::SHChangeNotify(i ${SHCNE_ASSOCCHANGED}, i ${SHCNF_IDLIST}, i 0, i 0)'
 SectionEnd
 
 ;--------------------------------
@@ -299,14 +304,6 @@ LangString DESC_SecFileXoj ${LANG_ENGLISH} "Open .xoj files with MoreXournal"
 Section "Uninstall"
 
 	SetRegView 64
-
-	; FIXME: ask if the user wants to uninstall the user or system wide install
-	ReadRegStr $0 HKCU "Software\MoreXournal" ""
-	${IF} $0 == ""
-		SetShellVarContext all
-	${ELSE}
-		SetShellVarContext current
-	${ENDIF}
 
 	; Clean up start menu before deleting the registry key that stores the folder name
 	!insertmacro MUI_STARTMENU_GETFOLDER Application $StartMenuFolder

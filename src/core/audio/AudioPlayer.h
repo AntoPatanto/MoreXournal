@@ -11,7 +11,7 @@
 
 #pragma once
 
-#include <memory>  // for make_unique, unique_ptr
+#include <memory>  // for make_unique, shared_ptr, unique_ptr
 #include <vector>  // for vector
 
 #include "filesystem.h"  // for path
@@ -44,11 +44,19 @@ public:
     std::vector<DeviceInfo> getOutputDevices();
 
     const Settings& getSettings() const;
+    /// To be called from the audio thread when there is nothing left to play
+    void playbackEnded();
+
+private:
     void disableAudioPlaybackButtons();
+    void abortPlayback();
 
 private:
     Control& control;
     const Settings& settings;
+
+    /// Expires when the playback is stopped
+    std::shared_ptr<char> currentPlayback;
 
     std::unique_ptr<AudioQueue<float>> audioQueue;
     std::unique_ptr<PortAudioConsumer> portAudioConsumer;
