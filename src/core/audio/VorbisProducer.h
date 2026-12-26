@@ -28,6 +28,7 @@ public:
     void stop();
     /// Moves the position. Requests made before the file is read on, e.g. in a pause, add up.
     void seek(int seconds);
+    [[nodiscard]] bool isRunning() const { return this->producerThread.joinable(); }
 
 private:
     AudioQueue<float>& audioQueue;

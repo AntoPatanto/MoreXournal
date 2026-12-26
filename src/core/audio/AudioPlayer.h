@@ -11,8 +11,9 @@
 
 #pragma once
 
-#include <memory>  // for make_unique, shared_ptr, unique_ptr
-#include <vector>  // for vector
+#include <functional>  // for function
+#include <memory>      // for make_unique, shared_ptr, unique_ptr
+#include <vector>      // for vector
 
 #include "filesystem.h"  // for path
 
@@ -48,6 +49,7 @@ public:
     void playbackEnded();
 
 private:
+    friend struct AudioPlayerTestAccess;
     void disableAudioPlaybackButtons();
     void abortPlayback();
 
@@ -57,6 +59,7 @@ private:
 
     /// Expires when the playback is stopped
     std::shared_ptr<char> currentPlayback;
+    std::function<bool()> startOutputHook;
 
     std::unique_ptr<AudioQueue<float>> audioQueue;
     std::unique_ptr<PortAudioConsumer> portAudioConsumer;

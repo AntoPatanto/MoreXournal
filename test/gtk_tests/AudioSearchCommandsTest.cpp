@@ -55,6 +55,7 @@
 
 #include "audio/AudioPlayer.h"
 #include "audio/SNDFileCpp.h"
+#include "audio/VorbisProducer.h"
 #include "control/AudioController.h"
 #endif
 #ifdef G_OS_UNIX
@@ -581,6 +582,13 @@ TEST_F(AudioSearchCommands, latexCommandThatNeverEndsIsStopped) {
 #endif
 
 #ifdef ENABLE_AUDIO
+struct AudioPlayerTestAccess {
+    static void setStartOutputHook(AudioPlayer& player, std::function<bool()> hook) {
+        player.startOutputHook = std::move(hook);
+    }
+    static bool isProducerRunning(const AudioPlayer& player) { return player.vorbisProducer->isRunning(); }
+};
+
 struct AudioControllerTestAccess {
     static void triggerWriteError(AudioController& controller) { controller.handleWriteError(); }
 };
@@ -604,11 +612,11 @@ TEST_F(AudioSearchCommands, playbackButtonsFollowThePlayback) {
     };
     portaudio::AutoSystem autoSys;
     AudioPlayer player(*control, *control->getSettings());
-    // Like AudioController::startPlayback(). start() fails if there is no sound card, but the player knows the
-    // playback.
+    // Simulate an available output device so start() succeeds without a sound card
+    AudioPlayerTestAccess::setStartOutputHook(player, [] { return true; });
     auto play = [&] {
         player.stop();
-        player.start(file, 0);
+        ASSERT_TRUE(player.start(file, 0));
         for (Action a: buttons) {
             actions()->enableAction(a, true);
         }
@@ -640,6 +648,39 @@ TEST_F(AudioSearchCommands, playbackButtonsFollowThePlayback) {
     ASSERT_TRUE(waitForMainThread());
     EXPECT_EQ(enabled(), 4);
     player.stop();
+}
+
+TEST_F(AudioSearchCommands, failedPlaybackStartStopsProducerAndDisablesButtons) {
+    const fs::path file = dir / "silence.wav";
+    {
+        SF_INFO info{};
+        info.samplerate = 44100;
+        info.channels = 1;
+        info.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
+        auto out = xoj::audio::make_snd_file(file, SFM_WRITE, &info);
+        ASSERT_TRUE(out);
+        const std::vector<float> silence(44100 * 5);
+        sf_writef_float(out.get(), silence.data(), static_cast<sf_count_t>(silence.size()));
+    }
+    const std::vector<Action> buttons = {Action::AUDIO_PAUSE_PLAYBACK, Action::AUDIO_STOP_PLAYBACK,
+                                         Action::AUDIO_SEEK_FORWARDS, Action::AUDIO_SEEK_BACKWARDS};
+    auto enabled = [&] {
+        return std::count_if(buttons.begin(), buttons.end(), [&](Action a) { return actions()->isActionEnabled(a); });
+    };
+    for (Action a: buttons) {
+        actions()->enableAction(a, true);
+    }
+    actions()->setActionState(Action::AUDIO_PAUSE_PLAYBACK, true);
+
+    portaudio::AutoSystem autoSys;
+    AudioPlayer player(*control, *control->getSettings());
+    AudioPlayerTestAccess::setStartOutputHook(player, [] { return false; });
+
+    EXPECT_FALSE(player.start(file, 0));
+    EXPECT_FALSE(AudioPlayerTestAccess::isProducerRunning(player));
+    EXPECT_FALSE(player.isPlaying());
+    EXPECT_EQ(enabled(), 0);
+    EXPECT_FALSE(state(Action::AUDIO_PAUSE_PLAYBACK));
 }
 
 TEST_F(AudioSearchCommands, audioWriteErrorStopsRecordingOnceOnUiThread) {
