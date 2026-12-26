@@ -149,8 +149,8 @@ static void askAboutRecoveryFiles(Control* control, std::vector<fs::path> files)
     std::string msg = _("MoreXournal crashed last time. Would you like to restore the last edited file?");
     if (files.size() > 1) {
         msg += "\n\n" +
-               FS(_F("There are {1} recovery files. This is the newest one, the others stay where they are until you "
-                     "open MoreXournal again.") %
+               FS(_F("There are {1} recovery files. This is the newest one. If you restore it, the others stay where "
+                     "they are until you open MoreXournal again.") %
                   files.size());
     }
     enum { DELETE_FILE = 1, RESTORE_FILE };

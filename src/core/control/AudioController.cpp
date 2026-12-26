@@ -88,7 +88,7 @@ auto AudioController::checkInputDevice(AudioController* self) -> gboolean {
     self->control.getActionDatabase()->setActionState(Action::AUDIO_RECORD, false);
     XojMsgBox::showErrorToUser(self->control.getGtkWindow(),
                                _("The recording has stopped because the audio input device is no longer available. "
-                                 "The audio recorded until then has been saved."));
+                                 "The audio recorded up to that point has been saved."));
     return G_SOURCE_REMOVE;
 }
 

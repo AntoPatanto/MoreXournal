@@ -2372,18 +2372,19 @@ void Control::saveImpl(bool saveAs, std::function<void(bool)> callback) {
         std::vector<XojMsgBox::Button> buttons = {{_("Overwrite"), OVERWRITE, "destructive-action"},
                                                   {_("Save As..."), SAVE_AS, "suggested-action"},
                                                   {_("Cancel"), CANCEL}};
-        XojMsgBox::askQuestion(
-                getGtkWindow(), _("The file has been changed by another program or window."),
-                FS(_F("If you overwrite \"{1}\", the changes made there are lost.") % filepath.filename().u8string()),
-                std::move(buttons), [this, filepath, callback = std::move(callback)](int response) mutable {
-                    if (response == OVERWRITE) {
-                        this->startSaving(std::move(filepath), std::move(callback));
-                    } else if (response == SAVE_AS) {
-                        this->askWhereToSave(std::move(callback));
-                    } else {
-                        callback(false);
-                    }
-                });
+        XojMsgBox::askQuestion(getGtkWindow(), _("The file has been changed by another program or window."),
+                               FS(_F("If you overwrite \"{1}\", the changes made outside this window will be lost.") %
+                                  filepath.filename().u8string()),
+                               std::move(buttons),
+                               [this, filepath, callback = std::move(callback)](int response) mutable {
+                                   if (response == OVERWRITE) {
+                                       this->startSaving(std::move(filepath), std::move(callback));
+                                   } else if (response == SAVE_AS) {
+                                       this->askWhereToSave(std::move(callback));
+                                   } else {
+                                       callback(false);
+                                   }
+                               });
     } else {
         this->startSaving(std::move(filepath), std::move(callback));
     }
