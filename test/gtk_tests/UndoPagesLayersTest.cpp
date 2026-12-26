@@ -7,6 +7,7 @@
  */
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <memory>
@@ -37,6 +38,8 @@
 #include "gui/PageView.h"
 #include "gui/XournalView.h"
 #include "gui/inputdevices/PositionInputData.h"
+#include "gui/sidebar/previews/base/SidebarPreviewBaseEntry.h"
+#include "gui/sidebar/previews/page/SidebarPreviewPages.h"
 #include "model/Document.h"
 #include "model/Layer.h"
 #include "model/Point.h"
@@ -48,6 +51,7 @@
 #include "util/Color.h"
 #include "util/PathUtil.h"
 #include "util/XojMsgBox.h"
+#include "util/raii/CairoWrappers.h"
 
 #include "config-test.h"
 #include "filesystem.h"
@@ -562,6 +566,51 @@ TEST_F(UndoPagesLayers, appendingPdfPagesOfAMissingPdf) {
     ASSERT_NE(error, nullptr);
     gtk_dialog_response(GTK_DIALOG(error), GTK_RESPONSE_OK);
     pump();
+}
+
+namespace {
+struct PagePreviews: SidebarPreviewPages {
+    using SidebarPreviewPages::SidebarPreviewPages;
+
+    /// The colour in the middle of the preview, as the user sees it
+    uint32_t colorOfPage(size_t n) {
+        auto& entry = this->previews.at(n);
+        xoj::util::CairoSurfaceSPtr surface(cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1), xoj::util::adopt);
+        xoj::util::CairoSPtr cr(cairo_create(surface.get()), xoj::util::adopt);
+        cairo_translate(cr.get(), -entry->getWidth() / 2, -entry->getHeight() / 2);
+        gboolean handled = FALSE;
+        g_signal_emit_by_name(entry->getWidget(), "draw", cr.get(), &handled);
+        cairo_surface_flush(surface.get());
+        return *reinterpret_cast<const uint32_t*>(cairo_image_surface_get_data(surface.get())) & 0xffffff;
+    }
+};
+}  // namespace
+
+TEST_F(UndoPagesLayers, thePreviewsFollowTheReplacementOfAMissingPdf) {
+    const fs::path pdf = profile.dir / "red.pdf";
+    cairo_surface_t* surface = cairo_pdf_surface_create(Util::toGFilename(pdf).c_str(), 595, 842);
+    cairo_t* cr = cairo_create(surface);
+    cairo_set_source_rgb(cr, 1, 0, 0);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_destroy(surface);
+
+    page()->setBackgroundPdfPageNr(0);  // Of a PDF which is not there
+    PagePreviews previews(control);
+    previews.updatePreviews();
+    auto isRed = [&](bool expected) {
+        for (int i = 0; i < 100 && (previews.colorOfPage(0) == 0xff0000) != expected; i++) {
+            pump(20);
+        }
+        return previews.colorOfPage(0) == 0xff0000;
+    };
+
+    control->getPageBackgroundChangeController()->changePdfPagesBackground(pdf, false);
+    EXPECT_TRUE(isRed(true));
+    fire(Action::UNDO);
+    EXPECT_FALSE(isRed(false));
+    fire(Action::REDO);
+    EXPECT_TRUE(isRed(true));
 }
 
 TEST_F(UndoPagesLayers, appendingPdfPagesToReorderedPages) {

@@ -2,9 +2,8 @@
 
 #include "control/Control.h"                         // for Control
 #include "control/PageBackgroundChangeController.h"  // for PageBackGroundChangeController
-#include "gui/MainWindow.h"                          // for MainWindow
-#include "gui/XournalView.h"                         // for XournalView
 #include "model/Document.h"                          // for Document
+#include "model/DocumentChangeType.h"                // for DOCUMENT_CHANGE_PDF_FILE
 #include "model/PageType.h"                          // for PageTypeFormat
 #include "model/XojPage.h"                           // for XojPage
 #include "undo/UndoAction.h"                         // for UndoAction
@@ -26,7 +25,7 @@ auto MissingPdfUndoAction::undo(Control* control) -> bool {
     doc->setPdfAttributes(this->filepath, this->attachPdf);
     doc->unlock();
 
-    control->getWindow()->getXournal()->recreatePdfCache();
+    control->fireDocumentChanged(DOCUMENT_CHANGE_PDF_FILE);
 
     for (size_t p = 0; p < doc->getPageCount(); p++) {
         if (doc->getPage(p)->getBackgroundType().format == PageTypeFormat::Pdf) {
@@ -49,7 +48,7 @@ auto MissingPdfUndoAction::redo(Control* control) -> bool {
     doc->unlock();
 
     doc->readPdf(this->filepath, false, this->attachPdf);
-    control->getWindow()->getXournal()->recreatePdfCache();
+    control->fireDocumentChanged(DOCUMENT_CHANGE_PDF_FILE);
 
     for (size_t p = 0; p < doc->getPageCount(); p++) {
         if (doc->getPage(p)->getBackgroundType().format == PageTypeFormat::Pdf) {
