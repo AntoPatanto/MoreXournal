@@ -1,5 +1,65 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+* Leftover autosaves are now offered for recovery when you reopen a note, or at startup for notes that were never saved, including autosaves left by earlier versions (#57)
+* A selection dropped off the page now jumps back onto the page as soon as you release the button, instead of waiting until you deselect it (#57)
+* Editing an existing text box now keeps it at its original stacking position in the layer instead of bringing it in front of other elements (#57)
+
+### Fixed
+
+#### Saving and recovery
+
+* Two windows open on the same note, or two Flatpak windows with unsaved notes, overwrote each other's autosave file (#57)
+* Text being typed and unfinished splines were missing from autosaves and emergency saves, and edited text was saved on top of other elements instead of in its layer position (#57)
+* "Save as" and autosave failed when another program had replaced the attached PDF on disk. Notes are now saved with another copy of the original PDF, or with the updated PDF and a warning (#57)
+* On Windows, saving failed when another window had the attached PDF open. Unchanged PDFs are now left in place, and modified ones are saved under a new name next to the note (#57)
+* When saving the attached PDF succeeded but writing the note failed, the next save falsely warned that another program had changed the PDF (#57)
+* A crash while memory was locked or during an emergency save could freeze the window or lose the stack trace. Emergency saves now run on a separate thread with a timeout (#57)
+* On Windows, two windows could be offered the same recovery file, and leftover recovery PDFs stayed on disk after their recovery file was gone (#57)
+
+#### Pages and layers
+
+* Undoing the first rename of a layer or the background saved its default name as a custom name, so it stopped following layer order and language changes (#57)
+* Undoing a page move with "Add a page when scrolling to the end" turned on could insert a page mid-undo and crash MoreXournal (#57)
+* Sidebar page previews kept showing the old PDF after undoing or redoing "Replace missing PDF" (#57)
+* Cached PDF pages used four times as much memory as needed on HiDPI screens (#57)
+* Closing a window leaked its canvas widget, and background rendering and export progress updates had thread data races (#57)
+
+#### Selecting and moving
+
+* Pressing Ctrl+Z after dropping a selection off the page appeared to do nothing because it only undid the automatic move back onto the page (#57)
+* Pressing Ctrl+Z while still dragging, resizing or rotating a selection applied the partial change without an undo step (#57)
+* Redoing a copy made with Ctrl+drag placed the copied elements on top instead of keeping their original order (#57)
+
+#### Pen, touch and shapes
+
+* Clicking a newly drawn shape with a mouse button mapped to the eraser duplicated the shape instead of erasing it (#57)
+* Dragging with a finger while using the image tool scrolled the page instead of drawing the image box (#57)
+* A touch press that was rejected when touch drawing was off could still pass follow-up finger movement to the drawing tool (#57)
+
+#### Audio and search
+
+* The search bar kept showing an outdated match count when you typed or deleted text on a page while the bar was open (#57)
+* Search highlights were shifted after characters whose lowercase form changes length in UTF-8, and Greek words did not match across uppercase and lowercase sigma (#57)
+* Write errors while recording audio, such as a full disk, were ignored silently instead of stopping the recording and showing an error (#57)
+* Seeking backwards after audio playback reached the end of the file stopped playback instead of resuming (#57)
+* Failing to open the audio output left the audio reader running in the background, and checking playback state could throw an uncaught audio error (#57)
+
+#### Preferences and window
+
+* Opening Preferences in a second window showed outdated values after another window had saved changes, and confirming those values did not update the settings file (#57)
+* Floating zoom buttons showed no tooltips (#57)
+* The floating shape bar could not be reached with F6 keyboard navigation (#57)
+* In right-to-left languages, the floating layer and zoom controls stayed on their left-to-right sides instead of mirroring (#57)
+
+#### Installers
+
+* Running `morexournal --version` or `--help` through the wrapper, including the Linux AppImage, printed no output (#57)
+* Updating MoreXournal on Windows ignored a custom installation folder and offered the default path instead (#57)
+
 ## 0.3.0 (2026-12-26)
 
 This release fixes the problems found in an audit of the whole program, more than two hundred, and takes over 18 fixes from Xournal++. Saving is faster, a failed save no longer damages your notes, and many crashes with selections, pages, PDF export, touch input, AI assistants and plugins are fixed.
