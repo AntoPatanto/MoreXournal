@@ -88,13 +88,14 @@ void writePluginFiles(const fs::path& dir, const std::string& luaScript) {
 
 void closeExtraToplevels(GtkWidget* mainWindow) {
     GList* toplevels = gtk_window_list_toplevels();
+    g_list_foreach(toplevels, reinterpret_cast<GFunc>(g_object_ref), nullptr);  // One may destroy another
     for (GList* it = toplevels; it != nullptr; it = it->next) {
         GtkWidget* w = GTK_WIDGET(it->data);
-        if (w != mainWindow && GTK_IS_WINDOW(w)) {
+        if (w != mainWindow) {
             gtk_widget_destroy(w);
         }
     }
-    g_list_free(toplevels);
+    g_list_free_full(toplevels, g_object_unref);
     while (g_main_context_pending(nullptr)) {
         g_main_context_iteration(nullptr, FALSE);
     }

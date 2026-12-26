@@ -102,7 +102,7 @@ struct TempDir {
 
 void createSimpleTextPdf(const fs::path& file, const std::vector<std::string>& pageTexts, double width = 300.0,
                          double height = 400.0) {
-    cairo_surface_t* surf = cairo_pdf_surface_create(char_cast(file.u8string().c_str()), width, height);
+    cairo_surface_t* surf = cairo_pdf_surface_create(file.string().c_str(), width, height);
     cairo_t* cr = cairo_create(surf);
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 18.0);
@@ -121,7 +121,7 @@ void createSimpleTextPdf(const fs::path& file, const std::vector<std::string>& p
 }
 
 void createOutlinedPdf(const fs::path& file) {
-    cairo_surface_t* surf = cairo_pdf_surface_create(char_cast(file.u8string().c_str()), 300.0, 400.0);
+    cairo_surface_t* surf = cairo_pdf_surface_create(file.string().c_str(), 300.0, 400.0);
     cairo_t* cr = cairo_create(surf);
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 16.0);
@@ -225,18 +225,20 @@ TEST(PdfExportAndViewTest, qpdfUserUnitAndOversizedCropBoxAlignAnnotations) {
     const fs::path cropBigPdf = tmp.path("cropbig.pdf");
     {
         QPDF q;
-        q.processFile(char_cast(basePdf.u8string().c_str()));
+        q.processFile(basePdf.string().c_str());
         auto pages = QPDFPageDocumentHelper(q).getAllPages();
         pages[0].getObjectHandle().replaceKey("/UserUnit", QPDFObjectHandle::newReal("2.0"));
-        QPDFWriter w(q, char_cast(userUnitPdf.u8string().c_str()));
+        const std::string outName = userUnitPdf.string();  // The writer keeps the pointer
+        QPDFWriter w(q, outName.c_str());
         w.write();
     }
     {
         QPDF q;
-        q.processFile(char_cast(basePdf.u8string().c_str()));
+        q.processFile(basePdf.string().c_str());
         auto pages = QPDFPageDocumentHelper(q).getAllPages();
         pages[0].getObjectHandle().replaceKey("/CropBox", QPDFObjectHandle::parse("[-50 -50 250 250]"));
-        QPDFWriter w(q, char_cast(cropBigPdf.u8string().c_str()));
+        const std::string outName = cropBigPdf.string();  // The writer keeps the pointer
+        QPDFWriter w(q, outName.c_str());
         w.write();
     }
 
@@ -477,7 +479,7 @@ TEST(PdfExportAndViewTest, hiddenBackgroundOmittedFromImageAndPdfExportsWithoutC
         imgExp.exportGraphics(&progress);
         ASSERT_TRUE(imgExp.getLastErrorMsg().empty()) << imgExp.getLastErrorMsg();
 
-        cairo_surface_t* loaded = cairo_image_surface_create_from_png(char_cast(pngPath.u8string().c_str()));
+        cairo_surface_t* loaded = cairo_image_surface_create_from_png(pngPath.string().c_str());
         ASSERT_EQ(cairo_surface_status(loaded), CAIRO_STATUS_SUCCESS);
         EXPECT_EQ(pixelAt(loaded, 5, 5).a, 0);
         cairo_surface_destroy(loaded);
@@ -580,7 +582,7 @@ TEST(PdfExportAndViewTest, qpdfRebuildsPageLabelsAndWritesCleanModDate) {
     const fs::path labeledPdf = tmp.path("labels.pdf");
     {
         QPDF q;
-        q.processFile(char_cast(rawPdf.u8string().c_str()));
+        q.processFile(rawPdf.string().c_str());
         std::vector<QPDFObjectHandle> nums;
         nums.push_back(QPDFObjectHandle::newInteger(0));
         nums.push_back(QPDFPageLabelDocumentHelper::pageLabelDict(pl_roman_lower, 1, ""));
@@ -589,7 +591,8 @@ TEST(PdfExportAndViewTest, qpdfRebuildsPageLabelsAndWritesCleanModDate) {
         QPDFObjectHandle pl = QPDFObjectHandle::newDictionary();
         pl.replaceKey("/Nums", QPDFObjectHandle::newArray(nums));
         q.getRoot().replaceKey("/PageLabels", q.makeIndirectObject(pl));
-        QPDFWriter w(q, char_cast(labeledPdf.u8string().c_str()));
+        const std::string outName = labeledPdf.string();  // The writer keeps the pointer
+        QPDFWriter w(q, outName.c_str());
         w.write();
     }
 
@@ -614,7 +617,7 @@ TEST(PdfExportAndViewTest, qpdfRebuildsPageLabelsAndWritesCleanModDate) {
 
         // Also check /ModDate has no trailing NUL bytes (PDFV-10).
         QPDF q;
-        q.processFile(char_cast(outPdf.u8string().c_str()));
+        q.processFile(outPdf.string().c_str());
         auto info = q.getTrailer().getKey("/Info");
         ASSERT_TRUE(info.isDictionary());
         ASSERT_TRUE(info.hasKey("/ModDate"));
