@@ -1,3 +1,9 @@
+morexournal (0.3.0-1) unstable; urgency=medium
+
+  * Update to 0.3.0
+
+ -- MoreXournal maintainers <https://github.com/AntoPatanto/MoreXournal/issues>  Sat, 26 Dec 2026 12:00:00 +0100
+
 morexournal (0.2.1-1) unstable; urgency=medium
 
   * MoreXournal Debian packaging (coexists with upstream xournalpp)

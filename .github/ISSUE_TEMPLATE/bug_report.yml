@@ -41,7 +41,7 @@ body:
     attributes:
       label: MoreXournal Version
       description: What version of MoreXournal do you use? (This can be obtained by running `morexournal --version`, or in the "About" window).
-      placeholder: e.g. 0.2.1, specific commit, specific branch etc.
+      placeholder: e.g. 0.3.0, specific commit, specific branch etc.
     validations:
       required: true
   - type: input
