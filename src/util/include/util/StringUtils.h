@@ -31,6 +31,8 @@ bool iequals(const std::string& a, const std::string& b);
 std::string ellipsize(std::string_view sv, std::size_t max_width = 100);
 std::string ellipsizeLeft(std::string_view sv, std::size_t max_width = 100);
 std::string markup_escape(std::string_view sv);
+/// Replaces bytes that are not UTF-8 by U+FFFD and drops the characters that XML 1.0 forbids, also as an entity
+std::string makeValidXml(std::string_view sv);
 
 /**
  * Wrapper around an std::u8string_view that only accepts compile-time instances

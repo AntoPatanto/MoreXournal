@@ -35,7 +35,6 @@ class AudioContent;
 class Document;
 class Image;
 class Layer;
-class OutputStream;
 class Stroke;
 
 /// Elements of a layer that are not in the layer at the moment, because they are selected
@@ -62,12 +61,6 @@ public:
      * instance. If anything goes wrong, the old files stay as they are and getErrorMessage() is not empty.
      */
     void saveTo(const fs::path& filepath, ProgressListener* listener = nullptr);
-    /**
-     * Writes the XML to the given stream. Does not access the Document instance with the following exception:
-     * attached background files are written to disk. This is safe as long as we do not modify the background images
-     * anywhere
-     */
-    void saveTo(OutputStream* out, const fs::path& filepath, ProgressListener* listener = nullptr);
     /// Update document information. Requires write access to the Document.
     void updateDocumentInfo(Document* doc);
 

@@ -36,6 +36,7 @@
 #include "model/Text.h"                        // for Text
 #include "model/XojPage.h"                     // for XojPage
 #include "plugin/LayerElementsWithSelection.h"  // for layerElementsWithSelection
+#include "util/Assert.h"                        // for xoj_assert
 #include "util/OutputStream.h"                 // for GzOutputStream, Output...
 #include "util/PathUtil.h"                     // for normalizeAssetPath, toGFilename
 #include "util/PlaceholderString.h"            // for PlaceholderString
@@ -477,10 +478,7 @@ static std::string getWriteErrorMessage(const fs::path& path, const fs::filesyst
 }
 
 void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
-    if (!root || !root->hasValidUtf8()) {
-        addErrorMessage(_("Could not write document: invalid UTF-8 text."));
-        return;
-    }
+    xoj_assert(root);
 
     try {
         xoj::util::AtomicFile file(filepath);
@@ -512,31 +510,6 @@ void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
             attachment.commit();
         }
         this->savedStamp = file.commit();
-    } catch (const fs::filesystem_error& e) {
-        addErrorMessage(getWriteErrorMessage(filepath, e));
-    }
-}
-
-void SaveHandler::saveTo(OutputStream* out, const fs::path& filepath, ProgressListener* listener) {
-    if (!root || !root->hasValidUtf8()) {
-        if (!this->errorMessage.empty()) {
-            this->errorMessage += "\n";
-        }
-        this->errorMessage += _("Could not write document: invalid UTF-8 text.");
-        return;
-    }
-
-    out->write("<?xml version=\"1.0\" standalone=\"no\"?>\n");
-    root->writeOut(out, listener);
-
-    try {
-        std::list<xoj::util::AtomicFile> attachments;
-        writeAttachments(filepath, attachments);
-        if (this->errorMessage.empty()) {
-            for (auto& attachment: attachments) {
-                attachment.commit();
-            }
-        }
     } catch (const fs::filesystem_error& e) {
         addErrorMessage(getWriteErrorMessage(filepath, e));
     }

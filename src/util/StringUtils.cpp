@@ -134,3 +134,22 @@ auto StringUtils::markup_escape(std::string_view sv) -> std::string {
     g_free(valid);
     return str;
 }
+
+auto StringUtils::makeValidXml(std::string_view sv) -> std::string {
+    std::string str;
+    if (g_utf8_validate(sv.data(), as_signed(sv.size()), nullptr)) {
+        str = sv;
+    } else {
+        // Also replaces null characters
+        auto valid = g_utf8_make_valid(sv.data(), as_signed(sv.size()));
+        str = valid;
+        g_free(valid);
+    }
+    std::erase_if(str, [](unsigned char c) { return c < 0x20 && c != '\t' && c != '\n' && c != '\r'; });
+    for (std::string_view nonCharacter: {"\xEF\xBF\xBE", "\xEF\xBF\xBF"}) {  // U+FFFE and U+FFFF
+        for (size_t pos = 0; (pos = str.find(nonCharacter, pos)) != string::npos;) {
+            str.erase(pos, nonCharacter.size());
+        }
+    }
+    return str;
+}
