@@ -129,9 +129,9 @@ void LatexController::showTexEditDialog(std::unique_ptr<LatexController> ctrl) {
 void LatexController::triggerImageUpdate(const string& texString) {
     if (isUpdating()) {
         // Rendered once the running command ends
-        if (texString != lastPreviewedTex && !renderOutdated) {
-            renderOutdated = true;
-            limitRenderTime(OUTDATED_RENDER_TIMEOUT_SECONDS);
+        if (const bool outdated = texString != lastPreviewedTex; outdated != renderOutdated) {
+            renderOutdated = outdated;
+            limitRenderTime(outdated ? OUTDATED_RENDER_TIMEOUT_SECONDS : RENDER_TIMEOUT_SECONDS);
         }
         return;
     }
@@ -235,7 +235,7 @@ void LatexController::onPdfRenderComplete(GObject* procObj, GAsyncResult* res, L
     const string currentTex = self->dlg->getBufferContents();
     bool shouldUpdate = self->lastPreviewedTex != currentTex;
     if (self->isValidTex) {
-        self->temporaryRender = self->loadRendered(currentTex);
+        self->temporaryRender = self->loadRendered(self->lastPreviewedTex);
         if (self->temporaryRender != nullptr) {
             self->dlg->setTempRender(self->temporaryRender->getPdf());
         }

@@ -226,6 +226,7 @@ TEST_F(AudioSearchCommands, searchGoesOnAfterItsPageWasDeleted) {
         click(button);
         EXPECT_EQ(searchResult(), "Text found once on page 1") << button;
         closeSearch();
+        TearDown();
         SetUp();
     }
 }
@@ -511,12 +512,19 @@ TEST_F(AudioSearchCommands, latexCommandThatNeverEndsIsStopped) {
     pump(200);
     EXPECT_FALSE(ended(first));
 
-    // Correct the formula: it must be compiled although the first run would never end
     GtkWidget* editor = findWidget([](GtkWidget* w) {
         return GTK_IS_TEXT_VIEW(w) && gtk_text_view_get_editable(GTK_TEXT_VIEW(w)) && gtk_widget_get_mapped(w);
     });
     ASSERT_NE(editor, nullptr);
     GtkTextBuffer* buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(editor));
+
+    // A change that is taken back must not shorten the time of the first run
+    gtk_text_buffer_insert_at_cursor(buffer, "y", -1);
+    gtk_text_buffer_set_text(buffer, "endless", -1);
+    pump(6000);
+    EXPECT_FALSE(ended(first));
+
+    // Correct the formula: it must be compiled although the first run would never end
     gtk_text_buffer_set_text(buffer, "x", -1);
     const pid_t second = waitForProcess();
     EXPECT_GT(second, 0);
