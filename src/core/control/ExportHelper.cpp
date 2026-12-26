@@ -77,7 +77,8 @@ void exportPdf(Document* doc, const fs::path& output, const char* range, const c
     auto backgroundPDF = doc->getPdfFilepath();
     try {
         if (!backgroundPDF.empty() && fs::exists(backgroundPDF)) {
-            if (fs::weakly_canonical(output) == fs::weakly_canonical(backgroundPDF)) {
+            // Not a comparison of the paths: they can differ in case, or be links to the same file
+            if (fs::exists(output) && fs::equivalent(output, backgroundPDF)) {
                 throw std::invalid_argument{_("Do not overwrite the background PDF! This will cause errors!")};
             }
         }

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -111,6 +112,23 @@ TEST_F(ExportTest, theCaseOfTheImageExtensionDoesNotMatter) {
     for (const char* name: {"a.png", "b.PNG"}) {
         ExportHelper::exportImg(&doc, dir / name, nullptr, nullptr, -1, -1, -1, EXPORT_BACKGROUND_ALL);
         EXPECT_EQ(readFile(dir / name).substr(1, 3), "PNG") << name;
+    }
+}
+
+TEST_F(ExportTest, theBackgroundPdfIsNotOverwrittenThroughALink) {
+    const fs::path background = dir / "background.pdf";
+    const std::string content = makePdfWithLink();
+    std::ofstream(background, std::ios::binary) << content;
+    ASSERT_TRUE(doc.readPdf(background, /*initPages*/ true, /*attachToDocument*/ false));
+    annotate(doc.getPage(0));
+
+    const fs::path link = dir / "link.pdf";
+    fs::create_hard_link(background, link);
+    for (const auto& target: {background, link}) {
+        EXPECT_THROW(ExportHelper::exportPdf(&doc, target, nullptr, nullptr, EXPORT_BACKGROUND_ALL, false,
+                                             PdfExportBackend::CAIRO),
+                     std::invalid_argument);
+        EXPECT_EQ(readFile(background), content);
     }
 }
 
