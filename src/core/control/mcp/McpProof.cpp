@@ -71,7 +71,7 @@ auto answerIdentityRequest(GSocketConnection* connection, const HttpRequest& req
 }
 
 auto requestServerProof(GSocketConnection* connection, uint16_t port, std::string_view token,
-                        std::chrono::milliseconds timeout) -> ServerProof {
+                        std::chrono::milliseconds timeout, GCancellable* cancellable) -> ServerProof {
     const Deadline deadline = std::chrono::steady_clock::now() + timeout;
     const std::string challenge = generateRandomHex();
     const std::string client = localAddress(connection);
@@ -84,7 +84,7 @@ auto requestServerProof(GSocketConnection* connection, uint16_t port, std::strin
                           "\r\n" + std::string(CHALLENGE_HEADER) + ": " + challenge + "\r\n\r\n";
     // A few hundred bytes on a new connection fit in the socket's buffer, so this doesn't wait for the other end
     if (!g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(connection)), request.data(),
-                                   request.size(), nullptr, nullptr, nullptr)) {
+                                   request.size(), nullptr, cancellable, nullptr)) {
         return ServerProof::NO_ANSWER;
     }
 
@@ -95,7 +95,7 @@ auto requestServerProof(GSocketConnection* connection, uint16_t port, std::strin
             return ServerProof::WRONG;
         }
         char buffer[1024];
-        const gssize n = readUntilDeadline(connection, buffer, sizeof(buffer), deadline);
+        const gssize n = readUntilDeadline(connection, buffer, sizeof(buffer), deadline, cancellable);
         if (n <= 0) {
             return ServerProof::NO_ANSWER;
         }
@@ -116,18 +116,18 @@ auto requestServerProof(GSocketConnection* connection, uint16_t port, std::strin
                                                                                              ServerProof::WRONG;
 }
 
-auto isMoreXournalOnPort(uint16_t port, std::string_view token) -> bool {
+auto probeMoreXournalOnPort(uint16_t port, std::string_view token, GCancellable* cancellable) -> ServerProof {
     GSocketClient* client = g_socket_client_new();
     g_socket_client_set_enable_proxy(client, FALSE);
     g_socket_client_set_timeout(client, 1);
-    GSocketConnection* connection = g_socket_client_connect_to_host(client, "127.0.0.1", port, nullptr, nullptr);
+    GSocketConnection* connection = g_socket_client_connect_to_host(client, "127.0.0.1", port, cancellable, nullptr);
     g_object_unref(client);
     if (!connection) {
-        return false;
+        return ServerProof::NO_ANSWER;
     }
-    const auto proof = requestServerProof(connection, port, token, std::chrono::milliseconds(1000));
+    const auto proof = requestServerProof(connection, port, token, std::chrono::milliseconds(1000), cancellable);
     g_object_unref(connection);
-    return proof == ServerProof::PROVEN;
+    return proof;
 }
 
 }  // namespace xoj::mcp

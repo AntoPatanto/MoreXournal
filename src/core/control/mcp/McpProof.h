@@ -44,9 +44,9 @@ enum class ServerProof {
 
 /// Client side: ask the other end of a new connection for a proof. The connection can be used for one request after it.
 auto requestServerProof(GSocketConnection* connection, uint16_t port, std::string_view token,
-                        std::chrono::milliseconds timeout) -> ServerProof;
+                        std::chrono::milliseconds timeout, GCancellable* cancellable = nullptr) -> ServerProof;
 
-/// Whether MoreXournal with the same token listens on the port. Blocks up to a second when nobody answers.
-auto isMoreXournalOnPort(uint16_t port, std::string_view token) -> bool;
+/// Probe who listens on the port. Blocks up to a second when nobody answers, unless cancelled.
+auto probeMoreXournalOnPort(uint16_t port, std::string_view token, GCancellable* cancellable = nullptr) -> ServerProof;
 
 }  // namespace xoj::mcp

@@ -14,6 +14,7 @@
 #include <array>    // for array
 #include <atomic>   // for atomic_bool
 #include <cstddef>  // for size_t
+#include <cstdint>  // for uint64_t
 #include <memory>   // for unique_ptr
 #include <optional>  // for optional
 #include <string>   // for string
@@ -36,6 +37,10 @@ class VerticalScrollbarRevealController;
 class ToolMenuHandler;
 class ToolbarData;
 class XournalView;
+
+namespace xoj::mcp {
+enum class ServerProof;
+}  // namespace xoj::mcp
 class PdfFloatingToolbox;
 class ShapeToolbox;
 class FloatingToolbox;
@@ -201,6 +206,8 @@ private:
     void onPressSettled();
     /// The window entered or left fullscreen, on our request or not
     void onFullscreenChanged(bool fullscreen);
+    void showMcpAddressInUseNoticeBar(xoj::mcp::ServerProof proof, int port);
+    void dismissMcpAddressInUseNotice();
 
 private:
     Control* control;
@@ -242,7 +249,10 @@ private:
 #endif
     GtkWidget* menubarRevealer = nullptr;  ///< Owned by the window
     GtkWidget* menubarWidget = nullptr;    ///< Owned by menubarRevealer
-    bool mcpPortNoticeShown = false;
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+    std::optional<int> mcpPortNoticePort;  ///< Port whose conflict is already shown or dismissed
+    uint64_t mcpPortProbeGen = 0;          ///< Invalidates stale off-thread port probes
+    GCancellable* mcpPortProbeCancellable = nullptr;
     xoj::util::WidgetSPtr mcpPortNotice;  ///< Set until the notice is closed
 
     bool menubarPinned = false;     ///< The menu bar is always shown

@@ -17,7 +17,7 @@
 #include "control/actions/ActionDatabase.h"                // for ActionDatabase
 #include "control/jobs/XournalScheduler.h"                 // for XournalScheduler
 #include "control/layer/LayerController.h"                 // for LayerController
-#include "control/mcp/McpProof.h"                          // for isMoreXournalOnPort
+#include "control/mcp/McpProof.h"                          // for probeMoreXournalOnPort, ServerProof
 #include "control/settings/Settings.h"                     // for Settings
 #include "control/settings/SettingsEnums.h"                // for SCROLLBAR_HIDE_HO...
 #include "control/zoom/ZoomControl.h"                      // for ZoomControl
@@ -310,6 +310,9 @@ void MainWindow::populate(GladeSearchpath* gladeSearchPath) {
 GMenuModel* MainWindow::getMenuModel() const { return menubar->getModel(); }
 
 MainWindow::~MainWindow() {
+    *this->alive = false;
+    hideMcpAddressInUseNotice();
+
     if (this->resizeIdleId != 0) {
         g_source_remove(this->resizeIdleId);
         this->resizeIdleId = 0;
@@ -402,34 +405,98 @@ void MainWindow::createWindowBox() {
 }
 
 void MainWindow::showMcpAddressInUseNoticeOnce() {
-    if (this->mcpPortNoticeShown || !this->windowBox) {
+    if (!this->windowBox) {
         return;
     }
-    this->mcpPortNoticeShown = true;
+    const Settings* settings = control->getSettings();
+    const int port = settings->getMcpPort();
+    if (this->mcpPortNoticePort == port) {
+        return;
+    }
+    // A different port is now in conflict: replace any earlier notice or in-flight probe
+    hideMcpAddressInUseNotice();
+    this->mcpPortNoticePort = port;
+
+    const uint64_t gen = this->mcpPortProbeGen;
+    this->mcpPortProbeCancellable = g_cancellable_new();
+
+    struct ProbeInput {
+        uint16_t port;
+        std::string token;
+    };
+    struct ProbeCallback {
+        std::shared_ptr<bool> alive;
+        MainWindow* win;
+        uint64_t gen;
+        int port;
+    };
+
+    auto* cbData = new ProbeCallback{this->alive, this, gen, port};
+    GTask* task = g_task_new(
+            nullptr, this->mcpPortProbeCancellable,
+            +[](GObject*, GAsyncResult* result, gpointer userData) {
+                std::unique_ptr<ProbeCallback> d(static_cast<ProbeCallback*>(userData));
+                if (!*d->alive || d->gen != d->win->mcpPortProbeGen || !d->win->windowBox) {
+                    return;
+                }
+                GError* err = nullptr;
+                const gssize raw = g_task_propagate_int(G_TASK(result), &err);
+                if (err) {
+                    g_error_free(err);
+                    return;
+                }
+                g_clear_object(&d->win->mcpPortProbeCancellable);
+                d->win->showMcpAddressInUseNoticeBar(static_cast<xoj::mcp::ServerProof>(raw), d->port);
+            },
+            cbData);
+    g_task_set_task_data(
+            task, new ProbeInput{static_cast<uint16_t>(port), settings->getMcpToken()},
+            +[](gpointer data) { delete static_cast<ProbeInput*>(data); });
+    g_task_run_in_thread(
+            task, +[](GTask* t, gpointer, gpointer taskData, GCancellable* cancellable) {
+                const auto* in = static_cast<const ProbeInput*>(taskData);
+                const auto proof = xoj::mcp::probeMoreXournalOnPort(in->port, in->token, cancellable);
+                g_task_return_int(t, static_cast<gssize>(proof));
+            });
+    g_object_unref(task);
+}
+
+void MainWindow::showMcpAddressInUseNoticeBar(xoj::mcp::ServerProof proof, int port) {
+    dismissMcpAddressInUseNotice();
 
     GtkWidget* bar = gtk_info_bar_new();
     gtk_info_bar_set_message_type(GTK_INFO_BAR(bar), GTK_MESSAGE_INFO);
     gtk_info_bar_set_show_close_button(GTK_INFO_BAR(bar), TRUE);
     gtk_style_context_add_class(gtk_widget_get_style_context(bar), "mx-notice");
 
-    const Settings* settings = control->getSettings();
-    const int port = settings->getMcpPort();
-    // Don't call just any program on the port a MoreXournal window: it may be there to collect the access token
-    const std::string message =
-            xoj::mcp::isMoreXournalOnPort(static_cast<uint16_t>(port), settings->getMcpToken()) ?
-                    _("AI assistants are connected to another MoreXournal window. They read and edit the document open "
-                      "there.") :
-                    FS(_F("AI assistants can't reach this window, because another program is using port {1}. If no "
-                          "other MoreXournal window is open, create a new token in Preferences > AI assistants, "
-                          "because that program may have received the current one.") %
-                       port);
+    // Don't call just any program on the port a MoreXournal window: it may be there to collect the access token.
+    // When nothing answers, avoid accusing another program because another MoreXournal window may simply be busy.
+    std::string message;
+    switch (proof) {
+        case xoj::mcp::ServerProof::PROVEN:
+            message = _("AI assistants are connected to another MoreXournal window. They read and edit the document "
+                        "open there.");
+            break;
+        case xoj::mcp::ServerProof::WRONG:
+            message = FS(_F("AI assistants can't reach this window, because another program is using port {1}. If no "
+                            "other MoreXournal window is open, create a new token in Preferences > AI assistants, "
+                            "because that program may have received the current one.") %
+                         port);
+            break;
+        case xoj::mcp::ServerProof::NO_ANSWER:
+            message = FS(_F("AI assistants can't reach this window, because port {1} is already in use and did not "
+                            "answer. Another MoreXournal window may be busy, or you can change the port in "
+                            "Preferences > AI assistants.") %
+                         port);
+            break;
+    }
     GtkWidget* label = gtk_label_new(message.c_str());
     gtk_label_set_xalign(GTK_LABEL(label), 0.0F);
     gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
     gtk_container_add(GTK_CONTAINER(gtk_info_bar_get_content_area(GTK_INFO_BAR(bar))), label);
 
     g_signal_connect(bar, "response", G_CALLBACK(+[](GtkInfoBar*, gint, gpointer self) {
-                         static_cast<MainWindow*>(self)->hideMcpAddressInUseNotice();
+                         static_cast<MainWindow*>(self)->dismissMcpAddressInUseNotice();
                      }),
                      this);
 
@@ -440,10 +507,21 @@ void MainWindow::showMcpAddressInUseNoticeOnce() {
     this->mcpPortNotice.reset(bar, xoj::util::ref);
 }
 
-void MainWindow::hideMcpAddressInUseNotice() {
+void MainWindow::dismissMcpAddressInUseNotice() {
     if (const auto notice = std::move(this->mcpPortNotice)) {
+        g_signal_handlers_disconnect_by_data(notice.get(), this);
         gtk_widget_destroy(notice.get());
     }
+}
+
+void MainWindow::hideMcpAddressInUseNotice() {
+    ++this->mcpPortProbeGen;
+    if (this->mcpPortProbeCancellable) {
+        g_cancellable_cancel(this->mcpPortProbeCancellable);
+        g_clear_object(&this->mcpPortProbeCancellable);
+    }
+    this->mcpPortNoticePort.reset();
+    dismissMcpAddressInUseNotice();
 }
 
 void MainWindow::createTopBar() {
