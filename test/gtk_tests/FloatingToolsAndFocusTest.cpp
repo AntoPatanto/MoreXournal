@@ -167,3 +167,83 @@ class ZoomButtonsTooltipWindowTest: public GtkTest {
 };
 TEST_F(ZoomButtonsTooltipWindowTest, zoomButtonsHaveOwnEventBoxWindowAndStayClickable) {}
 
+// Item 5: ShapeToolbox must participate in the F6 / Shift+F6 focus cycle when visible and return focus on Escape
+class ShapeToolboxFocusCycleTest: public GtkTest {
+    void runTest(GtkApplication* gtkApp) override {
+        FloatingApp app(gtkApp);
+        GtkWidget* shapeBar = findByName(app.overlay(), "shapeToolbox");
+        ASSERT_NE(shapeBar, nullptr);
+        ASSERT_FALSE(gtk_widget_get_visible(shapeBar));
+
+        // Add and select a rectangle shape so ShapeToolbox becomes visible
+        auto shape = std::make_unique<Stroke>();
+        shape->setWidth(2);
+        shape->setShape(ShapeInfo{ShapeType::RECTANGLE, {{200, 200}, {200, 300}, {320, 200}}});
+        const Stroke* raw = shape.get();
+        PageRef page = app.control->getDocument()->getPage(0);
+        page->getSelectedLayer()->addElement(std::move(shape));
+        auto sel = SelectionFactory::createFromElementOnActiveLayer(app.control.get(), page,
+                                                                    app.window->getXournal()->getViewFor(0), raw);
+        app.window->getXournal()->setSelection(sel.release());
+        pump(100);
+        ASSERT_TRUE(gtk_widget_get_visible(shapeBar));
+
+        GtkWidget* win = app.window->getWindow();
+        GtkWidget* pageWidget = app.window->getXournal()->getWidget();
+        gtk_widget_grab_focus(pageWidget);
+        pump(20);
+        ASSERT_EQ(gtk_window_get_focus(GTK_WINDOW(win)), pageWidget);
+
+        // Forward F6 must visit ShapeToolbox before wrapping back to page
+        bool reachedShapeForward = false;
+        for (int i = 0; i < 6; i++) {
+            app.sendKey(GDK_KEY_F6);
+            GtkWidget* focused = gtk_window_get_focus(GTK_WINDOW(win));
+            if (isDescendantOrSelf(focused, shapeBar)) {
+                reachedShapeForward = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(reachedShapeForward) << "F6 cycle never focused ShapeToolbox";
+
+        // Escape from ShapeToolbox returns focus to the page
+        if (reachedShapeForward) {
+            app.sendKey(GDK_KEY_Escape);
+            EXPECT_EQ(gtk_window_get_focus(GTK_WINDOW(win)), pageWidget);
+        }
+
+        // Backward Shift+F6 must also visit ShapeToolbox
+        gtk_widget_grab_focus(pageWidget);
+        pump(20);
+        bool reachedShapeBackward = false;
+        for (int i = 0; i < 6; i++) {
+            app.sendKey(GDK_KEY_F6, GDK_SHIFT_MASK);
+            GtkWidget* focused = gtk_window_get_focus(GTK_WINDOW(win));
+            if (isDescendantOrSelf(focused, shapeBar)) {
+                reachedShapeBackward = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(reachedShapeBackward) << "Shift+F6 cycle never focused ShapeToolbox";
+
+        // When hidden, F6 must skip ShapeToolbox and still wrap back to page
+        app.window->getXournal()->clearSelection();
+        pump(100);
+        ASSERT_FALSE(gtk_widget_get_visible(shapeBar));
+        gtk_widget_grab_focus(pageWidget);
+        pump(20);
+        bool wrappedBackToPage = false;
+        for (int i = 0; i < 6; i++) {
+            app.sendKey(GDK_KEY_F6);
+            GtkWidget* focused = gtk_window_get_focus(GTK_WINDOW(win));
+            EXPECT_FALSE(isDescendantOrSelf(focused, shapeBar));
+            if (focused == pageWidget) {
+                wrappedBackToPage = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(wrappedBackToPage);
+    }
+};
+TEST_F(ShapeToolboxFocusCycleTest, shapeBarIsReachableWithF6AndShiftF6WhenVisible) {}
+
