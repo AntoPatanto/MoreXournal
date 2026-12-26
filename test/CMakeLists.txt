@@ -93,9 +93,11 @@ gtest_discover_tests(test-units
   $<$<NOT:$<STREQUAL:${TEST_GDK_PIXBUF_LOADER_CACHE},"">>:
     DEPENDS create-gdk-pixbuf-loader-cache>
 )
+# Run them with `ctest -L gtk`: each test needs a process of its own, because GTK and the settings keep a state
 gtest_discover_tests(test-gtk-integration
         DISCOVERY_TIMEOUT 30
         PROPERTIES
+        LABELS gtk
         ENVIRONMENT "${TEST_ENV_VARS}"
         $<$<NOT:$<STREQUAL:${TEST_GDK_PIXBUF_LOADER_CACHE},"">>:
         DEPENDS create-gdk-pixbuf-loader-cache>
