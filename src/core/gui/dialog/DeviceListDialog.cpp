@@ -1,5 +1,7 @@
 #include "DeviceListDialog.h"
 
+#include <utility>  // for move
+
 #include "control/settings/Settings.h"
 #include "gui/Builder.h"
 #include "util/gtk4_helper.h"  // for gtk_box_append, ...
@@ -10,15 +12,17 @@ constexpr auto UI_FILE_NAME = "deviceList.glade";
 constexpr auto UI_MAIN_ID = "deviceListDialog";
 constexpr auto UI_CONTENT_BOX = "contentBox";
 
-DeviceListDialog::DeviceListDialog(GladeSearchpath* gladeSearchPath, Settings* settings): settings(settings) {
+DeviceListDialog::DeviceListDialog(GladeSearchpath* gladeSearchPath, Settings* settings,
+                                   std::shared_ptr<Settings> shown):
+        settings(settings), shownSettings(std::move(shown)) {
 
     Builder builder(gladeSearchPath, UI_FILE_NAME);
     window.reset(GTK_WINDOW(builder.get(UI_MAIN_ID)));
 
-    auto deviceList = DeviceListHelper::getDeviceList(settings);
+    auto deviceList = DeviceListHelper::getDeviceList(shownSettings.get());
     auto* box = GTK_BOX(builder.get(UI_CONTENT_BOX));
     for (const InputDevice& inputDevice: deviceList) {
-        auto& entry = this->deviceClassConfigs.emplace_back(gladeSearchPath, box, settings);
+        auto& entry = this->deviceClassConfigs.emplace_back(gladeSearchPath, box, settings, false, shownSettings);
         entry.setDevice(inputDevice);
     }
 
@@ -31,9 +35,11 @@ DeviceListDialog::DeviceListDialog(GladeSearchpath* gladeSearchPath, Settings* s
 }
 
 void DeviceListDialog::saveSettings() {
-    this->settings->transactionStart();
-    for (auto& deviceClassConfigGui: this->deviceClassConfigs) {
-        deviceClassConfigGui.saveSettings();
-    }
-    this->settings->transactionEnd();
+    auto write = [this](Settings& target) {
+        for (const auto& deviceClassConfigGui: this->deviceClassConfigs) {
+            deviceClassConfigGui.writeTo(target);
+        }
+    };
+    write(*this->shownSettings);
+    this->settings->changePreferences(write);
 }

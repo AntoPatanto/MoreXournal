@@ -10,6 +10,8 @@
  */
 
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -287,3 +289,151 @@ protected:
     }
 };
 TEST_F(SettingsDialogBehaviorTest, wheelScrollAudioFolderAndPairsOffsetWork) {}
+
+/// The window of the test, and another window that is only its Settings object, use the same settings file
+class SettingsDialogTwoWindowsTest: public GtkTest {
+protected:
+    static auto findPreferences() -> GtkWidget* {
+        GtkWidget* found = nullptr;
+        GList* toplevels = gtk_window_list_toplevels();
+        for (GList* it = toplevels; it != nullptr; it = it->next) {
+            if (findWidgetByName(GTK_WIDGET(it->data), "spPairsOffset")) {
+                found = GTK_WIDGET(it->data);
+            }
+        }
+        g_list_free(toplevels);
+        return found;
+    }
+
+    static void waitUntilClosed() {
+        const auto end = g_get_monotonic_time() + 10 * G_USEC_PER_SEC;
+        while (findPreferences() && g_get_monotonic_time() < end) {
+            if (!g_main_context_iteration(nullptr, FALSE)) {
+                g_usleep(1000);
+            }
+        }
+        ASSERT_EQ(findPreferences(), nullptr);
+    }
+
+    static void confirm(GtkWidget* prefs) {
+        gtk_button_clicked(GTK_BUTTON(gtk_window_get_default_widget(GTK_WINDOW(prefs))));
+        waitUntilClosed();
+    }
+
+    static void cancel(GtkWidget* prefs) {
+        gtk_window_close(GTK_WINDOW(prefs));  // what the Cancel button does
+        waitUntilClosed();
+    }
+
+    static auto readBytes(const fs::path& p) -> std::string {
+        std::ifstream in(p, std::ios::binary);
+        return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    }
+
+    static void writeBytes(const fs::path& p, const std::string& bytes) { std::ofstream(p, std::ios::binary) << bytes; }
+
+    static auto pairs(GtkWidget* prefs) -> GtkSpinButton* {
+        return GTK_SPIN_BUTTON(findWidgetByName(prefs, "spPairsOffset"));
+    }
+
+    void runTest(GtkApplication* app) override {
+        GladeSearchpath gladeSearchPath = makeGladeSearchpath();
+        Control control(G_APPLICATION(app), &gladeSearchPath);
+        MainWindow window(&gladeSearchPath, &control, app);
+        control.initWindow(&window, true);
+        window.populate(&gladeSearchPath);
+
+        Settings* settings = control.getSettings();
+        const fs::path file = settings->getSettingsFile();
+        settings->transactionStart();
+        settings->setPairsOffset(1);
+        settings->setBorderColor(Color(0xff112233U));
+        settings->setMainWndSize(810, 610);
+        settings->setSnapGrid(true);
+        settings->getButtonConfig(BUTTON_TOUCH)->device = "";
+        settings->transactionEnd();
+        const std::string originalBytes = readBytes(file);
+
+        Settings other(file);
+        ASSERT_TRUE(other.load());
+        other.transactionStart();
+        other.setPairsOffset(5);
+        other.setBorderColor(Color(0xff445566U));
+        other.setPreferredLocale("");
+        other.setDeviceClassForDevice("Other Touch", GDK_SOURCE_PEN, InputDeviceTypeOption::Eraser);
+        other.getButtonConfig(BUTTON_TOUCH)->device = "Other Touch";
+        other.getCustomElement("touch").setString("cmdEnable", "from-other");
+        other.setMainWndSize(910, 710);
+        other.setSnapGrid(false);
+        other.transactionEnd();
+
+        // The dialog shows the file, and closing it without saving changes nothing
+        const std::string otherBytes = readBytes(file);
+        control.showSettings();
+        GtkWidget* prefs = findPreferences();
+        ASSERT_NE(prefs, nullptr);
+        EXPECT_EQ(gtk_spin_button_get_value_as_int(pairs(prefs)), 5);
+        EXPECT_STREQ(gtk_entry_get_text(GTK_ENTRY(findWidgetByName(prefs, "txtEnableTouchCommand"))), "from-other");
+        cancel(prefs);
+        EXPECT_EQ(settings->getPairsOffset(), 1);
+        EXPECT_EQ(settings->getBorderColor(), Color(0xff112233U));
+        EXPECT_EQ(settings->getButtonConfig(BUTTON_TOUCH)->device, "");
+        EXPECT_EQ(readBytes(file), otherBytes);
+
+        // Saving makes the shown values effective here, but not those that Preferences doesn't show
+        control.showSettings();
+        prefs = findPreferences();
+        ASSERT_NE(prefs, nullptr);
+        confirm(prefs);
+        EXPECT_EQ(settings->getPairsOffset(), 5);
+        EXPECT_EQ(settings->getBorderColor(), Color(0xff445566U));
+        EXPECT_EQ(settings->getButtonConfig(BUTTON_TOUCH)->device, "Other Touch");
+        EXPECT_EQ(settings->getDeviceClassForDevice("Other Touch", GDK_SOURCE_PEN), InputDeviceTypeOption::Eraser);
+        GVariant* state =
+                g_action_get_state(G_ACTION(control.getActionDatabase()->getAction(Action::PAIRED_PAGES_OFFSET).get()));
+        EXPECT_EQ(g_variant_get_int32(state), 5);
+        g_variant_unref(state);
+        EXPECT_EQ(settings->getMainWndWidth(), 810);
+        EXPECT_TRUE(settings->isSnapGrid());
+        {
+            Settings saved(file);
+            ASSERT_TRUE(saved.load());
+            EXPECT_EQ(saved.getPairsOffset(), 5);
+            EXPECT_EQ(saved.getBorderColor(), Color(0xff445566U));
+            EXPECT_EQ(saved.getButtonConfig(BUTTON_TOUCH)->device, "Other Touch");
+            EXPECT_EQ(saved.getMainWndWidth(), 910);
+            EXPECT_FALSE(saved.isSnapGrid());
+        }
+
+        // The user goes back to the value that this window has all along
+        other.setPairsOffset(6);
+        control.showSettings();
+        prefs = findPreferences();
+        ASSERT_NE(prefs, nullptr);
+        EXPECT_EQ(gtk_spin_button_get_value_as_int(pairs(prefs)), 6);
+        gtk_spin_button_set_value(pairs(prefs), 5);
+        // and the other window saves again before this one
+        other.setBorderColor(Color(0xff778899U));
+        confirm(prefs);
+        {
+            Settings saved(file);
+            ASSERT_TRUE(saved.load());
+            EXPECT_EQ(saved.getPairsOffset(), 5);
+            EXPECT_EQ(saved.getBorderColor(), Color(0xff445566U));
+        }
+
+        // A file that can't be used changes nothing, and opening Preferences leaves it alone
+        writeBytes(file, "<settings");
+        control.showSettings();
+        prefs = findPreferences();
+        ASSERT_NE(prefs, nullptr);
+        EXPECT_EQ(gtk_spin_button_get_value_as_int(pairs(prefs)), 5);
+        cancel(prefs);
+        EXPECT_EQ(readBytes(file), "<settings");
+        EXPECT_EQ(settings->getPairsOffset(), 5);
+
+        writeBytes(file, originalBytes);
+        XojMsgBox::setDefaultWindow(nullptr);
+    }
+};
+TEST_F(SettingsDialogTwoWindowsTest, preferencesShowAndSaveWhatAnotherWindowSaved) {}
