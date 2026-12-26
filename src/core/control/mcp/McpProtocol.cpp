@@ -313,9 +313,7 @@ auto buildToolListJson() -> nlohmann::json {
                                                                    {"minItems", 2},
                                                                    {"items",
                                                                     {{"type", "array"},
-                                                                     {"prefixItems",
-                                                                      nlohmann::json::array({{{"type", "number"}},
-                                                                                             {{"type", "number"}}})},
+                                                                     {"items", {{"type", "number"}}},
                                                                      {"minItems", 2},
                                                                      {"maxItems", 2}}},
                                                                    {"description", "Sequence of [x, y] points in page "

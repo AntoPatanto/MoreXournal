@@ -504,6 +504,12 @@ std::string getNoticeText(GtkWidget* bar) {
 
 }  // namespace
 
+MCP_TEST(getDocumentInfoRejectsUnknownArguments) {
+    const auto res = app.call("get_document_info", {{"unexpected_arg", true}});
+    EXPECT_TRUE(res.isError);
+    EXPECT_NE(messageOf(res).find("unexpected_arg"), std::string::npos) << messageOf(res);
+}
+
 MCP_TEST(isUserWritingBlocksDuringStrokeAndClearsAfterMarginClick) {
     app.control->selectTool(TOOL_PEN);
     // Avoid stroke filter cancelling a quick click

@@ -929,6 +929,129 @@ TEST(McpToolsValidationTest, hugeNumbersAreRefused) {
             validateAddTextArgs({{"page", 1}, {"x", 1e308}, {"y", 1}, {"text", "a"}}, 1, fixedPageSize())));
 }
 
+TEST(McpToolsValidationTest, largeUnsignedIntegersDoNotWrapAndWholeFloatsAreAccepted) {
+    // Unsigned integer above INT64_MAX must clamp to max, not wrap to -1 and clamp to min
+    {
+        auto res = validatePageImageArgs({{"max_size_px", 18446744073709551615ULL}}, 3, 0);
+        ASSERT_TRUE(std::holds_alternative<PageImageArgs>(res));
+        EXPECT_EQ(std::get<PageImageArgs>(res).maxSizePx, MAX_PAGE_IMAGE_MAX_PX);
+    }
+    {
+        auto res = validatePageImageArgs({{"max_size_px", 1e300}}, 3, 0);
+        ASSERT_TRUE(std::holds_alternative<PageImageArgs>(res));
+        EXPECT_EQ(std::get<PageImageArgs>(res).maxSizePx, MAX_PAGE_IMAGE_MAX_PX);
+
+        auto neg = validatePageImageArgs({{"max_size_px", -1e300}}, 3, 0);
+        ASSERT_TRUE(std::holds_alternative<PageImageArgs>(neg));
+        EXPECT_EQ(std::get<PageImageArgs>(neg).maxSizePx, MIN_PAGE_IMAGE_MAX_PX);
+    }
+
+    // Error message for huge page/after numbers must not report "-1"
+    {
+        auto res = validateGoToPageArgs({{"page", 18446744073709551615ULL}}, 3);
+        ASSERT_TRUE(std::holds_alternative<std::string>(res));
+        const auto& msg = std::get<std::string>(res);
+        EXPECT_NE(msg.find("18446744073709551615"), std::string::npos) << msg;
+        EXPECT_EQ(msg.find("-1"), std::string::npos) << msg;
+    }
+    {
+        auto res = validateAddPageArgs({{"after", 18446744073709551615ULL}}, 3, 0);
+        ASSERT_TRUE(std::holds_alternative<std::string>(res));
+        const auto& msg = std::get<std::string>(res);
+        EXPECT_NE(msg.find("18446744073709551615"), std::string::npos) << msg;
+        EXPECT_EQ(msg.find("-1"), std::string::npos) << msg;
+    }
+
+    // JSON numbers without a fractional part (e.g. 1.0) are accepted as integers
+    {
+        auto p = validateGoToPageArgs({{"page", 2.0}}, 3);
+        ASSERT_TRUE(std::holds_alternative<GoToPageArgs>(p));
+        EXPECT_EQ(std::get<GoToPageArgs>(p).pageIndex, 1U);
+
+        auto img = validatePageImageArgs({{"page", 1.0}, {"max_size_px", 800.0}}, 3, 0);
+        ASSERT_TRUE(std::holds_alternative<PageImageArgs>(img));
+        EXPECT_EQ(std::get<PageImageArgs>(img).pageIndex, 0U);
+        EXPECT_EQ(std::get<PageImageArgs>(img).maxSizePx, 800);
+
+        auto add = validateAddPageArgs({{"after", 2.0}}, 3, 0);
+        ASSERT_TRUE(std::holds_alternative<AddPageArgs>(add));
+        EXPECT_EQ(std::get<AddPageArgs>(add).insertPosition, 2U);
+
+        auto shape = validateAddShapeArgs({{"page", 1.0},
+                                           {"type", "rectangle"},
+                                           {"x1", 10},
+                                           {"y1", 10},
+                                           {"x2", 50},
+                                           {"y2", 50},
+                                           {"fill_opacity", 128.0}},
+                                          1, fixedPageSize());
+        ASSERT_TRUE(std::holds_alternative<AddShapeArgs>(shape));
+        EXPECT_EQ(std::get<AddShapeArgs>(shape).fillOpacity, 128);
+    }
+
+    // Fractional floats are still refused
+    EXPECT_TRUE(std::holds_alternative<std::string>(validateGoToPageArgs({{"page", 1.5}}, 3)));
+    EXPECT_TRUE(std::holds_alternative<std::string>(validatePageImageArgs({{"max_size_px", 800.5}}, 3, 0)));
+    EXPECT_TRUE(std::holds_alternative<std::string>(validateAddPageArgs({{"after", 1.5}}, 3, 0)));
+    EXPECT_TRUE(std::holds_alternative<std::string>(validateAddShapeArgs({{"page", 1},
+                                                                          {"type", "rectangle"},
+                                                                          {"x1", 10},
+                                                                          {"y1", 10},
+                                                                          {"x2", 50},
+                                                                          {"y2", 50},
+                                                                          {"fill_opacity", 12.5}},
+                                                                         1, fixedPageSize())));
+}
+
+TEST(McpProtocolTest, addStrokesPointSchemaUsesItemsWithoutPrefixItems) {
+    const auto tools = buildToolListJson();
+    const nlohmann::json* addStrokes = nullptr;
+    for (const auto& t: tools) {
+        if (t["name"] == "add_strokes") {
+            addStrokes = &t;
+            break;
+        }
+    }
+    ASSERT_NE(addStrokes, nullptr);
+    const auto& pointSchema =
+            (*addStrokes)["inputSchema"]["properties"]["strokes"]["items"]["properties"]["points"]["items"];
+    EXPECT_EQ(pointSchema["type"], "array");
+    EXPECT_FALSE(pointSchema.contains("prefixItems"));
+    ASSERT_TRUE(pointSchema.contains("items"));
+    EXPECT_EQ(pointSchema["items"]["type"], "number");
+    EXPECT_EQ(pointSchema["minItems"], 2);
+    EXPECT_EQ(pointSchema["maxItems"], 2);
+}
+
+TEST(McpToolsValidationTest, unknownArgumentsAreRejectedByName) {
+    auto expectUnknown = [](const auto& res, const char* name) {
+        ASSERT_TRUE(std::holds_alternative<std::string>(res)) << "Expected rejection for " << name;
+        const auto& msg = std::get<std::string>(res);
+        EXPECT_NE(msg.find(name), std::string::npos) << msg;
+    };
+
+    expectUnknown(validatePageImageArgs({{"page", 1}, {"bogus_img", 1}}, 3, 0), "bogus_img");
+    expectUnknown(validatePageContentArgs({{"page", 1}, {"bogus_content", true}}, 3, 0), "bogus_content");
+    expectUnknown(validateAddTextArgs({{"page", 1}, {"x", 10}, {"y", 10}, {"text", "hi"}, {"bogus_text", 1}}, 1,
+                                      fixedPageSize()),
+                  "bogus_text");
+    expectUnknown(validateAddStrokesArgs(
+                          {{"page", 1}, {"strokes", {{{"points", {{10, 10}, {20, 20}}}}}}, {"bogus_strokes", 1}}, 1,
+                          fixedPageSize()),
+                  "bogus_strokes");
+    expectUnknown(
+            validateAddStrokesArgs({{"page", 1}, {"strokes", {{{"points", {{10, 10}, {20, 20}}}, {"bogus_item", 1}}}}},
+                                   1, fixedPageSize()),
+            "bogus_item");
+    expectUnknown(
+            validateAddShapeArgs(
+                    {{"page", 1}, {"type", "line"}, {"x1", 10}, {"y1", 10}, {"x2", 50}, {"y2", 50}, {"bogus_shape", 1}},
+                    1, fixedPageSize()),
+            "bogus_shape");
+    expectUnknown(validateAddPageArgs({{"after", 1}, {"bogus_page", 1}}, 3, 0), "bogus_page");
+    expectUnknown(validateGoToPageArgs({{"page", 1}, {"bogus_goto", 1}}, 3), "bogus_goto");
+}
+
 TEST(McpServerLiveTest, evictedConnectionCannotBeAuthorized) {
     ConnectionPool pool;
     std::vector<std::shared_ptr<ConnectionSlot>> slots;
