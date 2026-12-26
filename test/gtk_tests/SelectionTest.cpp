@@ -688,6 +688,12 @@ class Pen {
 public:
     explicit Pen(App& app): app(app), handler(GTK_XOURNAL(app.xournal()->getWidget())->input) {}
 
+    /// Press and release, faster than the longest tap of the stroke filter
+    void tap(size_t pageNo, P p, GdkModifierType modifiers = {}) {
+        send(BUTTON_PRESS_EVENT, INPUT_DEVICE_PEN, pageNo, p, modifiers);
+        send(BUTTON_RELEASE_EVENT, INPUT_DEVICE_PEN, pageNo, p, modifiers);
+    }
+
     void stroke(InputDeviceClass deviceClass, size_t pageNo, P from, P to, GdkModifierType modifiers = {}) {
         send(BUTTON_PRESS_EVENT, deviceClass, pageNo, from, modifiers);
         for (int i = 1; i <= 4; i++) {
@@ -751,6 +757,26 @@ SELECTION_TEST(shiftClickOnAnotherPageStartsANewSelection, 2) {
     app.deselect();
     EXPECT_EQ(app.elements(0), Elements{first});
     EXPECT_EQ(app.elements(1), Elements{second});
+}
+
+SELECTION_TEST(shiftTapWithThePenSelectsWithoutAPreviousSelection, 1) {
+    const Stroke* first = app.addRect(0, 100, 100);
+    const Stroke* second = app.addRect(0, 300, 100);
+    Settings* settings = app.control->getSettings();
+    settings->setStrokeFilterEnabled(true);
+    settings->setStrokeFilter(200, 1, 0);
+    settings->setTrySelectOnStrokeFiltered(true);
+    settings->setDoActionOnStrokeFiltered(false);
+    app.control->selectTool(TOOL_PEN);
+    Pen pen(app);
+    pen.tap(0, {100, 120}, GDK_SHIFT_MASK);
+    ASSERT_TRUE(app.sel());
+    EXPECT_EQ(app.sel()->getElementsView().clone(), Elements{first});
+    pen.tap(0, {300, 120}, GDK_SHIFT_MASK);
+    ASSERT_TRUE(app.sel());
+    EXPECT_EQ(app.sel()->getElementsView().clone(), (Elements{first, second}));
+    app.deselect();
+    EXPECT_EQ(app.elements(0), (Elements{first, second}));
 }
 
 SELECTION_TEST(aDotCanBeSelected, 1) {
