@@ -629,8 +629,9 @@ void PenInputHandler::actionLeaveWindow(InputEvent const& event) {
             g_message("Offset: X:%d\tY:%d", offsetX, offsetY);
 #endif
 
-            while (!this->penInWidget) {
-                Util::execInUiThread([&]() {
+            while (!this->penInWidget && this->deviceClassPressed) {
+                // By value: this thread may be over when the callback runs
+                Util::execInUiThread([this, offsetX, offsetY]() {
                     GtkXournal* xournal = this->inputContext->getXournal();
                     xournal->layout->scrollRelative(offsetX, offsetY);
                 });

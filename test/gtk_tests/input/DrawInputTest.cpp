@@ -883,3 +883,44 @@ class TouchToolRestoredTest: public GtkTest {
     }
 };
 TEST_F(TouchToolRestoredTest, toolbarToolIsBackAfterTwoFingersOrALostGrab) {}
+
+// Without "draw outside of the window", a drag over the edge scrolls until the button is released
+class ScrollAtWindowEdgeTest: public GtkTest {
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.pointerDevice, nullptr);
+
+        for (size_t i = 1; i <= 5; i++) {
+            h.control.insertNewPage(i, false);
+        }
+        h.window.getXournal()->layoutPages();
+        TestHarness::pumpForMs(50);
+        h.control.getSettings()->setInputSystemDrawOutsideWindowEnabled(false);
+        h.control.selectTool(TOOL_VERTICAL_SPACE);
+
+        GtkWidget* widget = h.window.getXournal()->getWidget();
+        GtkAdjustment* adj = GTK_XOURNAL(widget)->vadjustment;
+        h.window.getXournal()->getLayout()->scrollAbs(0, 0);
+        TestHarness::pumpForMs(50);
+        ASSERT_EQ(gtk_adjustment_get_value(adj), 0.0);
+
+        MouseInputHandler mouse(h.inputContext());
+        const auto start = h.pageToLayout(h.pageView(0), 100, 100);
+        const xoj::util::Point<double> below{start.x, gtk_widget_get_allocated_height(widget) + 20.0};
+        mouse.handle(TestHarness::makeEvent(BUTTON_PRESS_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, start, 1, 1000));
+        mouse.handle(TestHarness::makeEvent(LEAVE_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, below, 0, 1010));
+        TestHarness::pumpForMs(700);
+        EXPECT_GT(gtk_adjustment_get_value(adj), 0.0);
+
+        mouse.handle(TestHarness::makeEvent(BUTTON_RELEASE_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, below, 1, 1700));
+        TestHarness::pumpForMs(50);
+        const double released = gtk_adjustment_get_value(adj);
+        TestHarness::pumpForMs(1200);
+        EXPECT_EQ(gtk_adjustment_get_value(adj), released);
+
+        // Stops the scrolling in any case, before the handler goes away
+        mouse.handle(TestHarness::makeEvent(ENTER_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, start, 0, 3000));
+        TestHarness::pumpForMs(700);
+    }
+};
+TEST_F(ScrollAtWindowEdgeTest, releasingOutsideTheWindowStopsScrolling) {}
