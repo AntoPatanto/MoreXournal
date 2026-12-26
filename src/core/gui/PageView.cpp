@@ -1239,8 +1239,13 @@ auto XojPageView::paintPage(cairo_t* cr, GdkRectangle* rect) -> bool {
     }  // Restore the state of cr and then release the mutex
        // restoring the state of cr ensures this->buffer.surface is not longer referenced as the source in cr.
 
-    if (this->search) {
-        this->search->refresh();  // Do not mark a text that has been changed or deleted
+    if (this->search && this->search->refresh()) {
+        std::optional<size_t> activeIndex;
+        const auto& results = this->search->getResults();
+        if (const auto* highlight = this->search->getHighlightRect(); highlight != nullptr) {
+            activeIndex = static_cast<size_t>(highlight - results.data()) + 1;
+        }
+        this->xournal->getControl()->getSearchBar()->onPageSearchRefreshed(this->page, results.size(), activeIndex);
     }
 
     /**

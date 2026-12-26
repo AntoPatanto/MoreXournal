@@ -280,6 +280,38 @@ TEST_F(AudioSearchCommands, searchFindsWhatWasWrittenLater) {
     closeSearch();
 }
 
+TEST_F(AudioSearchCommands, searchBarCountRefreshesWhenTextChanges) {
+    openSearch("hello");
+    EXPECT_EQ(searchResult(), "Text not found");
+
+    write(0, "hello");
+    pump(300);
+    EXPECT_EQ(searchResult(), "Text found once on this page");
+
+    Text* second = write(0, "hello again", 200);
+    pump(300);
+    EXPECT_EQ(searchResult(), "Text found 2 times on this page");
+
+    click("btSearchForward");
+    EXPECT_EQ(searchResult(), "Text found 2 times on page 1 (1 of 2)");
+
+    Layer* layer = doc()->getPage(0)->getSelectedLayer();
+    doc()->lock();
+    auto removedSecond = layer->removeElement(second);
+    doc()->unlock();
+    doc()->getPage(0)->fireElementChanged(removedSecond.e.get());
+    pump(300);
+    EXPECT_EQ(searchResult(), "Text found once on page 1");
+
+    doc()->lock();
+    auto removedFirst = layer->removeElement(layer->getElementsView().front());
+    doc()->unlock();
+    doc()->getPage(0)->fireElementChanged(removedFirst.e.get());
+    pump(300);
+    EXPECT_EQ(searchResult(), "Text not found");
+    closeSearch();
+}
+
 TEST_F(AudioSearchCommands, searchMarksFollowTheText) {
     auto markedPixels = [&] {
         pump(300);  // Rendered in the background
