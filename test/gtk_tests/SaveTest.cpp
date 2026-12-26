@@ -1072,6 +1072,82 @@ SAVE_TEST(doesNotAskAboutThePdfThatItReplacedItself) {
 }
 #endif
 
+#ifdef __linux__
+namespace {
+constexpr int CALLED_EXIT = 55;
+
+/// Runs the function in a copy of this process that has the crash handlers. Returns how it ended, as waitpid() does.
+int runWithCrashHandlers(const fs::path& output, const std::function<void()>& crash) {
+    const pid_t pid = fork();
+    if (pid == 0) {
+        const int fd = open(output.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        dup2(fd, STDERR_FILENO);
+        std::atexit([] { _exit(CALLED_EXIT); });  // The other functions would delete the files of this process
+        installCrashHandlers();
+        crash();
+        _exit(77);
+    }
+    int status = -1;
+    bool ended = false;
+    EXPECT_TRUE(App::pumpUntil([&] { return ended = ended || waitpid(pid, &status, WNOHANG) == pid; }));
+    return status;
+}
+
+__attribute__((noinline)) int overflowTheStack(volatile char* previous) {
+    volatile char buffer[4096];
+    buffer[0] = previous ? previous[0] : 'x';
+    return overflowTheStack(buffer) + buffer[0];
+}
+}  // namespace
+
+SAVE_TEST(crashesSaveTheDocument) {
+    const auto recovery = app.dir / "emergencysave-1-2.xopp";
+    const auto output = app.dir / "output.txt";
+    app.draw(10);
+    app.control->documentRecovered(recovery);
+
+    auto check = [&](const char* name, int signal, const std::function<void()>& crash) {
+        SCOPED_TRACE(name);
+        fs::remove(recovery);
+        const int status = runWithCrashHandlers(output, crash);
+        ASSERT_TRUE(WIFSIGNALED(status)) << status;
+        EXPECT_EQ(WTERMSIG(status), signal);
+        const auto log = read(output);
+        ASSERT_TRUE(fs::exists(recovery)) << log;
+        EXPECT_EQ(strokesIn(recovery), Xs{10});
+        EXPECT_NE(log.find("Successfully saved document to \"" + recovery.string() + "\""), std::string::npos) << log;
+        EXPECT_LT(log.find("Successfully saved"), log.find("Try to get a stacktrace")) << log;
+    };
+    check("SIGSEGV", SIGSEGV, [] { raise(SIGSEGV); });
+    check("SIGABRT", SIGABRT, [] { std::abort(); });
+    check("SIGABRT on a worker", SIGABRT, [] { std::thread([] { std::abort(); }).join(); });
+    check("SIGSEGV on a worker", SIGSEGV, [] { std::thread([] { raise(SIGSEGV); }).join(); });
+    check("Stack overflow", SIGSEGV, [] { overflowTheStack(nullptr); });
+
+    fs::remove(recovery);
+    for (int signal: {SIGTERM, SIGINT}) {
+        const int status = runWithCrashHandlers(output, [signal] { raise(signal); });
+        ASSERT_TRUE(WIFEXITED(status)) << status;
+        EXPECT_EQ(WEXITSTATUS(status), CALLED_EXIT);
+        EXPECT_EQ(strokesIn(recovery), Xs{10}) << read(output);
+        fs::remove(recovery);
+    }
+}
+
+SAVE_TEST(crashWhileSavingStillShowsWhereItHappened) {
+    app.draw(10);
+    app.control->documentRecovered(app.dir / "emergencysave-1-2.xopp");
+    const auto output = app.dir / "output.txt";
+    const int status = runWithCrashHandlers(output, [&] {
+        setEmergencyControl(reinterpret_cast<const Control*>(alignof(Control)));  // the save crashes because of it
+        std::abort();
+    });
+    ASSERT_TRUE(WIFSIGNALED(status)) << status;
+    EXPECT_NE(read(output).find("Try to get a stacktrace"), std::string::npos) << read(output);
+    EXPECT_EQ(WTERMSIG(status), SIGABRT) << read(output);
+}
+#endif
+
 #ifndef _WIN32
 namespace {
 /// Whether another window could offer this recovery file
