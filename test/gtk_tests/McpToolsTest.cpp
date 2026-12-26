@@ -7,6 +7,7 @@
  * @license GNU GPLv2 or later
  */
 
+#include <chrono>
 #include <cstdlib>
 #include <future>
 #include <memory>
@@ -22,6 +23,7 @@
 #include "control/Control.h"
 #include "control/ToolHandler.h"
 #include "control/jobs/XournalScheduler.h"
+#include "control/mcp/McpHttp.h"
 #include "control/mcp/McpServer.h"
 #include "control/mcp/McpToken.h"
 #include "control/mcp/McpTools.h"
@@ -31,11 +33,13 @@
 #include "control/tools/TextEditor.h"
 #include "dialog/GtkTest.h"
 #include "gui/GladeSearchpath.h"
+#include "gui/Layout.h"
 #include "gui/MainWindow.h"
 #include "gui/PageView.h"
 #include "gui/XournalView.h"
 #include "gui/dialog/McpSettingsPanel.h"
 #include "gui/inputdevices/PositionInputData.h"
+#include "gui/widgets/XournalWidget.h"
 #include "model/Document.h"
 #include "model/Layer.h"
 #include "model/Link.h"
@@ -78,8 +82,12 @@ struct App {
         pump(100);
     }
     ~App() {
-        xournal()->clearSelection();
-        control->getScheduler()->stop();
+        if (window) {
+            xournal()->clearSelection();
+        }
+        if (control) {
+            control->getScheduler()->stop();
+        }
         window.reset();
         control.reset();
     }
@@ -384,3 +392,76 @@ TEST(McpSettingsPanelTest, recognisesItsOwnAppImage) {
     EXPECT_FALSE(McpSettingsPanel::isOwnAppImage("", own.c_str(), exeDir));
     fs::remove_all(root);
 }
+
+namespace {
+
+void emitButtonOnXournal(XournalView* xournal, GdkEventType type, double layoutX, double layoutY, guint32 ts) {
+    GtkWidget* widget = xournal->getWidget();
+    GdkDisplay* display = gtk_widget_get_display(widget);
+    GdkDevice* device = gdk_seat_get_pointer(gdk_display_get_default_seat(display));
+    const double scrollX = gtk_adjustment_get_value(GTK_XOURNAL(widget)->hadjustment);
+    const double scrollY = gtk_adjustment_get_value(GTK_XOURNAL(widget)->vadjustment);
+
+    GdkEvent* ev = gdk_event_new(type);
+    ev->button.window = gtk_widget_get_window(widget);
+    if (ev->button.window) {
+        g_object_ref(ev->button.window);
+    }
+    ev->button.device = device;
+    gdk_event_set_source_device(ev, device);
+    ev->button.button = 1;
+    ev->button.time = ts;
+    ev->button.x = layoutX - scrollX;
+    ev->button.y = layoutY - scrollY;
+    ev->button.x_root = ev->button.x;
+    ev->button.y_root = ev->button.y;
+
+    gboolean handled = FALSE;
+    g_signal_emit_by_name(widget, "event", ev, &handled);
+    gdk_event_free(ev);
+}
+
+}  // namespace
+
+MCP_TEST(isUserWritingBlocksDuringStrokeAndClearsAfterMarginClick) {
+    app.control->selectTool(TOOL_PEN);
+    // Avoid stroke filter cancelling a quick click
+    app.control->getSettings()->setStrokeFilterEnabled(false);
+
+    XojPageView* pv = app.xournal()->getViewFor(0);
+    ASSERT_NE(pv, nullptr);
+    const auto pagePos = pv->getPixelPosition();
+    const double marginX = static_cast<double>(pagePos.x + pv->getDisplayWidth()) + 50.0;
+    const double marginY = static_cast<double>(pagePos.y) + 50.0;
+    ASSERT_EQ(app.xournal()->getLayout()->getPageViewAt(static_cast<int>(marginX), static_cast<int>(marginY)), nullptr);
+
+    // Click outside the page before any click on a page (lastHitEvent is empty)
+    emitButtonOnXournal(app.xournal(), GDK_BUTTON_PRESS, marginX, marginY, 100);
+    EXPECT_TRUE(app.xournal()->isUserWriting());
+    EXPECT_EQ(app.control->getToolHandler()->getToolType(), TOOL_HAND);
+
+    emitButtonOnXournal(app.xournal(), GDK_BUTTON_RELEASE, marginX, marginY, 150);
+    EXPECT_FALSE(app.xournal()->isUserWriting());
+    EXPECT_EQ(app.control->getToolHandler()->getToolType(), TOOL_PEN);
+    EXPECT_FALSE(app.call("add_page").isError);
+    EXPECT_FALSE(app.call("go_to_page", {{"page", 1}}).isError);
+
+    // During a stroke on the page, isUserWriting() blocks add_page and go_to_page
+    const double pageX = static_cast<double>(pagePos.x) + 50.0;
+    const double pageY = static_cast<double>(pagePos.y) + 50.0;
+    ASSERT_EQ(app.xournal()->getLayout()->getPageViewAt(static_cast<int>(pageX), static_cast<int>(pageY)), pv);
+
+    emitButtonOnXournal(app.xournal(), GDK_BUTTON_PRESS, pageX, pageY, 200);
+    EXPECT_TRUE(app.xournal()->isUserWriting());
+    for (const auto& [tool, args]:
+         std::vector<std::pair<const char*, json>>{{"add_page", {{"after", 0}}}, {"go_to_page", {{"page", 1}}}}) {
+        const auto res = app.call(tool, args);
+        EXPECT_TRUE(res.isError);
+        EXPECT_EQ(messageOf(res), WRITING_ERROR);
+    }
+
+    emitButtonOnXournal(app.xournal(), GDK_BUTTON_RELEASE, pageX + 20.0, pageY + 20.0, 250);
+    EXPECT_FALSE(app.xournal()->isUserWriting());
+    EXPECT_FALSE(app.call("go_to_page", {{"page", 1}}).isError);
+}
+

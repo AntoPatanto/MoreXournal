@@ -701,3 +701,76 @@ class PalmBlockedByPenTest: public GtkTest {
     }
 };
 TEST_F(PalmBlockedByPenTest, penDrawsAfterPalmSequenceIsBlocked) {}
+
+class FilteredTouchTapRestoresToolbarToolTest: public GtkTest {
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.secondDevice, nullptr);
+
+        Settings* settings = h.control.getSettings();
+        settings->setTouchDrawingEnabled(true);
+        settings->setStrokeFilterEnabled(true);
+        settings->setStrokeFilter(200, 5.0, 100);
+        settings->setTrySelectOnStrokeFiltered(true);
+        settings->setDoActionOnStrokeFiltered(true);
+
+        ButtonConfig* touchCfg = settings->getButtonConfig(Button::BUTTON_TOUCH);
+        *touchCfg = ButtonConfig(TOOL_HIGHLIGHTER, std::nullopt, TOOL_SIZE_NONE, DRAWING_TYPE_DONT_CHANGE,
+                                 ERASER_TYPE_DEFAULT);
+        touchCfg->device = "test-device";
+        h.control.getToolHandler()->loadButtonSettings();
+        h.control.selectTool(TOOL_PEN);
+
+        XojPageView* pv = h.pageView(0);
+        ASSERT_NE(pv, nullptr);
+        {
+            auto s = std::make_unique<Stroke>();
+            s->setToolType(StrokeTool::PEN);
+            s->setWidth(6.0);
+            s->setPointVector({{100.0, 100.0}, {160.0, 100.0}});
+            pv->getPage()->getSelectedLayer()->addElement(std::move(s));
+        }
+
+        TouchDrawingInputHandler touch(h.inputContext());
+        auto* seq1 = reinterpret_cast<GdkEventSequence*>(1);
+        const auto onStroke = h.pageToLayout(pv, 130.0, 100.0);
+
+        // Filtered tap on an existing stroke: selects it and restores toolbar tool (pen)
+        touch.handle(TestHarness::makeEvent(BUTTON_PRESS_EVENT, INPUT_DEVICE_TOUCHSCREEN, h.secondDevice, onStroke, 1,
+                                            1000, static_cast<GdkModifierType>(0), seq1));
+        EXPECT_EQ(h.control.getToolHandler()->getToolType(), TOOL_HIGHLIGHTER);
+        touch.handle(TestHarness::makeEvent(BUTTON_RELEASE_EVENT, INPUT_DEVICE_TOUCHSCREEN, h.secondDevice, onStroke, 1,
+                                            1020, static_cast<GdkModifierType>(0), seq1));
+
+        EXPECT_EQ(h.control.getToolHandler()->getToolType(), TOOL_PEN);
+        EXPECT_NE(h.window.getXournal()->getSelection(), nullptr);
+        EXPECT_FALSE(touch.isInputRunning());
+
+        // Filtered tap on empty page space: opens floating toolbox and restores toolbar tool (pen)
+        h.window.getXournal()->clearSelection();
+        auto* seq2 = reinterpret_cast<GdkEventSequence*>(2);
+        const auto emptyPos = h.pageToLayout(pv, 300.0, 300.0);
+        touch.handle(TestHarness::makeEvent(BUTTON_PRESS_EVENT, INPUT_DEVICE_TOUCHSCREEN, h.secondDevice, emptyPos, 1,
+                                            2000, static_cast<GdkModifierType>(0), seq2));
+        EXPECT_EQ(h.control.getToolHandler()->getToolType(), TOOL_HIGHLIGHTER);
+        touch.handle(TestHarness::makeEvent(BUTTON_RELEASE_EVENT, INPUT_DEVICE_TOUCHSCREEN, h.secondDevice, emptyPos, 1,
+                                            2020, static_cast<GdkModifierType>(0), seq2));
+
+        EXPECT_EQ(h.control.getToolHandler()->getToolType(), TOOL_PEN);
+        EXPECT_TRUE(gtk_widget_get_visible(h.window.get("floatingToolbox")));
+        EXPECT_FALSE(touch.isInputRunning());
+
+        // Multitouch cancellation while a touch tool is active also restores toolbar tool
+        auto* seq3 = reinterpret_cast<GdkEventSequence*>(3);
+        auto* seq4 = reinterpret_cast<GdkEventSequence*>(4);
+        touch.handle(TestHarness::makeEvent(BUTTON_PRESS_EVENT, INPUT_DEVICE_TOUCHSCREEN, h.secondDevice, emptyPos, 1,
+                                            3000, static_cast<GdkModifierType>(0), seq3));
+        EXPECT_EQ(h.control.getToolHandler()->getToolType(), TOOL_HIGHLIGHTER);
+        touch.handle(TestHarness::makeEvent(BUTTON_PRESS_EVENT, INPUT_DEVICE_TOUCHSCREEN, h.secondDevice,
+                                            h.pageToLayout(pv, 350.0, 300.0), 1, 3010, static_cast<GdkModifierType>(0),
+                                            seq4));
+        EXPECT_EQ(h.control.getToolHandler()->getToolType(), TOOL_PEN);
+        EXPECT_FALSE(touch.isInputRunning());
+    }
+};
+TEST_F(FilteredTouchTapRestoresToolbarToolTest, tapSelectionFloatingToolboxAndMultitouchRestoreTool) {}

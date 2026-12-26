@@ -487,6 +487,9 @@ auto PenInputHandler::actionEnd(InputEvent const& event) -> bool {
             pageUnderTap->onSequenceCancelEvent(pos.deviceId);
             pageUnderTap->onTapEvent(pos);
         }
+        if (toolHandler->pointActiveToolToToolbarTool()) {
+            toolHandler->fireToolChanged();
+        }
         this->sequenceStartPage = nullptr;
         this->inputRunning = false;
         this->lastActionEndTimeStamp = event.timestamp;
@@ -516,10 +519,7 @@ auto PenInputHandler::actionEnd(InputEvent const& event) -> bool {
          * Use the last active page if you can't find a page under the cursor position.
          * This is a workaround for input leaving the page while being active and then stopping outside.
          */
-        if (!currentPage) {
-            if (!this->lastHitEvent) {
-                return false;
-            }
+        if (!currentPage && this->lastHitEvent) {
             currentPage = getPageAtCurrentPosition(this->lastHitEvent);
         }
 

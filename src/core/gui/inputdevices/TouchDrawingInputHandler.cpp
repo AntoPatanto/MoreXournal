@@ -82,6 +82,9 @@ auto TouchDrawingInputHandler::handleImpl(InputEvent const& event) -> bool {
             this->deviceClassPressed = false;
             this->inputRunning = false;
             this->inputStartedOutsidePageArea = false;
+            if (toolHandler->pointActiveToolToToolbarTool()) {
+                toolHandler->fireToolChanged();
+            }
         }
 
         if (mustEnd) {
@@ -159,11 +162,9 @@ void TouchDrawingInputHandler::resetTouchState() {
     if (XojPageView* page = this->getValidSequenceStartPage()) {
         page->onSequenceCancelEvent(this->primaryDeviceId);
     }
-    if (this->inputStartedOutsidePageArea) {
-        if (ToolHandler* toolHandler = this->inputContext->getToolHandler();
-            toolHandler && toolHandler->pointActiveToolToToolbarTool()) {
-            toolHandler->fireToolChanged();
-        }
+    if (ToolHandler* toolHandler = this->inputContext->getToolHandler();
+        toolHandler && toolHandler->pointActiveToolToToolbarTool()) {
+        toolHandler->fireToolChanged();
     }
 
     this->sequenceStartPage = nullptr;
