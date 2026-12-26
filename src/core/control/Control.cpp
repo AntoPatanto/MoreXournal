@@ -198,6 +198,7 @@ Control::~Control() {
     this->clipboardHandler = nullptr;
     delete this->undoRedo;
     this->undoRedo = nullptr;
+    this->settings->setSaveErrorCallback(nullptr);
     delete this->settings;
     this->settings = nullptr;
     delete this->toolHandler;
@@ -277,6 +278,7 @@ auto Control::checkChangedDocument(Control* control) -> bool {
 }
 
 void Control::saveSettings() {
+    this->settings->transactionStart();
     this->toolHandler->saveState();
 
     gint width = 0;
@@ -301,10 +303,16 @@ void Control::saveSettings() {
     this->settings->setMainWndMaximized(this->win->isMaximized());
 
     this->sidebar->saveSize();
+    this->settings->transactionEnd();
 }
 
 void Control::initWindow(MainWindow* win, bool disableAudio) {
     this->win = win;
+    this->settings->setSaveErrorCallback([this](const std::string& msg) {
+        if (this->win) {
+            Util::execInUiThread([winPtr = getGtkWindow(), msg]() { XojMsgBox::showErrorToUser(winPtr, msg); });
+        }
+    });
 
 #ifdef ENABLE_AUDIO
     if (!(disableAudio || this->settings->isAudioDisabled())) {
@@ -1425,6 +1433,7 @@ void Control::showSettings() {
         int horizontalSpaceAmountRight;
         int horizontalSpaceAmountLeft;
         bool unlimitedScrolling;
+        int pairsOffset;
         StylusCursorType stylusCursorType;
         EraserVisibility eraserVisibility;
         bool highlightPosition;
@@ -1440,6 +1449,7 @@ void Control::showSettings() {
             settings->getAddHorizontalSpaceAmountRight(),
             settings->getAddHorizontalSpaceAmountLeft(),
             settings->getUnlimitedScrolling(),
+            settings->getPairsOffset(),
             settings->getStylusCursorType(),
             settings->getEraserVisibility(),
             settings->isHighlightPosition(),
@@ -1500,6 +1510,11 @@ void Control::showSettings() {
 
                     xournal->layoutPages();
                     win->getLayout()->scrollRelative(xChange, yChange);
+                }
+
+                if (settingsBeforeDialog.pairsOffset != settings->getPairsOffset()) {
+                    ctrl->setPairsOffset(settings->getPairsOffset());
+                    ctrl->getActionDatabase()->setActionState(Action::PAIRED_PAGES_OFFSET, settings->getPairsOffset());
                 }
 
                 if (settingsBeforeDialog.stylusCursorType != settings->getStylusCursorType() ||
@@ -2447,7 +2462,7 @@ void Control::quit(bool allowCancel) {
 #endif
             this->closeDocument();
             this->scheduler->stop();
-            settings->save();
+            settings->flushPendingSave();
             g_application_quit(G_APPLICATION(gtkApp));
         }
     };
@@ -3074,12 +3089,14 @@ void Control::recordUsedColor(const Element& e) {
 }
 
 auto Control::loadPaletteFromSettings() -> void {
-    const auto palettePath = this->settings->getColorPaletteSetting();
-    if (palettePath.empty()) {
+    const auto storedPath = this->settings->getColorPaletteSetting();
+    if (storedPath.empty()) {
         this->palette->load_default();
         return;
     }
 
+    const auto palettePath = Settings::resolvePalettePath(storedPath, Util::getBuiltInPaletteDirectoryPath(),
+                                                          Util::getCustomPaletteDirectoryPath());
     auto newPalette = std::make_unique<Palette>(palettePath);
     this->palette = std::move(newPalette);
 

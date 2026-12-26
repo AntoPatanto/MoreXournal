@@ -11,9 +11,13 @@
 
 #pragma once
 
+#include <memory>
+
+#include <gio/gio.h>  // for GCancellable, GSubprocess
 #include <gtk/gtk.h>  // for GtkToggleButton, GtkFileChooser, GtkWidget
 
 #include "gui/Builder.h"
+#include "util/raii/GObjectSPtr.h"
 
 #include "filesystem.h"
 
@@ -23,6 +27,7 @@ class LatexSettings;
 class LatexSettingsPanel {
 public:
     explicit LatexSettingsPanel(GladeSearchpath*);
+    ~LatexSettingsPanel();
     LatexSettingsPanel(const LatexSettingsPanel&) = delete;
     LatexSettingsPanel& operator=(const LatexSettingsPanel&) = delete;
     LatexSettingsPanel(const LatexSettingsPanel&&) = delete;
@@ -33,9 +38,14 @@ public:
 
     inline GtkWidget* getPanel() const { return panel; }
     GtkWidget* getRowWidget(const char* id);
+    bool isTesting() const { return activeTest != nullptr; }
 
 private:
+    struct TestRunState;
+
     void checkDeps();
+    void cancelPendingTest();
+    static void onCheckDepsFinished(GObject* sourceObj, GAsyncResult* res, gpointer userData);
 
     /**
      * @brief Update whether options accept input ("grayed-out" or not)
@@ -54,4 +64,8 @@ private:
 
     GtkButton* templateFileButton;
     fs::path latexTemplateFile;
+
+    std::shared_ptr<TestRunState> activeTest;
+    xoj::util::GObjectSPtr<GCancellable> testCancellable;
+    xoj::util::GObjectSPtr<GSubprocess> testProcess;
 };
