@@ -1005,3 +1005,27 @@ SELECTION_TEST(aMoveToTheSamePlaceOnAnotherPageCanBeUndone, 2) {
     app.deselect();
     EXPECT_EQ(app.elements(1), Elements{s});
 }
+
+SELECTION_TEST(redoOfACopyRestoresTheOrder, 1) {
+    const Stroke* a = app.addRect(0, 100, 100);
+    const Stroke* b = app.addRect(0, 110, 110);
+    const Stroke* c = app.addRect(0, 120, 120);
+    InsertionOrderRef elts{InsertionPositionRef{a, 0}, InsertionPositionRef{b, 1}};
+    app.xournal()->setSelection(SelectionFactory::createFromElementsOnActiveLayer(app.control.get(), app.page(0),
+                                                                                  app.xournal()->getViewFor(0), elts)
+                                        .release());
+    app.sel()->copySelection();  // what a press with Ctrl does
+    app.drag(CURSOR_SELECTION_MOVE, {105, 105}, {110, 110});
+    app.deselect();
+    const auto copied = app.elements(0);
+    ASSERT_EQ(copied.size(), 5U);
+
+    for (int i = 0; i < 2; i++) {
+        app.undo();
+        app.undo();
+        EXPECT_EQ(app.elements(0), (Elements{a, b, c}));
+        app.redo();
+        app.redo();
+        EXPECT_EQ(app.elements(0), copied);
+    }
+}
