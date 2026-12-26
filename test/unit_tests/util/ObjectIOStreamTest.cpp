@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -590,7 +591,6 @@ TEST(UtilObjectIOStream, testReadDataRejectsOverflowAndTruncation) {
 }
 
 TEST(UtilObjectIOStream, testReadManyStrokesIsLinear) {
-    constexpr size_t strokeCount = 4000;
     constexpr size_t pointsPerStroke = 60;
 
     Stroke sample;
@@ -599,24 +599,33 @@ TEST(UtilObjectIOStream, testReadManyStrokesIsLinear) {
         sample.addPoint(Point(static_cast<double>(i), static_cast<double>(i) * 0.5));
     }
 
-    ObjectOutputStream outStream(new BinObjectEncoding);
-    for (size_t i = 0; i < strokeCount; ++i) {
-        sample.serialize(outStream);
-    }
-    auto gstr = outStream.stealData();
-    std::string payload(gstr->str, gstr->len);
-    g_string_free(gstr, true);
+    /// The fastest of a few runs, so that a busy machine does not matter
+    auto measure = [&](size_t strokeCount) {
+        ObjectOutputStream outStream(new BinObjectEncoding);
+        for (size_t i = 0; i < strokeCount; ++i) {
+            sample.serialize(outStream);
+        }
+        auto gstr = outStream.stealData();
+        const std::string payload(gstr->str, gstr->len);
+        g_string_free(gstr, true);
 
-    ObjectInputStream stream;
-    ASSERT_TRUE(stream.read(payload.data(), payload.size()));
+        auto fastest = std::chrono::steady_clock::duration::max();
+        for (int run = 0; run < 5; ++run) {
+            ObjectInputStream stream;
+            EXPECT_TRUE(stream.read(payload.data(), payload.size()));
+            const auto start = std::chrono::steady_clock::now();
+            for (size_t i = 0; i < strokeCount; ++i) {
+                Stroke decoded;
+                decoded.readSerialized(stream);
+                EXPECT_EQ(decoded.getPointCount(), pointsPerStroke);
+            }
+            fastest = std::min(fastest, std::chrono::steady_clock::now() - start);
+        }
+        return std::chrono::duration<double, std::milli>(fastest).count();
+    };
 
-    const auto start = std::chrono::steady_clock::now();
-    for (size_t i = 0; i < strokeCount; ++i) {
-        Stroke decoded;
-        decoded.readSerialized(stream);
-        ASSERT_EQ(decoded.getPointCount(), pointsPerStroke);
-    }
-    const auto elapsedMs =
-            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-    EXPECT_LT(elapsedMs, 5000);
+    // 8 times the strokes take about 8 times as long, or 64 times if each one copies the whole data
+    const double few = measure(500);
+    const double many = measure(4000);
+    EXPECT_LT(many, 24 * few) << few << " ms and " << many << " ms";
 }

@@ -451,3 +451,40 @@ SAVE_TEST(elementsMovedByTheVerticalSpaceToolAreSaved) {
     app.view()->onButtonReleaseEvent(app.position(200, 80));
     EXPECT_EQ(app.layer()->getElementsView().size(), 1U);
 }
+
+SAVE_TEST(failedOpenAtStartupLeavesAnEmptyDocument) {
+    const auto broken = app.dir / "broken.xopp";
+    std::ofstream(broken, std::ios::binary) << "this is not a journal";
+    {
+        // At startup there is no document yet
+        std::lock_guard lock(*app.doc());
+        *app.doc() = Document(app.control.get());
+    }
+    ASSERT_EQ(app.doc()->getPageCount(), 0U);
+
+    std::optional<bool> result;
+    app.control->openFileWithoutSavingTheCurrentDocument(broken, false, -1, [&](bool ok) { result = ok; });
+    App::respond(GTK_RESPONSE_OK);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_FALSE(*result);
+    ASSERT_EQ(app.doc()->getPageCount(), 1U);
+    app.control->insertNewPage(1);  // crashed without a page
+    EXPECT_EQ(app.doc()->getPageCount(), 2U);
+}
+
+SAVE_TEST(opensAtTheRequestedPageOfANewFile) {
+    const auto path = app.dir / "pages.xopp";
+    {
+        Document doc(app.control.get());
+        for (int i = 0; i < 5; ++i) {
+            doc.addPage(std::make_shared<XojPage>(595, 842));
+        }
+        SaveHandler saver;
+        saver.prepareSave(&doc, path);
+        saver.saveTo(path);
+        ASSERT_EQ(saver.getErrorMessage(), "");
+    }
+    app.control->openFileWithoutSavingTheCurrentDocument(path, false, 3, [](bool ok) { EXPECT_TRUE(ok); });
+    EXPECT_TRUE(App::pumpUntil([&] { return app.control->getCurrentPageNo() == 3; }))
+            << "on page " << app.control->getCurrentPageNo();
+}

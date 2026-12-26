@@ -42,8 +42,6 @@ public:
 
     virtual void writeOut(OutputStream* out) { writeOut(out, nullptr); }
 
-    virtual bool hasValidUtf8() const;
-
     void addChild(XmlNode* node);
     /// Adds the node in front of the child that has this index
     void insertChild(size_t index, XmlNode* node);

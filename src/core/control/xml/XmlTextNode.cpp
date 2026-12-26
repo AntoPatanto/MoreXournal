@@ -2,8 +2,6 @@
 
 #include <utility>  // for move
 
-#include <glib.h>
-
 #include "util/OutputStream.h"         // for OutputStream
 #include "util/StringUtils.h"          // for StaticStringView, replaceAllChars, replace_pair
 
@@ -20,7 +18,7 @@ void XmlTextNode::writeOut(OutputStream* out) {
 
     out->write(">");
 
-    std::string tmp(this->text);
+    std::string tmp = StringUtils::makeValidXml(this->text);
     StringUtils::replaceAllChars(tmp,
                                  {replace_pair('&', "&amp;"), replace_pair('<', "&lt;"), replace_pair('>', "&gt;")});
     out->write(tmp);
@@ -28,9 +26,4 @@ void XmlTextNode::writeOut(OutputStream* out) {
     out->write("</");
     out->write(tag);
     out->write(">\n");
-}
-
-bool XmlTextNode::hasValidUtf8() const {
-    return g_utf8_validate(this->text.data(), static_cast<gssize>(this->text.size()), nullptr) != FALSE &&
-           XmlNode::hasValidUtf8();
 }

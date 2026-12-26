@@ -21,16 +21,19 @@
 #include "control/xojfile/LoadHandler.h"
 #include "control/xojfile/SaveHandler.h"
 #include "control/xojfile/XojExportHandler.h"
+#include "model/BackgroundImage.h"
 #include "model/Document.h"
 #include "model/DocumentHandler.h"
 #include "model/Image.h"
 #include "model/Layer.h"
+#include "model/PageType.h"
 #include "model/Stroke.h"
 #include "model/XojPage.h"
 #include "util/Matrix.h"
 #include "util/OutputStream.h"
 #include "util/PathUtil.h"
 
+#include "config-test.h"
 #include "filesystem.h"
 
 namespace {
@@ -128,6 +131,86 @@ TEST_F(SaveHandlerTest, attachedPdfIsNotRewrittenBySavingAgain) {
     fs::remove(pdf);
     EXPECT_EQ(save(doc, target), "");
     EXPECT_TRUE(fs::exists(pdf));
+}
+
+TEST_F(SaveHandlerTest, unreadablePdfFollowsTheDocument) {
+    const auto original = dir / "notes.xopp";
+    Document doc(&documentHandler);
+    ASSERT_TRUE(doc.readPdf(makePdf("one.pdf", 1), true, true));
+    EXPECT_EQ(save(doc, original), "");
+    // Half synchronized
+    const auto pdf = SaveHandler::getAttachedPdfPath(original);
+    std::ofstream(pdf, std::ios::binary | std::ios::trunc) << "%PDF-1.4 and no more";
+    fs::permissions(pdf, fs::perms::owner_read, fs::perm_options::replace);
+
+    std::vector<std::string> errors;
+    auto loaded = LoadHandler(&errors).loadDocument(original);
+    ASSERT_FALSE(loaded->getPdfDocument().isLoaded());
+    const auto copy = dir / "copy.xopp";
+    EXPECT_EQ(save(*loaded, copy), "");
+    EXPECT_EQ(read(SaveHandler::getAttachedPdfPath(copy)), "%PDF-1.4 and no more");
+    EXPECT_EQ(read(pdf), "%PDF-1.4 and no more");
+    EXPECT_EQ(save(*loaded, copy), "");
+
+    // If the file is gone, the notes can still be saved
+    fs::permissions(pdf, fs::perms::owner_write, fs::perm_options::add);
+    fs::remove(pdf);
+    EXPECT_EQ(save(*loaded, dir / "third.xopp"), "");
+    EXPECT_FALSE(fs::exists(SaveHandler::getAttachedPdfPath(dir / "third.xopp")));
+}
+
+TEST_F(SaveHandlerTest, pagesShareBackgroundImages) {
+    const fs::path png = GET_TESTFILE(u8"load/pages.xopp.bg_1.png");
+    const auto linked = dir / "linked.png";
+    fs::copy_file(png, linked);
+    auto load = [](const fs::path& path, bool attach) {
+        BackgroundImage img;
+        img.loadFile(path, nullptr);
+        img.setAttach(attach);
+        return img;
+    };
+    const auto a = load(png, true);
+    const auto b = load(png, true);
+    const auto c = load(linked, false);
+    Document doc(&documentHandler);
+    for (const auto& img: {a, b, a, c, c, b}) {
+        auto page = std::make_shared<XojPage>(100, 100);
+        page->setBackgroundImage(img);
+        page->setBackgroundType(PageType(PageTypeFormat::Image));
+        doc.addPage(page);
+    }
+
+    auto check = [&](Document& d, const fs::path& path) {
+        SCOPED_TRACE(path);
+        auto image = [&](size_t page) -> const BackgroundImage& { return d.getPage(page)->getBackgroundImage(); };
+        EXPECT_EQ(image(0), image(2));
+        EXPECT_EQ(image(1), image(5));
+        EXPECT_NE(image(0), image(1));
+        EXPECT_TRUE(fs::exists(fs::path(path) += ".bg_1.png"));
+        EXPECT_TRUE(fs::exists(fs::path(path) += ".bg_2.png"));
+        EXPECT_FALSE(fs::exists(fs::path(path) += ".bg_3.png"));
+        for (size_t page: {3U, 4U}) {
+            EXPECT_TRUE(image(page).getPixbuf());
+            EXPECT_FALSE(image(page).isAttached());
+            EXPECT_TRUE(fs::equivalent(image(page).getFilepath(), linked));
+        }
+    };
+    const auto first = dir / "first.xopp";
+    const auto second = dir / "second.xopp";
+    for (const auto& path: {first, first, second}) {
+        EXPECT_EQ(save(doc, path), "");
+        EXPECT_EQ(doc.getPage(0)->getBackgroundImage().getFilepath(), "bg_1.png");
+        EXPECT_EQ(doc.getPage(5)->getBackgroundImage().getFilepath(), "bg_2.png");
+        std::vector<std::string> errors;
+        auto loaded = LoadHandler(&errors).loadDocument(path);
+        EXPECT_TRUE(errors.empty());
+        ASSERT_EQ(loaded->getPageCount(), 6U);
+        check(*loaded, path);
+
+        const auto again = dir / "again.xopp";
+        EXPECT_EQ(save(*loaded, again), "");
+        check(*LoadHandler{}.loadDocument(again), again);
+    }
 }
 
 TEST_F(SaveHandlerTest, removesTemporaryCopiesWithTheirAttachments) {

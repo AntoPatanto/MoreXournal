@@ -199,7 +199,9 @@ void LoadHandler::setBgSolid(const PageType& bg, Color color) {
 void LoadHandler::setBgPixmap(bool attach, const fs::path& filename) {
     BackgroundImage img;
 
-    if (this->isGzFile || !attach) {
+    if (auto it = this->attachedBackgrounds.find(filename); attach && it != this->attachedBackgrounds.end()) {
+        img = it->second;
+    } else if (this->isGzFile || !attach) {
         const fs::path fileToLoad = getAbsoluteFilepath(filename, attach);
 
         xoj::util::GErrorGuard error{};
@@ -235,6 +237,9 @@ void LoadHandler::setBgPixmap(bool attach, const fs::path& filename) {
         }
     }
     img.setAttach(attach);
+    if (attach && img.getPixbuf()) {
+        this->attachedBackgrounds.emplace(filename, img);
+    }
     this->page->setBackgroundImage(img);
     this->page->setBackgroundType(PageType{PageTypeFormat::Image});
 }

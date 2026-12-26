@@ -35,7 +35,6 @@ class AudioContent;
 class Document;
 class Image;
 class Layer;
-class OutputStream;
 class Stroke;
 
 /// Elements of a layer that are not in the layer at the moment, because they are selected
@@ -62,12 +61,6 @@ public:
      * instance. If anything goes wrong, the old files stay as they are and getErrorMessage() is not empty.
      */
     void saveTo(const fs::path& filepath, ProgressListener* listener = nullptr);
-    /**
-     * Writes the XML to the given stream. Does not access the Document instance with the following exception:
-     * attached background files are written to disk. This is safe as long as we do not modify the background images
-     * anywhere
-     */
-    void saveTo(OutputStream* out, const fs::path& filepath, ProgressListener* listener = nullptr);
     /// Update document information. Requires write access to the Document.
     void updateDocumentInfo(Document* doc);
 
@@ -110,6 +103,8 @@ private:
 
     /// The attached background PDF, unless its file is already in place
     std::optional<XojPdfDocument> attachedPdf;
+    /// The attached background PDF if it could not be loaded: its file is copied as it is
+    fs::path unloadedPdfPath;
     fs::path writtenPdfPath;
     std::optional<xoj::util::FileStamp> savedStamp;
 
@@ -126,5 +121,6 @@ protected:
         int newId;
     };
     std::vector<ImageInfo> backgroundImages{};
-    std::unordered_map<const GdkPixbuf*, int> savedBackgroundImageIds{};
+    /// The names of the attached images, for the pages that share one
+    std::unordered_map<const GdkPixbuf*, std::string> attachedImageNames{};
 };

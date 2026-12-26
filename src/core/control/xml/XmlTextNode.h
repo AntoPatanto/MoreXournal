@@ -27,7 +27,6 @@ public:
     void setText(std::string text);
 
     void writeOut(OutputStream* out) override;
-    bool hasValidUtf8() const override;
 
 private:
     std::string text;

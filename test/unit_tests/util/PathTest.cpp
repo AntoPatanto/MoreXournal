@@ -303,6 +303,14 @@ TEST(UtilPath, normalizeAssetPathThroughSymlinkedBase) {
     EXPECT_TRUE(fs::equivalent(docsLink / "uni" / relPath, pdfPath));
     EXPECT_TRUE(fs::equivalent(uniDir / relPath, pdfPath));
 
+    // A PDF that is a symlink itself is stored by its own name, not by the one of its target
+    const fs::path pdfLink = realDocs / "uni" / "current.pdf";
+    fs::create_symlink(pdfPath, pdfLink);
+    for (const auto& asset: {pdfLink, docsLink / "uni" / "current.pdf"}) {
+        EXPECT_EQ(Util::normalizeAssetPath(asset, docsLink / "uni", Util::PathStorageMode::AS_RELATIVE_PATH),
+                  u8"current.pdf");
+    }
+
     fs::remove_all(root, ec);
 }
 #endif

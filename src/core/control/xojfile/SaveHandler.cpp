@@ -3,6 +3,7 @@
 #include <cinttypes>   // for PRIx32
 #include <cstdint>     // for uint32_t
 #include <cstdio>      // for sprintf, size_t
+#include <fstream>     // for ifstream
 #include <system_error>  // for error_code
 
 #include <cairo.h>                  // for cairo_surface_t
@@ -36,6 +37,7 @@
 #include "model/Text.h"                        // for Text
 #include "model/XojPage.h"                     // for XojPage
 #include "plugin/LayerElementsWithSelection.h"  // for layerElementsWithSelection
+#include "util/Assert.h"                        // for xoj_assert
 #include "util/OutputStream.h"                 // for GzOutputStream, Output...
 #include "util/PathUtil.h"                     // for normalizeAssetPath, toGFilename
 #include "util/PlaceholderString.h"            // for PlaceholderString
@@ -64,11 +66,12 @@ void SaveHandler::prepareSave(const Document* doc, const fs::path& target, const
         // cleanup old data
         backgroundImages.clear();
     }
-    savedBackgroundImageIds.clear();
+    attachedImageNames.clear();
 
     this->firstPdfPageVisited = false;
     this->attachBgId = 1;
     this->attachedPdf.reset();
+    this->unloadedPdfPath.clear();
     this->previewNode = nullptr;
 
     root.reset(new XmlNode(TAG_NAMES[TagType::XOURNAL]));
@@ -360,8 +363,13 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
             if (doc->isAttachPdf()) {
                 background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ATTACH]);
                 background->setAttrib(xoj::xml_attrs::FILENAME_STR, ATTACHED_PDF_NAME);
-                if (doc->getPdfDocument().isLoaded() && !doc->hasPdfCopyAt(getAttachedPdfPath(target))) {
-                    this->attachedPdf = doc->getPdfDocument();
+                if (!doc->hasPdfCopyAt(getAttachedPdfPath(target))) {
+                    if (doc->getPdfDocument().isLoaded()) {
+                        this->attachedPdf = doc->getPdfDocument();
+                    } else if (auto path = doc->getPdfFilepath(); path.is_absolute()) {
+                        // A relative path is the name of an attachment within a zip file
+                        this->unloadedPdfPath = std::move(path);
+                    }
                 }
             } else {
                 // "absolute" just means path. For backward compatibility, it is hard to change the word
@@ -377,26 +385,19 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
 
         const auto& bgImg = p->getBackgroundImage();
         const GdkPixbuf* pixbuf = bgImg.getPixbuf();
-        int cloneId = bgImg.getCloneId();
-        if (cloneId == -1 && pixbuf) {
-            if (auto it = savedBackgroundImageIds.find(pixbuf); it != savedBackgroundImageIds.end()) {
-                cloneId = it->second;
+        if (bgImg.isAttached() && pixbuf) {
+            // Pages with the same image repeat the file name. Don't use Domain::CLONE: MoreXournal up to 0.2.1 and many
+            // versions of Xournal++ show such pages without background.
+            auto [it, isNew] = attachedImageNames.try_emplace(pixbuf);
+            if (isNew) {
+                it->second = xoj::util::OwnedCString::assumeOwnership(
+                                     g_strdup_printf(ATTACHED_IMAGE_NAME, this->attachBgId++))
+                                     .get();
+                // Store the changed info to update the document in updateDocumentInfo()
+                backgroundImages.emplace_back(ImageInfo{bgImg, fs::path(it->second), id});
             }
-        }
-        if (cloneId != -1) {
-            background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::CLONE]);
-            char* filename = g_strdup_printf("%i", cloneId);
-            background->setAttrib(xoj::xml_attrs::FILENAME_STR, filename);
-            g_free(filename);
-        } else if (bgImg.isAttached() && pixbuf) {
-            char* filename = g_strdup_printf(ATTACHED_IMAGE_NAME, this->attachBgId++);
             background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ATTACH]);
-            background->setAttrib(xoj::xml_attrs::FILENAME_STR, filename);
-
-            // Store the changed info to update the document in updateDocumentInfo()
-            savedBackgroundImageIds.emplace(pixbuf, id);
-            backgroundImages.emplace_back(ImageInfo{bgImg, fs::path(filename), id});
-            g_free(filename);
+            background->setAttrib(xoj::xml_attrs::FILENAME_STR, it->second);
         } else {
             // "absolute" just means path. For backward compatibility, it is hard to change the word
             background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ABSOLUTE]);
@@ -405,9 +406,6 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
             background->setAttrib(xoj::xml_attrs::FILENAME_STR, normalizedPath.c_str());
 
             // Store the changed info to update the document in updateDocumentInfo()
-            if (pixbuf) {
-                savedBackgroundImageIds.emplace(pixbuf, id);
-            }
             backgroundImages.emplace_back(ImageInfo{bgImg, std::nullopt, id});
         }
     } else {
@@ -477,10 +475,7 @@ static std::string getWriteErrorMessage(const fs::path& path, const fs::filesyst
 }
 
 void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
-    if (!root || !root->hasValidUtf8()) {
-        addErrorMessage(_("Could not write document: invalid UTF-8 text."));
-        return;
-    }
+    xoj_assert(root);
 
     try {
         xoj::util::AtomicFile file(filepath);
@@ -517,35 +512,18 @@ void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
     }
 }
 
-void SaveHandler::saveTo(OutputStream* out, const fs::path& filepath, ProgressListener* listener) {
-    if (!root || !root->hasValidUtf8()) {
-        if (!this->errorMessage.empty()) {
-            this->errorMessage += "\n";
-        }
-        this->errorMessage += _("Could not write document: invalid UTF-8 text.");
-        return;
-    }
-
-    out->write("<?xml version=\"1.0\" standalone=\"no\"?>\n");
-    root->writeOut(out, listener);
-
-    try {
-        std::list<xoj::util::AtomicFile> attachments;
-        writeAttachments(filepath, attachments);
-        if (this->errorMessage.empty()) {
-            for (auto& attachment: attachments) {
-                attachment.commit();
-            }
-        }
-    } catch (const fs::filesystem_error& e) {
-        addErrorMessage(getWriteErrorMessage(filepath, e));
-    }
-}
-
 void SaveHandler::writeAttachments(const fs::path& document, std::list<xoj::util::AtomicFile>& files) {
     if (this->attachedPdf) {
         this->writtenPdfPath = getAttachedPdfPath(document);
         writeAttachedPdf(files.emplace_back(this->writtenPdfPath).getTempPath());
+    } else if (std::error_code ec; fs::is_regular_file(this->unloadedPdfPath, ec) &&
+                                   std::ifstream(this->unloadedPdfPath, std::ios::binary)) {
+        // If it cannot be read there is nothing to copy, and that must not keep the user from saving the notes
+        this->writtenPdfPath = getAttachedPdfPath(document);
+        const auto& tempPath = files.emplace_back(this->writtenPdfPath).getTempPath();
+        fs::copy_file(this->unloadedPdfPath, tempPath, fs::copy_options::overwrite_existing);
+        // Also copies the permissions, but the new file has to be flushed
+        fs::permissions(tempPath, fs::perms::owner_write, fs::perm_options::add);
     }
 
     for (const auto& info: backgroundImages) {

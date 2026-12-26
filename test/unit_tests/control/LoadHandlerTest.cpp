@@ -10,6 +10,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -43,6 +44,7 @@
 #include "model/TextAlignment.h"
 #include "model/XojPage.h"
 #include "util/Color.h"
+#include "util/GzInputStream.h"
 #include "util/OutputStream.h"
 #include "util/PathUtil.h"
 #include "util/StringUtils.h"
@@ -654,22 +656,25 @@ TEST(ControlLoadHandler, testStrokes) {
 }
 
 namespace {
-/// Collects what a SaveHandler writes
-class StringOutputStream: public OutputStream {
-public:
-    void write(const char* data, size_t len) override { str.append(data, len); }
-    void close() override {}
+std::string readGzXml(const fs::path& path) {
+    xoj::util::GzInputStream in(path);
     std::string str;
-};
+    std::array<char, 4096> buffer{};
+    for (int len = 0; (len = in.read(buffer.data(), buffer.size())) > 0;) {
+        str.append(buffer.data(), static_cast<size_t>(len));
+    }
+    return str;
+}
 
 template <class Handler>
 std::string saveToString(const Document& doc) {
     Handler handler;
-    const fs::path target = fs::temp_directory_path() / "xournalpp-test-units-unused.xopp";
+    const fs::path target = makeUniqueTempPath(Util::getTmpDirSubfolder(), ".xopp");
+    DeleteFileUponReturn safeguard{target};
     handler.prepareSave(&doc, target);
-    StringOutputStream out;
-    handler.saveTo(&out, target);
-    return out.str;
+    handler.saveTo(target);
+    EXPECT_EQ(handler.getErrorMessage(), "");
+    return readGzXml(target);
 }
 
 const Stroke* strokeAt(const Layer* layer, size_t index) {
@@ -1336,7 +1341,7 @@ TEST(ControlLoadHandler, testClonedBackgroundImagesLoadAndDeduplicateOnSave) {
     EXPECT_EQ(doc->getPage(0)->getBackgroundImage().getPixbuf(), doc->getPage(1)->getBackgroundImage().getPixbuf());
     EXPECT_EQ(doc->getPage(0)->getBackgroundImage().getPixbuf(), doc->getPage(2)->getBackgroundImage().getPixbuf());
 
-    // Saving must emit only one bg_1.png and clone references for pages 1 and 2 (FILES-23).
+    // Saving must emit only one bg_1.png (FILES-23). All pages name it, because many versions cannot read clones.
     const fs::path outXopp = srcDir / "resaved.xopp";
     SaveHandler saver;
     saver.prepareSave(doc.get(), outXopp);
@@ -1346,6 +1351,14 @@ TEST(ControlLoadHandler, testClonedBackgroundImagesLoadAndDeduplicateOnSave) {
     EXPECT_TRUE(fs::exists(srcDir / "resaved.xopp.bg_1.png"));
     EXPECT_FALSE(fs::exists(srcDir / "resaved.xopp.bg_2.png"));
     EXPECT_FALSE(fs::exists(srcDir / "resaved.xopp.bg_3.png"));
+    const std::string savedXml = readGzXml(outXopp);
+    EXPECT_EQ(savedXml.find("domain=\"clone\""), std::string::npos);
+    size_t references = 0;
+    for (size_t pos = 0; (pos = savedXml.find("domain=\"attach\" filename=\"bg_1.png\"", pos)) != std::string::npos;
+         ++pos) {
+        ++references;
+    }
+    EXPECT_EQ(references, 3U);
 
     std::vector<std::string> reloadErrors;
     auto reloaded = LoadHandler(&reloadErrors).loadDocument(outXopp);
@@ -1429,32 +1442,55 @@ TEST(ControlLoadHandler, testLegacyRelativePdfThroughSymlinkLoads) {
 }
 #endif
 
-TEST(ControlLoadHandler, testSaveRejectsInvalidUtf8WithoutTouchingExistingFile) {
-    const fs::path tmp = makeUniqueTempPath(Util::getTmpDirSubfolder(), "_utf8_guard.xopp");
+TEST(ControlLoadHandler, testTextThatXmlForbidsDoesNotStopSaving) {
+    const fs::path tmp = makeUniqueTempPath(Util::getTmpDirSubfolder(), "_utf8.xopp");
     DeleteFileUponReturn safeguard{tmp};
-
-    const std::string sentinel = "existing-good-note-contents";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << sentinel;
-    }
 
     DocumentHandler handler;
     Document doc(&handler);
     auto page = std::make_shared<XojPage>(595, 842);
-    auto text = std::make_unique<Text>();
-    text->setText("bad\xff\xfeutf8");
-    page->getSelectedLayer()->addElement(std::move(text));
+    const std::vector<std::string> contents = {"perch\xe9 no",
+                                               std::string("nu\0ll", 5),
+                                               "a\x01\x0b\x1f"
+                                               "b\tc\nd",
+                                               "non\xEF\xBF\xBE\xEF\xBF\xBF"
+                                               "character",
+                                               "\x02",
+                                               "perché 测试 & <b>"};
+    for (const auto& content: contents) {
+        auto text = std::make_unique<Text>();
+        text->setText(content);
+        page->getSelectedLayer()->addElement(std::move(text));
+    }
+    page->getSelectedLayer()->setName("layer \xe9\x01");
+    page->setBackgroundName("background \xe9\x01");
     doc.addPage(page);
 
     SaveHandler saver;
     saver.prepareSave(&doc, tmp);
     saver.saveTo(tmp);
-    EXPECT_FALSE(saver.getErrorMessage().empty());
+    EXPECT_EQ(saver.getErrorMessage(), "");
 
-    std::ifstream in(tmp, std::ios::binary);
-    const std::string after((std::istreambuf_iterator<char>(in)), {});
-    EXPECT_EQ(after, sentinel);
+    std::vector<std::string> errors;
+    auto loaded = LoadHandler(&errors).loadDocument(tmp);
+    ASSERT_TRUE(loaded);
+    EXPECT_EQ(errors, std::vector<std::string>{});
+    ConstPageRef loadedPage = loaded->getPage(0);
+    EXPECT_EQ(loadedPage->getBackgroundName(), "background \uFFFD");
+    const Layer* layer = loadedPage->getLayersView().front();
+    EXPECT_EQ(layer->getName(), "layer \uFFFD");
+    std::vector<std::string> texts;
+    for (const Element* e: layer->getElementsView()) {
+        texts.push_back(dynamic_cast<const Text&>(*e).getText());
+    }
+    EXPECT_EQ(texts, (std::vector<std::string>{"perch\uFFFD no", "nu\uFFFDll", "ab\tc\nd", "noncharacter", "",
+                                               "perché 测试 & <b>"}));
+
+    // The empty text that is left must not harm either
+    saver.prepareSave(loaded.get(), tmp);
+    saver.saveTo(tmp);
+    EXPECT_EQ(saver.getErrorMessage(), "");
+    EXPECT_TRUE(LoadHandler{}.loadDocument(tmp));
 }
 
 #if defined(__linux__)
