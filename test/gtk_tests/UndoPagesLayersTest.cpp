@@ -469,6 +469,7 @@ TEST_F(UndoPagesLayers, renamingTheBackgroundAndALayer) {
     EXPECT_EQ(page()->getBackgroundName(), "Paper");
     fire(Action::UNDO);
     EXPECT_EQ(page()->getBackgroundName(), background);
+    EXPECT_FALSE(page()->backgroundHasName());  // the default name must not be saved as a custom one
     EXPECT_EQ(layers()->getLayerNameById(1), layerName);
     fire(Action::REDO);
     EXPECT_EQ(page()->getBackgroundName(), "Paper");
@@ -478,6 +479,15 @@ TEST_F(UndoPagesLayers, renamingTheBackgroundAndALayer) {
     fire(Action::UNDO);
     EXPECT_EQ(layers()->getLayerNameById(1), layerName);
     EXPECT_EQ(page()->getBackgroundName(), "Paper");
+    const Layer* layer = page()->getLayers()[0];
+    EXPECT_FALSE(layer->hasName());
+
+    fire(Action::REDO);
+    rename("Exercises");
+    fire(Action::UNDO);
+    EXPECT_EQ(layer->getName(), "Notes");
+    fire(Action::UNDO);
+    EXPECT_FALSE(layer->hasName());
 }
 
 TEST_F(UndoPagesLayers, backgroundColorIsAChangeThatCanBeUndone) {
