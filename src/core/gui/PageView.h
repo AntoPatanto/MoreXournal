@@ -210,6 +210,9 @@ public:  // listener
     void elementsChanged(const std::vector<const Element*>& elements, const Range& range) override;
 
 private:
+    /// Draws the page again although its content is the same, e.g. because of the zoom
+    void rerenderBuffer(bool sizeChanged = false);
+
     /**
      * @return true if Shift is held and there is a selection on this page to add to. Elements on another page can't
      *         be added: they are taken from the selection's source layer.

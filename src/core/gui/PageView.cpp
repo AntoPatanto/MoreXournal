@@ -941,13 +941,17 @@ auto XojPageView::onKeyReleaseEvent(const KeyEvent& event) -> bool {
 }
 
 void XojPageView::rerenderPage(bool sizeChanged) {
+    if (this->search) {
+        this->search->contentChanged();
+    }
+    rerenderBuffer(sizeChanged);
+}
+
+void XojPageView::rerenderBuffer(bool sizeChanged) {
     {
         std::lock_guard lock(this->repaintRectMutex);
         this->rerenderComplete = true;
         this->sizeChanged |= sizeChanged;
-    }
-    if (this->search) {
-        this->search->contentChanged();
     }
     this->xournal->getControl()->getScheduler()->addRerenderPage(this, this->visible || this->selected);
 }
@@ -1218,7 +1222,7 @@ auto XojPageView::paintPage(cairo_t* cr, GdkRectangle* rect) -> bool {
         const bool loading = !this->buffer.isInitialized();
         const bool wrongZoom = !loading && this->buffer.getZoom() != getBufferZoom();
         if (loading || wrongZoom) {
-            rerenderPage();
+            rerenderBuffer();
         }
         if (hasPendingRender()) {
             // The page is on screen: its rendering may have been queued as a preload, or dropped
