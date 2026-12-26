@@ -164,7 +164,7 @@ void LoadHandler::addAudioAttachment(const fs::path& filename) {
     zip_int64_t readBytes = 0;
     while (readBytes < length) {
         const zip_int64_t read = zip_fread(attachmentFile.get(), data->data(), data->size());
-        if (read == -1) {
+        if (read <= 0) {  // 0: the entry is shorter than it says
             logError(
                     FS(_F("Could not open attachment: {1}. Error message: Could not read file") % filename.u8string()));
             return;
@@ -782,17 +782,20 @@ auto LoadHandler::readZipAttachment(fs::path const& filename) -> std::unique_ptr
         return {};
     }
 
-    auto data = std::make_unique<std::string>(length, 0);
-    zip_uint64_t readBytes = 0;
-    while (readBytes < length) {
-        const zip_int64_t read = zip_fread(attachmentFile.get(), data->data() + readBytes, length - readBytes);
-        if (read == -1) {
+    // The size is only what the archive claims, so do not reserve the memory for it at once
+    constexpr zip_uint64_t MAX_CHUNK = 1U << 20U;
+    auto data = std::make_unique<std::string>();
+    while (data->size() < length) {
+        const auto readBytes = data->size();
+        const auto chunk = std::min<zip_uint64_t>(length - readBytes, MAX_CHUNK);
+        data->resize(readBytes + chunk);
+        const zip_int64_t read = zip_fread(attachmentFile.get(), data->data() + readBytes, chunk);
+        if (read <= 0) {  // 0: the entry is shorter than it says
             logError(FS(_F("Could not open attachment: {1}. Error message: No valid file size provided") %
                         filename.u8string()));
             return {};
         }
-
-        readBytes += static_cast<zip_uint64_t>(read);
+        data->resize(readBytes + static_cast<size_t>(read));
     }
 
     return data;
