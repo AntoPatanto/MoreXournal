@@ -778,3 +778,61 @@ class TouchImageToolTest: public GtkTest {
     }
 };
 TEST_F(TouchImageToolTest, releaseSurvivesTheGrabOfTheFileDialog) {}
+
+// The tool assigned to the touchscreen must not stay active for the mouse and the pen after a touch gesture
+class TouchToolRestoredTest: public GtkTest {
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.secondDevice, nullptr);
+
+        Settings* settings = h.control.getSettings();
+        settings->setTouchDrawingEnabled(true);
+        ButtonConfig* cfg = settings->getButtonConfig(Button::BUTTON_TOUCH);
+        *cfg = ButtonConfig(TOOL_ERASER, std::nullopt, TOOL_SIZE_NONE, DRAWING_TYPE_DONT_CHANGE, ERASER_TYPE_DEFAULT);
+        cfg->device = "test-device";
+        ToolHandler* tools = h.control.getToolHandler();
+        tools->loadButtonSettings();
+        h.control.selectTool(TOOL_PEN);
+
+        TouchDrawingInputHandler touch(h.inputContext());
+        XojPageView* pv = h.pageView(0);
+        ASSERT_NE(pv, nullptr);
+
+        guint32 ts = 1000;
+        auto send = [&](InputEventType type, xoj::util::Point<double> pos, int finger) {
+            touch.handle(TestHarness::makeEvent(type, INPUT_DEVICE_TOUCHSCREEN, h.secondDevice, pos, 1, ts += 10,
+                                                static_cast<GdkModifierType>(0),
+                                                reinterpret_cast<GdkEventSequence*>(static_cast<gintptr>(finger))));
+        };
+        const auto onPage = h.pageToLayout(pv, 100, 100);
+        const auto onPage2 = h.pageToLayout(pv, 200, 100);
+        const auto onMargin = h.pageToLayout(pv, -4, 100);
+        ASSERT_EQ(h.window.getXournal()->getLayout()->getPageViewAt(static_cast<int>(onMargin.x),
+                                                                    static_cast<int>(onMargin.y)),
+                  nullptr);
+
+        struct Start {
+            xoj::util::Point<double> pos;
+            ToolType tool;
+        };
+        for (const Start& start: {Start{onPage, TOOL_ERASER}, Start{onMargin, TOOL_HAND}}) {
+            // Gesture with two fingers
+            send(BUTTON_PRESS_EVENT, start.pos, 1);
+            EXPECT_EQ(tools->getToolType(), start.tool);
+            send(BUTTON_PRESS_EVENT, onPage2, 2);
+            send(MOTION_EVENT, onPage2, 2);
+            send(BUTTON_RELEASE_EVENT, onPage2, 2);
+            send(BUTTON_RELEASE_EVENT, start.pos, 1);
+            EXPECT_EQ(tools->getToolType(), TOOL_PEN) << "started with " << toolTypeToString(start.tool);
+            h.control.selectTool(TOOL_PEN);
+
+            // The end of the touch never arrives, because the pen or a grab took over
+            send(BUTTON_PRESS_EVENT, start.pos, 1);
+            EXPECT_EQ(tools->getToolType(), start.tool);
+            touch.resetTouchState();
+            EXPECT_EQ(tools->getToolType(), TOOL_PEN) << "started with " << toolTypeToString(start.tool);
+            h.control.selectTool(TOOL_PEN);
+        }
+    }
+};
+TEST_F(TouchToolRestoredTest, toolbarToolIsBackAfterTwoFingersOrALostGrab) {}
