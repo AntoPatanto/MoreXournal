@@ -11,8 +11,10 @@
 
 #pragma once
 
-#include <memory>  // for make_unique, unique_ptr
-#include <vector>  // for vector
+#include <functional>  // for function
+#include <memory>      // for make_unique, unique_ptr
+#include <string>      // for string
+#include <vector>      // for vector
 
 #include "filesystem.h"  // for path
 
@@ -25,7 +27,7 @@ class VorbisConsumer;
 
 class AudioRecorder final {
 public:
-    explicit AudioRecorder(const Settings& settings);
+    explicit AudioRecorder(const Settings& settings, std::function<void(const std::string&)> onWriteError = {});
     AudioRecorder(AudioRecorder const&) = delete;
     AudioRecorder(AudioRecorder&&) = delete;
     auto operator=(AudioRecorder const&) -> AudioRecorder& = delete;

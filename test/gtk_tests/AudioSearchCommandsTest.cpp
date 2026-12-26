@@ -55,6 +55,7 @@
 
 #include "audio/AudioPlayer.h"
 #include "audio/SNDFileCpp.h"
+#include "control/AudioController.h"
 #endif
 #ifdef G_OS_UNIX
 #include <csignal>
@@ -580,6 +581,10 @@ TEST_F(AudioSearchCommands, latexCommandThatNeverEndsIsStopped) {
 #endif
 
 #ifdef ENABLE_AUDIO
+struct AudioControllerTestAccess {
+    static void triggerWriteError(AudioController& controller) { controller.handleWriteError(); }
+};
+
 TEST_F(AudioSearchCommands, playbackButtonsFollowThePlayback) {
     const fs::path file = dir / "silence.wav";
     {
@@ -635,5 +640,46 @@ TEST_F(AudioSearchCommands, playbackButtonsFollowThePlayback) {
     ASSERT_TRUE(waitForMainThread());
     EXPECT_EQ(enabled(), 4);
     player.stop();
+}
+
+TEST_F(AudioSearchCommands, audioWriteErrorStopsRecordingOnceOnUiThread) {
+    auto countVisibleDialogs = [] {
+        size_t n = 0;
+        GList* list = gtk_window_list_toplevels();
+        for (GList* l = list; l; l = l->next) {
+            GtkWidget* w = GTK_WIDGET(l->data);
+            if (GTK_IS_MESSAGE_DIALOG(w) && gtk_widget_get_visible(w)) {
+                ++n;
+            }
+        }
+        g_list_free(list);
+        return n;
+    };
+    const size_t dialogsBefore = countVisibleDialogs();
+
+    AudioController audio(*control->getSettings(), *control);
+    actions()->setActionState(Action::AUDIO_RECORD, true);
+
+    std::thread([&] {
+        AudioControllerTestAccess::triggerWriteError(audio);
+        AudioControllerTestAccess::triggerWriteError(audio);
+    }).join();
+    EXPECT_TRUE(state(Action::AUDIO_RECORD)) << "GTK was used from the worker thread";
+
+    bool reached = false;
+    Util::execInUiThread([&] { reached = true; });
+    ASSERT_TRUE(pumpUntil([&] { return reached; }, 10));
+    EXPECT_FALSE(state(Action::AUDIO_RECORD));
+    EXPECT_EQ(countVisibleDialogs(), dialogsBefore + 1);
+
+    GList* list = gtk_window_list_toplevels();
+    for (GList* l = list; l; l = l->next) {
+        GtkWidget* w = GTK_WIDGET(l->data);
+        if (GTK_IS_MESSAGE_DIALOG(w) && gtk_widget_get_visible(w)) {
+            gtk_widget_destroy(w);
+        }
+    }
+    g_list_free(list);
+    pump();
 }
 #endif
