@@ -9,6 +9,7 @@
  * @license GNU GPLv2 or later
  */
 
+#include <clocale>  // for setlocale
 #include <fstream>  // for ofstream
 
 #ifndef _WIN32
@@ -1291,4 +1292,24 @@ TEST(SettingsTest, testPageTemplateParseRejectsMalformedNumbers) {
     EXPECT_DOUBLE_EQ(tpl.getPageWidth(), 612.0);
     EXPECT_DOUBLE_EQ(tpl.getPageHeight(), 792.0);
     EXPECT_EQ(tpl.getBackgroundColor(), Color(0x112233U));
+}
+
+TEST(SettingsTest, testPageTemplateDoesNotDependOnTheLocale) {
+    const std::string previous = setlocale(LC_NUMERIC, nullptr);
+    for (const char* name: {"it_IT.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8", "it-IT", "C"}) {
+        if (!setlocale(LC_NUMERIC, name)) {
+            continue;  // not installed
+        }
+        SCOPED_TRACE(name);
+        PageTemplateSettings tpl;
+        EXPECT_NE(tpl.toString().find("\nsize=595.275591x841.889764\n"), std::string::npos) << tpl.toString();
+        EXPECT_TRUE(tpl.parse("xoj/template\nsize=612.25x792.5\n"));
+        EXPECT_DOUBLE_EQ(tpl.getPageWidth(), 612.25);
+        EXPECT_DOUBLE_EQ(tpl.getPageHeight(), 792.5);
+        // Written by older versions
+        EXPECT_TRUE(tpl.parse("xoj/template\nsize=595,275591x841,889764\n"));
+        EXPECT_DOUBLE_EQ(tpl.getPageWidth(), 595.275591);
+        EXPECT_DOUBLE_EQ(tpl.getPageHeight(), 841.889764);
+    }
+    setlocale(LC_NUMERIC, previous.c_str());
 }

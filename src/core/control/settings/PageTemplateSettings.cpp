@@ -1,8 +1,12 @@
 #include "PageTemplateSettings.h"
 
+#include <algorithm>  // for replace
+#include <array>      // for array
 #include <cmath>      // for isfinite
 #include <sstream>    // for basic_istream, strings...
 #include <stdexcept>  // for logic_error
+
+#include <glib.h>  // for g_ascii_strtod, g_ascii_formatd
 
 #include "control/pagetype/PageTypeHandler.h"  // for PageTypeHandler
 
@@ -87,12 +91,15 @@ auto PageTemplateSettings::parse(const std::string& tpl) -> bool {
             } else if (key == "copyLastPageSize") {
                 parsed.copyLastPageSize = value == "true";
             } else if (key == "size") {
+                // Not std::stod, which depends on the language of the system. Older versions wrote a decimal comma
+                // there.
+                std::ranges::replace(value, ',', '.');
                 pos = value.find('x');
                 if (pos == string::npos) {
                     return false;
                 }
-                const double w = std::stod(value.substr(0, pos));
-                const double h = std::stod(value.substr(pos + 1));
+                const double w = g_ascii_strtod(value.substr(0, pos).c_str(), nullptr);
+                const double h = g_ascii_strtod(value.substr(pos + 1).c_str(), nullptr);
                 if (!std::isfinite(w) || !std::isfinite(h) || w <= 0.0 || h <= 0.0) {
                     return false;
                 }
@@ -117,6 +124,12 @@ auto PageTemplateSettings::parse(const std::string& tpl) -> bool {
     return true;
 }
 
+/// Unlike std::to_string(), always with a decimal point
+static auto formatLength(double length) -> string {
+    std::array<char, G_ASCII_DTOSTR_BUF_SIZE> buffer{};
+    return g_ascii_formatd(buffer.data(), static_cast<int>(buffer.size()), "%.10g", length);
+}
+
 /**
  * Convert to a parsable string
  */
@@ -125,7 +138,7 @@ auto PageTemplateSettings::toString() const -> string {
 
     str += string("copyLastPageSize=") + (copyLastPageSize ? "true" : "false") + "\n";
     str += string("copyLastPageSettings=") + (copyLastPageSettings ? "true" : "false") + "\n";
-    str += string("size=") + std::to_string(pageWidth) + "x" + std::to_string(pageHeight) + "\n";
+    str += string("size=") + formatLength(pageWidth) + "x" + formatLength(pageHeight) + "\n";
     str += string("backgroundType=") + PageTypeHandler::getStringForPageTypeFormat(backgroundType.format) + "\n";
 
     if (!backgroundType.config.empty()) {
