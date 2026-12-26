@@ -2805,6 +2805,9 @@ void Control::clipboardPasteXournal(ObjectInputStream& in) {
         // document lock not needed anymore, because we don't change the document, we only change the selection
 
         int count = in.readInt();
+        if (count <= 0) {
+            throw InputStreamException("The clipboard contains no elements", __FILE__, __LINE__);
+        }
         // Nothing must land on the page if one of the elements cannot be read
         std::vector<ElementPtr> elements;
 

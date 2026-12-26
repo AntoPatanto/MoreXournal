@@ -912,3 +912,27 @@ SELECTION_TEST(aTextOffThePageComesBackAfterAFontChange, 1) {
     EXPECT_NEAR(t->getFontSize(), 12, 1e-6);
     EXPECT_NEAR(t->getOrigin().x, 100, 1e-6);
 }
+
+SELECTION_TEST(clipboardDataWithoutElementsIsRefused, 1) {
+    const Range bounds(100, 100, 200, 200);
+    std::string data;
+    {
+        EditSelection empty(app.control.get(), InsertionOrder{}, app.page(0), app.layer(0),
+                            app.xournal()->getViewFor(0), bounds, bounds);
+        ObjectOutputStream out(new BinObjectEncoding());
+        out.writeString("test");
+        empty.serialize(out);
+        GString* gdata = out.stealData();
+        data.assign(gdata->str, gdata->len);
+        g_string_free(gdata, true);
+    }
+    app.paste(data);
+    EXPECT_FALSE(app.sel());
+    EXPECT_FALSE(app.undoStack()->canUndo());
+
+    // The data ends with the number of elements: make it negative
+    data.replace(data.size() - sizeof(int), sizeof(int), sizeof(int), '\xff');
+    app.paste(data);
+    EXPECT_FALSE(app.sel());
+    EXPECT_FALSE(app.undoStack()->canUndo());
+}
