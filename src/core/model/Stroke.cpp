@@ -495,7 +495,9 @@ void Stroke::scalePressure(double factor) {
         return;
     }
     for (auto&& p: this->points) {
-        p.z *= factor;
+        if (p.z != Point::NO_PRESSURE) {  // e.g. the last point
+            p.z *= factor;
+        }
     }
     this->sizeCalculated = false;
 }

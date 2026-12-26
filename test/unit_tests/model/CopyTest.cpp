@@ -80,6 +80,15 @@ TEST(ModelCopy, aCopiedStrokeHasTheSameBounds) {
     EXPECT_EQ(s.cloneStroke()->getBoundingBox(), expected);
 }
 
+TEST(StrokePressure, scalingKeepsPointsWithoutPressure) {
+    Stroke s;
+    s.setPointVector({Point(0, 0, 2), Point(10, 0, 3), Point(20, 0, Point::NO_PRESSURE)});
+    s.scalePressure(2);
+    EXPECT_EQ(s.getPoint(0).z, 4);
+    EXPECT_EQ(s.getPoint(1).z, 6);
+    EXPECT_EQ(s.getPoint(2).z, Point::NO_PRESSURE);
+}
+
 TEST(StrokeBounds, strokeOutsideTheTopLeftCornerOfThePage) {
     Stroke s;
     s.setWidth(2);
