@@ -533,6 +533,9 @@ void Control::clearSelectionEndText() {
     clearSelection();
     if (win) {
         win->getXournal()->endTextAllPages();
+        // A running eraser drag has already put its undo action on the undo stack and still adds to it. Finish
+        // that action before undo/redo or a layer/page operation changes the layer or the undo stack under it.
+        win->getXournal()->finalizeErasingAllPages();
     }
 }
 
@@ -543,6 +546,8 @@ void Control::selectAllOnPage() {
     }
 
     win->getXournal()->clearSelection();
+    // A running eraser drag still edits strokes of the layer: finish its action before taking them out
+    win->getXournal()->finalizeErasingAllPages();
 
     this->doc->lock();
     XojPageView* view = win->getXournal()->getViewFor(pageNr);
@@ -741,6 +746,9 @@ void Control::deletePage() {
 }
 
 void Control::duplicatePage() {
+    // The copy would keep the hidden state of a text being edited (Text::inEditing) and miss the selected elements,
+    // which are not in their layer while selected
+    clearSelectionEndText();
     auto page = getCurrentPage();
     if (!page) {
         return;
@@ -1334,6 +1342,11 @@ void Control::toolColorChanged() {
 
 void Control::changeColorOfSelection() {
     dismissTransientSelection();
+    if (this->win) {
+        // A color picked while the PDF text toolbox is shown is the one its highlight should use
+        this->win->getPdfToolbox()->setColor(toolHandler->getColor());
+    }
+
     if (this->win && toolHandler->hasCapability(TOOL_CAP_COLOR)) {
         EditSelection* sel = this->win->getXournal()->getSelection();
         if (sel) {
@@ -2247,11 +2260,8 @@ void Control::quit(bool allowCancel) {
                 audioController->stopRecording();
             }
 #endif
-            this->scheduler->lock();
-            this->scheduler->removeAllJobs();
-            this->scheduler->unlock();
-            this->scheduler->stop();  // Finish current task. Must be called to finish pending saves.
-            this->closeDocument();    // Must be done after all jobs has finished (Segfault on save/export)
+            this->closeDocument();
+            this->scheduler->stop();
             settings->save();
             g_application_quit(G_APPLICATION(gtkApp));
         }
@@ -2313,8 +2323,10 @@ void Control::closeDocument() {
     clearSelectionEndText();
     this->undoRedo->clearContents();
 
+    this->scheduler->removeAllJobs();
+    this->scheduler->finishTask();  // Finish current task. Must be called to finish pending saves.
+
     this->doc->lock();
-    // FIXME: there could potentially be a data race if a job requires the old document but runs after it is closed
     this->doc->clearDocument(true);
     this->doc->unlock();
 

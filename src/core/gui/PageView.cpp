@@ -226,11 +226,23 @@ static void eraseViewsOf(std::vector<std::unique_ptr<xoj::view::OverlayView>>& v
     xoj_assert(hasNoViewOf(views, o));
 }
 
+auto XojPageView::addsToSelection(const PositionInputData& pos) const -> bool {
+    const EditSelection* selection = xournal->getSelection();
+    return pos.isShiftDown() && selection && selection->getSourcePage() == this->page;
+}
+
 void XojPageView::endSpline() {
     if (SplineHandler* h = dynamic_cast<SplineHandler*>(this->inputHandler.get()); h) {
         h->finalizeSpline();
         xoj_assert(hasNoViewOf(overlayViews, inputHandler.get()));
         this->inputHandler.reset();
+    }
+}
+
+void XojPageView::finalizeErasing() {
+    if (this->inEraser) {
+        std::lock_guard lock(*this->xournal->getControl()->getDocument());
+        this->eraser->finalize();
     }
 }
 
@@ -411,7 +423,7 @@ auto XojPageView::onButtonPressEvent(const PositionInputData& pos) -> bool {
             }
         } else if (h->getToolType() == TOOL_SELECT_OBJECT) {
             SelectObject select(this, pos.deviceKind);
-            if (pos.isShiftDown() && xournal->getSelection()) {
+            if (addsToSelection(pos)) {
                 select.atAggregate(x, y);
             } else {
                 select.at(x, y);
@@ -647,7 +659,7 @@ void XojPageView::onTapEvent(const PositionInputData& pos) {
     if (settings->getTrySelectOnStrokeFiltered()) {
         double zoom = xournal->getZoom();
         SelectObject select(this, pos.deviceKind);
-        if (pos.isShiftDown()) {
+        if (addsToSelection(pos)) {
             if (select.atAggregate(pos.x / zoom, pos.y / zoom)) {
                 doAction = false;  // selection made.. no action.
             }
@@ -732,11 +744,8 @@ auto XojPageView::onButtonReleaseEvent(const PositionInputData& pos) -> bool {
     }
 
     if (this->inEraser) {
+        finalizeErasing();
         this->inEraser = false;
-        Document* doc = this->xournal->getControl()->getDocument();
-        doc->lock();
-        this->eraser->finalize();
-        doc->unlock();
     }
     if (this->inLatex) {
         this->inLatex = false;
@@ -782,7 +791,7 @@ auto XojPageView::onButtonReleaseEvent(const PositionInputData& pos) -> bool {
     }
 
     if (this->selector) {
-        const bool aggregate = pos.isShiftDown() && xournal->getSelection();
+        const bool aggregate = addsToSelection(pos);
         size_t layerOfFinalizedSel = this->selector->finalize(this->page, aggregate, control->getDocument());
 
         if (layerOfFinalizedSel) {
@@ -933,6 +942,8 @@ Range XojPageView::getVisiblePart() const {
 double XojPageView::getWidth() const { return page->getWidth(); }
 
 double XojPageView::getHeight() const { return page->getHeight(); }
+
+cairo_operator_t XojPageView::getHighlighterOperator() const { return page->getHighlighterOperator(); }
 
 auto XojPageView::toWidgetCoordinates(const xoj::util::Point<double>& q) const -> xoj::util::Point<double> {
     double zoom = this->getZoom();
