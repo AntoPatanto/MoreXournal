@@ -319,6 +319,92 @@ TEST(PdfExportAndViewTest, qpdfUserUnitAndOversizedCropBoxAlignAnnotations) {
     }
 }
 
+TEST(PdfExportAndViewTest, qpdfPutsLinksWhereTheyAreOnRotatedPages) {
+    TempDir tmp;
+    const fs::path basePdf = tmp.path("base.pdf");
+    createSimpleTextPdf(basePdf, {"Base"}, 300.0, 400.0);
+
+    for (int angle: {90, 180, 270}) {
+        const fs::path rotatedPdf = tmp.path("rotated" + std::to_string(angle) + ".pdf");
+        {
+            QPDF q;
+            q.processFile(basePdf.string().c_str());
+            auto pages = QPDFPageDocumentHelper(q).getAllPages();
+            pages[0].getObjectHandle().replaceKey("/Rotate", QPDFObjectHandle::newInteger(angle));
+            const std::string outName = rotatedPdf.string();  // The writer keeps the pointer
+            QPDFWriter w(q, outName.c_str());
+            w.write();
+        }
+        DocumentHandler handler;
+        Document doc(&handler);
+        ASSERT_TRUE(doc.readPdf(rotatedPdf, /*initPages=*/true, false));
+        doc.getPage(0)->getSelectedLayer()->addElement(makeLink(30.0, 60.0, "Link", "https://example.com/"));
+
+        // Cairo writes pages without rotation, so its links show where they have to be
+        std::vector<XojPdfRectangle> bounds;
+        for (auto backend: {PdfExportBackend::CAIRO, PdfExportBackend::QPDF}) {
+            const fs::path outPdf = tmp.path("out.pdf");
+            auto exporter = XojPdfExportFactory::createExport(&doc, nullptr, backend);
+            ASSERT_TRUE(exporter->createPdf(outPdf, false)) << exporter->getLastError();
+            XojPdfDocument exported;
+            GError* err = nullptr;
+            ASSERT_TRUE(exported.load(outPdf, "", &err)) << (err ? err->message : "");
+            const auto links = exported.getPage(0)->getLinks();
+            ASSERT_EQ(links.size(), 1U);
+            bounds.push_back(links[0].bounds);
+        }
+        EXPECT_NEAR(bounds[0].x1, 30.0, 5.0);
+        EXPECT_NEAR(bounds[0].y1, 60.0, 5.0);
+        EXPECT_NEAR(bounds[1].x1, bounds[0].x1, 1.0) << "rotated by " << angle;
+        EXPECT_NEAR(bounds[1].y1, bounds[0].y1, 1.0) << "rotated by " << angle;
+        EXPECT_NEAR(bounds[1].x2, bounds[0].x2, 1.0) << "rotated by " << angle;
+        EXPECT_NEAR(bounds[1].y2, bounds[0].y2, 1.0) << "rotated by " << angle;
+    }
+}
+
+TEST(PdfExportAndViewTest, qpdfAddsALinkToOneCopyOfAPageOnly) {
+    TempDir tmp;
+    const fs::path basePdf = tmp.path("base.pdf");
+    createSimpleTextPdf(basePdf, {"Base"});
+    const fs::path sharedPdf = tmp.path("shared.pdf");
+    {
+        QPDF q;
+        q.processFile(basePdf.string().c_str());
+        auto annot = q.makeIndirectObject(
+                QPDFObjectHandle::parse("<< /Type /Annot /Subtype /Link /Rect [10 10 50 50] /Border [0 0 0] "
+                                        "/A << /S /URI /URI (https://old.example/) >> >>"));
+        auto annots = q.makeIndirectObject(QPDFObjectHandle::newArray(std::vector<QPDFObjectHandle>{annot}));
+        QPDFPageDocumentHelper(q).getAllPages()[0].getObjectHandle().replaceKey("/Annots", annots);
+        const std::string outName = sharedPdf.string();  // The writer keeps the pointer
+        QPDFWriter w(q, outName.c_str());
+        w.write();
+    }
+
+    for (size_t linked: {0U, 1U}) {
+        DocumentHandler handler;
+        Document doc(&handler);
+        ASSERT_TRUE(doc.readPdf(sharedPdf, /*initPages=*/true, false));
+        auto copy = std::make_shared<XojPage>(300.0, 400.0);
+        copy->setBackgroundPdfPageNr(0);
+        doc.addPage(copy);
+        doc.getPage(linked)->getSelectedLayer()->addElement(makeLink(30.0, 60.0, "New", "https://new.example/"));
+
+        const fs::path outPdf = tmp.path("out.pdf");
+        auto exporter = XojPdfExportFactory::createExport(&doc, nullptr, PdfExportBackend::QPDF);
+        ASSERT_TRUE(exporter->createPdf(outPdf, false)) << exporter->getLastError();
+        XojPdfDocument exported;
+        GError* err = nullptr;
+        ASSERT_TRUE(exported.load(outPdf, "", &err)) << (err ? err->message : "");
+        ASSERT_EQ(exported.getPageCount(), 2U);
+        const std::vector<std::string> old = {"https://old.example/"};
+        const std::vector<std::string> both = {"https://old.example/", "https://new.example/"};
+        for (size_t p: {0U, 1U}) {
+            auto uris = getUris(exported.getPage(p)->getLinks());
+            std::sort(uris.begin(), uris.end(), std::greater<>());
+            EXPECT_EQ(uris, p == linked ? both : old) << "page " << p << ", link on page " << linked;
+        }
+    }
+}
 #endif
 
 TEST(PdfExportAndViewTest, cairoExportHandlesMissingOrOutOfRangePdfPageWithoutCrash) {

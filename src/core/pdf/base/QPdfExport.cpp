@@ -218,6 +218,11 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
                                 bgAcroForm = std::make_unique<QPDFAcroFormDocumentHelper>(background);
                                 overlayAcroForm = std::make_unique<QPDFAcroFormDocumentHelper>(overlay);
                             }
+                            // Copies of a page share an indirect array, and copyAnnotations() adds to it in place
+                            if (auto annots = page.getObjectHandle().getKey("/Annots");
+                                annots.isArray() && annots.isIndirect()) {
+                                page.getObjectHandle().replaceKey("/Annots", annots.shallowCopy());
+                            }
                             // Form XObjects carry drawing commands only, not /Annots such as Cairo link tags.
                             page.copyAnnotations(overlayPages[overlayPagesConsumed], m, bgAcroForm.get(),
                                                  overlayAcroForm.get());
