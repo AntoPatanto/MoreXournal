@@ -659,11 +659,7 @@ void XojPageView::onSequenceCancelEvent(DeviceId deviceId) {
     this->inLatexDoubleClick = false;
     this->startEditingOnButtonRelease = false;
 
-    if (this->verticalSpace) {
-        this->xournal->getControl()->getUndoRedoHandler()->addUndoAction(this->verticalSpace->finalize());
-        xoj_assert(hasNoViewOf(overlayViews, verticalSpace.get()));
-        this->verticalSpace.reset();
-    }
+    finalizeVerticalSpace();
 
     if (auto* win = this->xournal->getControl()->getWindow()) {
         if (auto* pdfToolbox = win->getPdfToolbox()) {
