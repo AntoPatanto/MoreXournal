@@ -1178,6 +1178,32 @@ TEST(SettingsTest, testTwoWindowsDoNotOverwriteEachOthersChanges) {
     EXPECT_EQ(finalLoaded.getAutosaveTimeout(), 7);
 }
 
+TEST(SettingsTest, testLastSaverWinsWhenAValueGoesBackToWhatTheFirstWindowLoaded) {
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_aba.xml"};
+    auto widthOnDisk = [&] {
+        Settings check(tmp.path);
+        EXPECT_TRUE(check.load());
+        return check.getSidebarWidth();
+    };
+    {
+        Settings init(tmp.path);
+        init.setSidebarWidth(201);
+    }
+    Settings winA(tmp.path);
+    Settings winB(tmp.path);
+    ASSERT_TRUE(winA.load());
+    ASSERT_TRUE(winB.load());
+
+    winA.setSidebarWidth(202);
+    EXPECT_EQ(widthOnDisk(), 202);
+    winB.setSidebarWidth(203);
+    EXPECT_EQ(widthOnDisk(), 203);
+    winA.setSidebarWidth(201);
+    EXPECT_EQ(widthOnDisk(), 201);
+    winB.save();  // B changed nothing since its last save
+    EXPECT_EQ(widthOnDisk(), 201);
+}
+
 TEST(SettingsTest, testResolveMovedPalettePath) {
     const fs::path baseDir = fs::temp_directory_path() / "morexournal-test-palette-resolve";
     std::error_code ec;
