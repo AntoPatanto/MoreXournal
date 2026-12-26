@@ -10,7 +10,6 @@
 #include <sstream>
 #include <string>  // for string
 #include <string_view>
-#include <system_error>  // for error_code
 #include <utility>  // for move, pair
 
 #include <glib-object.h>  // for g_object_unref, G_TYPE_...
@@ -117,12 +116,19 @@ auto Document::isFileChangedOnDisk() const -> bool {
     return current && current != this->fileStamp;
 }
 
-void Document::addPdfCopy(fs::path path) { this->pdfCopies.push_back(std::move(path)); }
+void Document::addPdfCopy(fs::path path, std::optional<xoj::util::FileStamp> stamp) {
+    if (stamp) {
+        this->pdfCopies.insert_or_assign(std::move(path), *stamp);
+    }
+}
 
 auto Document::hasPdfCopyAt(const fs::path& path) const -> bool {
-    std::error_code ec;
-    return fs::is_regular_file(path, ec) &&
-           (path == this->pdfFilepath || std::ranges::find(this->pdfCopies, path) != this->pdfCopies.end());
+    const auto copy = this->pdfCopies.find(path);
+    return copy != this->pdfCopies.end() && xoj::util::FileStamp::of(path) == copy->second;
+}
+
+auto Document::isPdfCopyChangedOnDisk(const fs::path& path) const -> bool {
+    return this->pdfCopies.contains(path) && xoj::util::FileStamp::of(path) && !hasPdfCopyAt(path);
 }
 
 auto Document::getFilepath() const -> fs::path { return filepath; }
@@ -361,6 +367,8 @@ auto Document::readPdf(const fs::path& filename, bool initPages, bool attachToDo
 
     lock();
 
+    // Before reading: if the file changes in the meantime, this is not the version we have
+    const auto stamp = data ? std::nullopt : xoj::util::FileStamp::of(filename);
     if (data != nullptr) {
         if (!pdfDocument.load(std::move(data), password, &popplerError)) {
             if (popplerError) {
@@ -386,9 +394,8 @@ auto Document::readPdf(const fs::path& filename, bool initPages, bool attachToDo
         }
     }
 
-    this->pdfFilepath = filename;
-    this->pdfCopies.clear();
-    this->attachPdf = attachToDocument;
+    setPdfAttributes(filename, attachToDocument);
+    addPdfCopy(filename, stamp);
     lastError = "";
 
     if (initPages) {

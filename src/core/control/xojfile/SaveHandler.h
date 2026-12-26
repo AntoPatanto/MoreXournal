@@ -103,14 +103,17 @@ private:
     void addErrorMessage(const std::string& msg);
     /// Writes the attached background files, but leaves it to the caller to commit them
     void writeAttachments(const fs::path& document, std::list<xoj::util::AtomicFile>& files);
-    void writeAttachedPdf(const fs::path& path);
+    /// @return whether the PDF was written
+    bool writeAttachedPdf(const fs::path& path, GError** error) const;
 
     const FloatingElements* floating = nullptr;  ///< only valid within prepareSave()
     XmlImageNode* previewNode = nullptr;         ///< owned by the root
 
     /// The attached background PDF, unless its file is already in place
     std::optional<XojPdfDocument> attachedPdf;
+    fs::path loadedPdfPath;  ///< The file that Poppler reads the attached PDF from
     fs::path writtenPdfPath;
+    std::optional<xoj::util::FileStamp> writtenPdfStamp;
     std::optional<xoj::util::FileStamp> savedStamp;
 
 protected:

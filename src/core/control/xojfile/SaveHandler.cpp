@@ -357,6 +357,7 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
                 background->setAttrib(xoj::xml_attrs::FILENAME_STR, ATTACHED_PDF_NAME);
                 if (doc->getPdfDocument().isLoaded() && !doc->hasPdfCopyAt(getAttachedPdfPath(target))) {
                     this->attachedPdf = doc->getPdfDocument();
+                    this->loadedPdfPath = doc->getPdfFilepath();
                 }
             } else {
                 // "absolute" just means path. For backward compatibility, it is hard to change the word
@@ -539,8 +540,25 @@ void SaveHandler::saveTo(OutputStream* out, const fs::path& filepath, ProgressLi
 
 void SaveHandler::writeAttachments(const fs::path& document, std::list<xoj::util::AtomicFile>& files) {
     if (this->attachedPdf) {
-        this->writtenPdfPath = getAttachedPdfPath(document);
-        writeAttachedPdf(files.emplace_back(this->writtenPdfPath).getTempPath());
+        const auto path = getAttachedPdfPath(document);
+        const auto& tempPath = files.emplace_back(path).getTempPath();
+        xoj::util::GErrorGuard error{};
+        std::error_code ec;
+        if (writeAttachedPdf(tempPath, xoj::util::out_ptr(error))) {
+            // It does not change any more when the file gets its final name
+            this->writtenPdfStamp = xoj::util::FileStamp::of(tempPath);
+        } else if (path == this->loadedPdfPath && fs::is_regular_file(path, ec)) {
+            // Poppler refuses to read a file that was changed in place since it was opened. What is there now is the
+            // only version left, and no reason not to save the notes.
+            g_warning("Keeping the attached PDF \"%s\", which another program has changed: %s",
+                      char_cast(path.u8string().c_str()), error ? error->message : "");
+            files.pop_back();
+            this->writtenPdfStamp = xoj::util::FileStamp::of(path);
+        } else {
+            addErrorMessage(FS(_F("Could not write background \"{1}\", {2}") % path.u8string() %
+                               (error ? error->message : "")));
+        }
+        this->writtenPdfPath = path;
     }
 
     for (const auto& info: backgroundImages) {
@@ -558,19 +576,13 @@ void SaveHandler::writeAttachments(const fs::path& document, std::list<xoj::util
     }
 }
 
-void SaveHandler::writeAttachedPdf(const fs::path& path) {
-    xoj::util::GErrorGuard error{};
-    bool success = this->attachedPdf->save(path, xoj::util::out_ptr(error));
-    if (success) {
-        // Poppler does not notice write errors such as a full disk
-        XojPdfDocument written;
-        success = written.load(path, "", xoj::util::out_ptr(error)) &&
-                  written.getPageCount() == this->attachedPdf->getPageCount();
+bool SaveHandler::writeAttachedPdf(const fs::path& path, GError** error) const {
+    if (!this->attachedPdf->save(path, error)) {
+        return false;
     }
-    if (!success) {
-        addErrorMessage(FS(_F("Could not write background \"{1}\", {2}") % this->writtenPdfPath.u8string() %
-                           (error ? error->message : "")));
-    }
+    // Poppler does not notice write errors such as a full disk
+    XojPdfDocument written;
+    return written.load(path, "", error) && written.getPageCount() == this->attachedPdf->getPageCount();
 }
 
 void SaveHandler::updateDocumentInfo(Document* doc) {
@@ -580,8 +592,9 @@ void SaveHandler::updateDocumentInfo(Document* doc) {
         }
     }
     backgroundImages.clear();
-    if (!this->writtenPdfPath.empty()) {
-        doc->addPdfCopy(this->writtenPdfPath);
+    // The user may have chosen another PDF while this one was written
+    if (this->attachedPdf && doc->getPdfDocument() == *this->attachedPdf) {
+        doc->addPdfCopy(this->writtenPdfPath, this->writtenPdfStamp);
     }
 }
 

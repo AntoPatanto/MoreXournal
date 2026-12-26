@@ -14,6 +14,7 @@
 #pragma once
 
 #include <cstddef>        // for size_t
+#include <map>            // for map
 #include <memory>         // for unique_ptr
 #include <optional>       // for optional
 #include <shared_mutex>   // for shared_mutex
@@ -94,9 +95,11 @@ public:
     bool isFileChangedOnDisk() const;
 
     /// Remember that a copy of the background PDF was written to this path
-    void addPdfCopy(fs::path path);
+    void addPdfCopy(fs::path path, std::optional<xoj::util::FileStamp> stamp);
     /// Whether this file is known to hold the background PDF
     bool hasPdfCopyAt(const fs::path& path) const;
+    /// Whether another program or window has written the copy of the background PDF at this path
+    bool isPdfCopyChangedOnDisk(const fs::path& path) const;
 
     void clearDocument(bool destroy = false);
 
@@ -175,7 +178,8 @@ private:
     /// Version of the file that this document corresponds to. No value if it was neither loaded nor saved.
     std::optional<xoj::util::FileStamp> fileStamp;
 
-    std::vector<fs::path> pdfCopies;
+    /// Files that hold the background PDF, unless somebody else has written them since
+    std::map<fs::path, xoj::util::FileStamp> pdfCopies;
 
     /**
      * The preview for the file

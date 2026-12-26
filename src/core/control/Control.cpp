@@ -2348,7 +2348,9 @@ void Control::saveImpl(bool saveAs, std::function<void(bool)> callback) {
 
     this->doc->lock_shared();
     fs::path filepath = this->doc->getFilepath();
-    const bool changedOnDisk = this->doc->isFileChangedOnDisk();
+    const bool changedOnDisk =
+            this->doc->isFileChangedOnDisk() ||
+            (this->doc->isAttachPdf() && this->doc->isPdfCopyChangedOnDisk(SaveHandler::getAttachedPdfPath(filepath)));
     this->doc->unlock_shared();
 
     if (saveAs || filepath.empty()) {
