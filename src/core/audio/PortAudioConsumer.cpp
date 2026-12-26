@@ -44,7 +44,14 @@ auto PortAudioConsumer::getSelectedOutputDevice() const -> DeviceInfo {
     }
 }
 
-auto PortAudioConsumer::isPlaying() const -> bool { return this->outputStream && this->outputStream->isActive(); }
+auto PortAudioConsumer::isPlaying() const -> bool {
+    try {
+        return this->outputStream && this->outputStream->isActive();
+    } catch (const portaudio::PaException& e) {
+        g_warning("PortAudioConsumer: The state of the stream is unknown\nCaused by: %s", e.what());
+        return false;
+    }
+}
 
 auto PortAudioConsumer::startPlaying() -> bool {
     // Abort a playback stream if one is currently active

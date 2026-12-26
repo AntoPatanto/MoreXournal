@@ -54,6 +54,8 @@
 #include <sndfile.h>
 
 #include "audio/AudioPlayer.h"
+#include "audio/AudioQueue.h"
+#include "audio/PortAudioConsumer.h"
 #include "audio/SNDFileCpp.h"
 #include "audio/VorbisProducer.h"
 #include "control/AudioController.h"
@@ -589,6 +591,12 @@ struct AudioPlayerTestAccess {
     static bool isProducerRunning(const AudioPlayer& player) { return player.vorbisProducer->isRunning(); }
 };
 
+struct PortAudioConsumerTestAccess {
+    static void setUnopenedStream(PortAudioConsumer& consumer) {
+        consumer.outputStream = std::make_unique<portaudio::MemFunCallbackStream<PortAudioConsumer>>();
+    }
+};
+
 struct AudioControllerTestAccess {
     static void triggerWriteError(AudioController& controller) { controller.handleWriteError(); }
 };
@@ -681,6 +689,15 @@ TEST_F(AudioSearchCommands, failedPlaybackStartStopsProducerAndDisablesButtons) 
     EXPECT_FALSE(player.isPlaying());
     EXPECT_EQ(enabled(), 0);
     EXPECT_FALSE(state(Action::AUDIO_PAUSE_PLAYBACK));
+}
+
+TEST_F(AudioSearchCommands, portAudioConsumerIsPlayingCatchesPaException) {
+    portaudio::AutoSystem autoSys;
+    AudioPlayer player(*control, *control->getSettings());
+    AudioQueue<float> queue;
+    PortAudioConsumer consumer(player, queue);
+    PortAudioConsumerTestAccess::setUnopenedStream(consumer);
+    EXPECT_NO_THROW(EXPECT_FALSE(consumer.isPlaying()));
 }
 
 TEST_F(AudioSearchCommands, audioWriteErrorStopsRecordingOnceOnUiThread) {
