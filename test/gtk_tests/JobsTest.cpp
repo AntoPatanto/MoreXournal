@@ -22,10 +22,13 @@
 
 #include "control/Control.h"
 #include "control/ScrollHandler.h"
+#include "control/actions/ActionDatabase.h"
 #include "control/jobs/BaseExportJob.h"
 #include "control/jobs/CustomExportJob.h"
 #include "control/jobs/ExportParameters.h"
+#include "control/jobs/SaveJob.h"
 #include "control/jobs/XournalScheduler.h"
+#include "control/layer/LayerController.h"
 #include "control/settings/Settings.h"
 #include "control/zoom/ZoomControl.h"
 #include "dialog/GtkTest.h"
@@ -324,6 +327,41 @@ JOBS_TEST(aFailedExportShowsOneMessage) {
         pump(200);
         EXPECT_EQ(closeMessages(), 1) << "format " << format;
     }
+}
+
+JOBS_TEST(pagesCannotBeDeletedDuringAnExport) {
+    App app(gtkApp);
+    auto enabled = [&](Action a) { return app.control->getActionDatabase()->isActionEnabled(a); };
+    app.control->insertPage(makePage(5), 1, false);
+    ASSERT_TRUE(enabled(Action::DELETE_PAGE));
+    ASSERT_TRUE(enabled(Action::UNDO));
+    ASSERT_FALSE(enabled(Action::GOTO_PREVIOUS));
+
+    app.control->block("Export");
+    app.goTo(1);                     // The user scrolls
+    app.control->undoRedoChanged();  // The user draws
+    EXPECT_FALSE(enabled(Action::DELETE_PAGE));
+    EXPECT_FALSE(enabled(Action::UNDO));
+    app.control->unblock();
+
+    EXPECT_TRUE(enabled(Action::DELETE_PAGE));
+    EXPECT_TRUE(enabled(Action::UNDO));
+    EXPECT_TRUE(enabled(Action::GOTO_PREVIOUS));
+}
+
+JOBS_TEST(theThumbnailOmitsAHiddenPdfBackground) {
+    const auto pdf = makePdf("hidden.pdf", 1, 200);
+    App app(gtkApp);
+    app.openPdf(pdf);
+    auto cornerIsPainted = [&] {
+        SaveJob::updatePreview(app.control.get());
+        const auto preview = app.doc()->getPreview();
+        cairo_surface_flush(preview.get());
+        return *reinterpret_cast<const uint32_t*>(cairo_image_surface_get_data(preview.get())) != 0;
+    };
+    EXPECT_TRUE(cornerIsPainted());
+    app.control->getLayerController()->setLayerVisible(0, false);
+    EXPECT_FALSE(cornerIsPainted());
 }
 
 JOBS_TEST(aVeryTallPageIsDrawn) {

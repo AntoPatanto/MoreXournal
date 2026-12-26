@@ -12,13 +12,16 @@
 #pragma once
 
 #include <cstddef>  // for size_t
+#include <memory>   // for unique_ptr
 #include <string>   // for string
+#include <vector>   // for vector
 
 #include <cairo.h>    // for CAIRO_VERSION, CAIRO_VERSION...
 #include <gtk/gtk.h>  // for GtkTreeModel
 
 #include "control/jobs/BaseExportJob.h"  // for ExportBackgroundType, EXPORT...
-#include "util/ElementRange.h"           // for PageRangeVector
+#include "model/PageRef.h"               // for PageRef
+#include "util/ElementRange.h"           // for PageRangeVector, LayerRangeVector
 
 #include "XojPdfExport.h"  // for XojPdfExport
 #include "filesystem.h"    // for path
@@ -49,6 +52,7 @@ private:
      * background PDF.
      *
      * This requires features available only in cairo 1.16 or newer.
+     * The caller holds the lock of the document.
      */
     void populatePdfOutline();
 #endif
@@ -56,11 +60,15 @@ private:
 protected:
     void configureCairoFontOptions();
     bool endPdf();
-    bool exportPage(size_t page, bool exportPdfBackground = true);
+    /// The pages of the range as they are now: the user can delete or move pages while the export runs
+    std::vector<PageRef> getPages(const PageRangeVector& range) const;
+    void setWriteError(const fs::path& file, const fs::filesystem_error& e);
+    /// @param layers The layers to draw, or nullptr for the visible ones
+    bool exportPage(const PageRef& page, bool exportPdfBackground, const LayerRangeVector* layers);
     /**
      * Export as a PDF document where each additional layer creates a
      * new page */
-    bool exportPageLayers(size_t page);
+    bool exportPageLayers(const PageRef& page);
 
     /**
      * @brief Select layers to export by parsing str

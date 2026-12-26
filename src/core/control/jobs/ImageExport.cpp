@@ -1,6 +1,6 @@
 #include "ImageExport.h"
 
-#include <algorithm>  // for max
+#include <algorithm>  // for count_if, max
 #include <cmath>      // for round
 #include <cstddef>    // for size_t
 #include <cstdint>    // for uint8_t
@@ -153,7 +153,7 @@ auto ImageExport::getFilenameWithNumber(size_t no) const -> fs::path {
 
 /**
  * @brief Export a single PNG/SVG page
- * @param pageId The index of the page being exported
+ * @param page The page being exported
  * @param id The number of the page being exported
  * @param zoomRatio The zoom ratio for PNG exports with fixed DPI
  * @param format The format of the exported image
@@ -201,9 +201,9 @@ cairo_status_t pngStreamWriteCallback(void* closure, const unsigned char* data, 
 
 }  // namespace
 
-void ImageExport::exportImagePage(size_t pageId, size_t id, double zoomRatio, ExportFormat format, DocumentView& view) {
+void ImageExport::exportImagePage(const ConstPageRef& page, size_t id, double zoomRatio, ExportFormat format,
+                                  DocumentView& view) {
     std::shared_lock<Document> lock(*doc);
-    ConstPageRef page = doc->getPage(pageId);
 
     zoomRatio = createSurface(page->getWidth(), page->getHeight(), id, zoomRatio);
 
@@ -284,22 +284,23 @@ bool ImageExport::surfaceToPngBytes(cairo_surface_t* surface, std::vector<uint8_
  * @param stateListener A listener to track the export progress
  */
 void ImageExport::exportGraphics(ProgressListener* stateListener) {
-    // don't lock the page here for the whole flow, else we get a dead lock...
-    // the ui is blocked, so there should be no changes...
-    auto count = doc->getPageCount();
-
+    // don't lock the document here for the whole flow, else we get a dead lock...
     bool onePage = ((this->exportRange.size() == 1) && (this->exportRange[0].first == this->exportRange[0].last));
 
-    std::vector<char> selectedPages(count, 0);
-    size_t selectedCount = 0;
-    for (PageRangeEntry const& e: this->exportRange) {
-        for (size_t x = e.first; x <= e.last; x++) {
-            selectedPages[x] = true;
-            selectedCount++;
+    // Taken now, because the user can delete or move pages while the export runs. A null page is not selected.
+    std::vector<ConstPageRef> selectedPages;
+    {
+        std::shared_lock<Document> lock(*doc);
+        selectedPages.resize(doc->getPageCount());
+        for (PageRangeEntry const& e: this->exportRange) {
+            for (size_t x = e.first; x <= e.last && x < selectedPages.size(); x++) {
+                selectedPages[x] = doc->getPage(x);
+            }
         }
     }
 
-    stateListener->setMaximumState(selectedCount);
+    stateListener->setMaximumState(static_cast<size_t>(
+            std::count_if(selectedPages.begin(), selectedPages.end(), [](const auto& p) { return p != nullptr; })));
 
     /*
      * Compute the zoomRatio only once if using DPI as a PNG quality criterion
@@ -312,14 +313,14 @@ void ImageExport::exportGraphics(ProgressListener* stateListener) {
     DocumentView view;
     size_t current = 0;
 
-    for (size_t i = 0; i < count; i++) {
+    for (size_t i = 0; i < selectedPages.size(); i++) {
         auto id = i + 1;
         if (onePage) {
             id = SINGLE_PAGE;
         }
 
         if (selectedPages[i]) {
-            exportImagePage(i, id, zoomRatio, format, view);
+            exportImagePage(selectedPages[i], id, zoomRatio, format, view);
             stateListener->setCurrentState(++current);
         }
     }

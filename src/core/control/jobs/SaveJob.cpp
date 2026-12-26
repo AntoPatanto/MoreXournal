@@ -46,7 +46,7 @@ static xoj::util::CairoSurfaceSPtr renderPreview(const PageRef& page, const XojP
     // We don't have access to a PdfCache on which DocumentView relies for PDF backgrounds.
     // We thus print the PDF background by hand.
     if (page->getBackgroundType().isPdfPage()) {
-        if (pdfPage) {
+        if (pdfPage && page->isLayerVisible(0)) {
             pdfPage->render(cr);
         }
         flags.showPDF = xoj::view::HIDE_PDF_BACKGROUND;  // Already printed (if any)

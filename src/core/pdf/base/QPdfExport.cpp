@@ -67,7 +67,7 @@ static void updatePageLabels(QPDF& background, size_t originalPageCount,
         if (bgStart == npos) {
             // Give inserted non-PDF pages an empty label entry so following PDF pages keep their labels.
             newLabels.push_back(QPDFObjectHandle::newInteger(as_signed(i)));
-            newLabels.push_back(QPDFPageLabelDocumentHelper::pageLabelDict(pl_none, 1, ""));
+            newLabels.push_back(QPDFObjectHandle::newDictionary());
             while (i < outputPageInfos.size() && outputPageInfos[i].pdfBackgroundPageNumber == npos) {
                 ++i;
             }
@@ -217,6 +217,11 @@ bool QPdfExport::overlayAndSave(const fs::path& saveDestination, std::stringstre
                             if (!bgAcroForm) {
                                 bgAcroForm = std::make_unique<QPDFAcroFormDocumentHelper>(background);
                                 overlayAcroForm = std::make_unique<QPDFAcroFormDocumentHelper>(overlay);
+                            }
+                            // Copies of a page share an indirect array, and copyAnnotations() adds to it in place
+                            if (auto annots = page.getObjectHandle().getKey("/Annots");
+                                annots.isArray() && annots.isIndirect()) {
+                                page.getObjectHandle().replaceKey("/Annots", annots.shallowCopy());
                             }
                             // Form XObjects carry drawing commands only, not /Annots such as Cairo link tags.
                             page.copyAnnotations(overlayPages[overlayPagesConsumed], m, bgAcroForm.get(),

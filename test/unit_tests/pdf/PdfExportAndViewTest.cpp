@@ -16,10 +16,14 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
+#include <shared_mutex>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #include <cairo-pdf.h>
@@ -35,7 +39,6 @@
 #endif
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFPageDocumentHelper.hh>
-#include <qpdf/QPDFPageLabelDocumentHelper.hh>
 #include <qpdf/QPDFWriter.hh>
 #endif
 
@@ -171,6 +174,7 @@ std::unique_ptr<Link> makeLink(double x, double y, const std::string& text, cons
 
 class TestXojPage: public XojPage {
 public:
+    using XojPage::addLayer;
     using XojPage::setLayerVisible;
     using XojPage::XojPage;
 };
@@ -189,6 +193,44 @@ PixelRGBA pixelAt(cairo_surface_t* surf, int x, int y) {
     const uint32_t px = *reinterpret_cast<const uint32_t*>(data + y * stride + x * 4);
     return {static_cast<uint8_t>((px >> 16) & 0xff), static_cast<uint8_t>((px >> 8) & 0xff),
             static_cast<uint8_t>(px & 0xff), static_cast<uint8_t>((px >> 24) & 0xff)};
+}
+
+std::vector<std::string> getUris(const std::vector<XojPdfPage::Link>& links) {
+    std::vector<std::string> uris;
+    for (const auto& l: links) {
+        if (auto uri = l.action->getDestination()->getURI()) {
+            uris.push_back(*uri);
+        }
+    }
+    return uris;
+}
+
+std::vector<PdfExportBackend> allBackends() {
+#ifdef ENABLE_QPDF
+    return {PdfExportBackend::CAIRO, PdfExportBackend::QPDF};
+#else
+    return {PdfExportBackend::CAIRO};
+#endif
+}
+
+/// Does something as soon as the first page is exported
+class AfterFirstPage: public ProgressListener {
+public:
+    explicit AfterFirstPage(std::function<void()> action): action(std::move(action)) {}
+    void setMaximumState(size_t) override {}
+    void setCurrentState(size_t state) override {
+        if (state == 1) {
+            action();
+        }
+    }
+
+private:
+    std::function<void()> action;
+};
+
+std::string readFile(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
 }
 
 std::string dumpOutline(XojPdfBookmarkIterator* iter) {
@@ -276,6 +318,93 @@ TEST(PdfExportAndViewTest, qpdfUserUnitAndOversizedCropBoxAlignAnnotations) {
         EXPECT_GT(center.g, 200) << "Stroke shifted or scaled toward center for " << srcPdf.filename();
     }
 }
+
+TEST(PdfExportAndViewTest, qpdfPutsLinksWhereTheyAreOnRotatedPages) {
+    TempDir tmp;
+    const fs::path basePdf = tmp.path("base.pdf");
+    createSimpleTextPdf(basePdf, {"Base"}, 300.0, 400.0);
+
+    for (int angle: {90, 180, 270}) {
+        const fs::path rotatedPdf = tmp.path("rotated" + std::to_string(angle) + ".pdf");
+        {
+            QPDF q;
+            q.processFile(basePdf.string().c_str());
+            auto pages = QPDFPageDocumentHelper(q).getAllPages();
+            pages[0].getObjectHandle().replaceKey("/Rotate", QPDFObjectHandle::newInteger(angle));
+            const std::string outName = rotatedPdf.string();  // The writer keeps the pointer
+            QPDFWriter w(q, outName.c_str());
+            w.write();
+        }
+        DocumentHandler handler;
+        Document doc(&handler);
+        ASSERT_TRUE(doc.readPdf(rotatedPdf, /*initPages=*/true, false));
+        doc.getPage(0)->getSelectedLayer()->addElement(makeLink(30.0, 60.0, "Link", "https://example.com/"));
+
+        // Cairo writes pages without rotation, so its links show where they have to be
+        std::vector<XojPdfRectangle> bounds;
+        for (auto backend: {PdfExportBackend::CAIRO, PdfExportBackend::QPDF}) {
+            const fs::path outPdf = tmp.path("out.pdf");
+            auto exporter = XojPdfExportFactory::createExport(&doc, nullptr, backend);
+            ASSERT_TRUE(exporter->createPdf(outPdf, false)) << exporter->getLastError();
+            XojPdfDocument exported;
+            GError* err = nullptr;
+            ASSERT_TRUE(exported.load(outPdf, "", &err)) << (err ? err->message : "");
+            const auto links = exported.getPage(0)->getLinks();
+            ASSERT_EQ(links.size(), 1U);
+            bounds.push_back(links[0].bounds);
+        }
+        EXPECT_NEAR(bounds[0].x1, 30.0, 5.0);
+        EXPECT_NEAR(bounds[0].y1, 60.0, 5.0);
+        EXPECT_NEAR(bounds[1].x1, bounds[0].x1, 1.0) << "rotated by " << angle;
+        EXPECT_NEAR(bounds[1].y1, bounds[0].y1, 1.0) << "rotated by " << angle;
+        EXPECT_NEAR(bounds[1].x2, bounds[0].x2, 1.0) << "rotated by " << angle;
+        EXPECT_NEAR(bounds[1].y2, bounds[0].y2, 1.0) << "rotated by " << angle;
+    }
+}
+
+TEST(PdfExportAndViewTest, qpdfAddsALinkToOneCopyOfAPageOnly) {
+    TempDir tmp;
+    const fs::path basePdf = tmp.path("base.pdf");
+    createSimpleTextPdf(basePdf, {"Base"});
+    const fs::path sharedPdf = tmp.path("shared.pdf");
+    {
+        QPDF q;
+        q.processFile(basePdf.string().c_str());
+        auto annot = q.makeIndirectObject(
+                QPDFObjectHandle::parse("<< /Type /Annot /Subtype /Link /Rect [10 10 50 50] /Border [0 0 0] "
+                                        "/A << /S /URI /URI (https://old.example/) >> >>"));
+        auto annots = q.makeIndirectObject(QPDFObjectHandle::newArray(std::vector<QPDFObjectHandle>{annot}));
+        QPDFPageDocumentHelper(q).getAllPages()[0].getObjectHandle().replaceKey("/Annots", annots);
+        const std::string outName = sharedPdf.string();  // The writer keeps the pointer
+        QPDFWriter w(q, outName.c_str());
+        w.write();
+    }
+
+    for (size_t linked: {0U, 1U}) {
+        DocumentHandler handler;
+        Document doc(&handler);
+        ASSERT_TRUE(doc.readPdf(sharedPdf, /*initPages=*/true, false));
+        auto copy = std::make_shared<XojPage>(300.0, 400.0);
+        copy->setBackgroundPdfPageNr(0);
+        doc.addPage(copy);
+        doc.getPage(linked)->getSelectedLayer()->addElement(makeLink(30.0, 60.0, "New", "https://new.example/"));
+
+        const fs::path outPdf = tmp.path("out.pdf");
+        auto exporter = XojPdfExportFactory::createExport(&doc, nullptr, PdfExportBackend::QPDF);
+        ASSERT_TRUE(exporter->createPdf(outPdf, false)) << exporter->getLastError();
+        XojPdfDocument exported;
+        GError* err = nullptr;
+        ASSERT_TRUE(exported.load(outPdf, "", &err)) << (err ? err->message : "");
+        ASSERT_EQ(exported.getPageCount(), 2U);
+        const std::vector<std::string> old = {"https://old.example/"};
+        const std::vector<std::string> both = {"https://old.example/", "https://new.example/"};
+        for (size_t p: {0U, 1U}) {
+            auto uris = getUris(exported.getPage(p)->getLinks());
+            std::sort(uris.begin(), uris.end(), std::greater<>());
+            EXPECT_EQ(uris, p == linked ? both : old) << "page " << p << ", link on page " << linked;
+        }
+    }
+}
 #endif
 
 TEST(PdfExportAndViewTest, cairoExportHandlesMissingOrOutOfRangePdfPageWithoutCrash) {
@@ -294,7 +423,138 @@ TEST(PdfExportAndViewTest, cairoExportHandlesMissingOrOutOfRangePdfPageWithoutCr
     }
 }
 
-TEST(PdfExportAndViewTest, linksWithQuotesBackslashesAndOnPdfPagesExportInBothBackends) {
+TEST(PdfExportAndViewTest, aFailedExportKeepsTheOldFile) {
+    TempDir tmp;
+    const fs::path outPdf = tmp.path("out.pdf");
+    std::ofstream(outPdf) << "exported before";
+
+    DocumentHandler handler;
+    Document doc(&handler);
+    doc.addPage(std::make_shared<XojPage>(300.0, 400.0));
+    auto page = std::make_shared<XojPage>(300.0, 400.0);
+    page->setBackgroundPdfPageNr(5);
+    doc.addPage(page);
+
+    for (bool progressive: {false, true}) {
+        auto exporter = XojPdfExportFactory::createExport(&doc, nullptr, PdfExportBackend::CAIRO);
+        EXPECT_FALSE(exporter->createPdf(outPdf, progressive));
+        EXPECT_EQ(readFile(outPdf), "exported before");
+        // Nothing is left behind
+        EXPECT_EQ(std::distance(fs::directory_iterator(tmp.dir), fs::directory_iterator{}), 1);
+    }
+
+    doc.deletePage(1);
+    auto exporter = XojPdfExportFactory::createExport(&doc, nullptr, PdfExportBackend::CAIRO);
+    EXPECT_TRUE(exporter->createPdf(outPdf, false)) << exporter->getLastError();
+    EXPECT_EQ(readFile(outPdf).substr(0, 5), "%PDF-");
+    EXPECT_EQ(std::distance(fs::directory_iterator(tmp.dir), fs::directory_iterator{}), 1);
+}
+
+TEST(PdfExportAndViewTest, aPageDeletedDuringAnExportIsStillExported) {
+    TempDir tmp;
+    const fs::path srcPdf = tmp.path("three.pdf");
+    createSimpleTextPdf(srcPdf, {"First", "Second", "Third"});
+
+    DocumentHandler handler;
+    auto deleteFirstPage = [](Document& doc) {
+        doc.lock();
+        doc.deletePage(0);
+        doc.unlock();
+    };
+
+    for (auto backend: allBackends()) {
+        for (bool progressive: {false, true}) {
+            Document doc(&handler);
+            ASSERT_TRUE(doc.readPdf(srcPdf, /*initPages=*/true, false));
+            doc.getPage(2)->getSelectedLayer()->addElement(makeHorizontalStroke(20.0, 180.0, 160.0, 8.0, Colors::red));
+
+            AfterFirstPage listener([&]() { deleteFirstPage(doc); });
+            const fs::path outPdf = tmp.path("out.pdf");
+            auto exporter = XojPdfExportFactory::createExport(&doc, &listener, backend);
+            ASSERT_TRUE(exporter->createPdf(outPdf, progressive)) << exporter->getLastError();
+            ASSERT_EQ(doc.getPageCount(), 2U);
+
+            XojPdfDocument exported;
+            GError* err = nullptr;
+            ASSERT_TRUE(exported.load(outPdf, "", &err)) << (err ? err->message : "");
+            ASSERT_EQ(exported.getPageCount(), 3U);
+            EXPECT_FALSE(exported.getPage(0)->findText("First").empty());
+            EXPECT_FALSE(exported.getPage(1)->findText("Second").empty());
+            EXPECT_FALSE(exported.getPage(2)->findText("Third").empty());
+        }
+    }
+
+    Document doc(&handler);
+    for (int i = 0; i < 3; i++) {
+        doc.addPage(std::make_shared<XojPage>(300.0, 400.0));
+    }
+    AfterFirstPage listener([&]() { deleteFirstPage(doc); });
+    const PageRangeVector range = {{0, 2}};  // The export keeps a reference to it
+    ImageExport images(&doc, tmp.path("page.png"), EXPORT_GRAPHICS_PNG, EXPORT_BACKGROUND_ALL, range);
+    images.exportGraphics(&listener);
+    EXPECT_EQ(images.getLastErrorMsg(), "");
+    EXPECT_TRUE(fs::exists(tmp.path("page-1.png")));
+    EXPECT_TRUE(fs::exists(tmp.path("page-2.png")));
+    EXPECT_TRUE(fs::exists(tmp.path("page-3.png")));
+}
+
+TEST(PdfExportAndViewTest, progressiveExportDoesNotChangeWhichLayersAreVisible) {
+    TempDir tmp;
+    DocumentHandler handler;
+    Document doc(&handler);
+    auto page = std::make_shared<TestXojPage>(200.0, 200.0);
+    for (int i = 0; i < 3; i++) {
+        if (i > 0) {  // A new page has one layer
+            page->addLayer(new Layer());
+        }
+        auto* layer = page->getLayers().back();
+        for (int k = 0; k < 2000; k++) {  // The export has to last long enough to look at the layers meanwhile
+            layer->addElement(makeHorizontalStroke(20.0, 180.0, 40.0 + 50.0 * i, 8.0, Colors::red));
+        }
+    }
+    page->setLayerVisible(2, false);
+    doc.addPage(page);
+
+    std::atomic<bool> done{false};
+    std::atomic<int> looks{0};
+    std::atomic<bool> changed{false};
+    std::thread screen([&]() {
+        while (!done) {
+            {
+                std::shared_lock lock(doc);
+                changed = changed || !page->isLayerVisible(1) || page->isLayerVisible(2) || !page->isLayerVisible(3);
+            }
+            looks++;
+            std::this_thread::yield();
+        }
+    });
+    const fs::path outPdf = tmp.path("progressive.pdf");
+    auto exporter = XojPdfExportFactory::createExport(&doc, nullptr, PdfExportBackend::CAIRO);
+    const bool ok = exporter->createPdf(outPdf, true);
+    done = true;
+    screen.join();
+    ASSERT_TRUE(ok) << exporter->getLastError();
+    EXPECT_GT(looks, 0);
+    EXPECT_FALSE(changed);
+
+    // One page for each layer, with that layer and the ones below it
+    XojPdfDocument exported;
+    GError* err = nullptr;
+    ASSERT_TRUE(exported.load(outPdf, "", &err)) << (err ? err->message : "");
+    ASSERT_EQ(exported.getPageCount(), 3U);
+    for (int p = 0; p < 3; p++) {
+        cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 200, 200);
+        cairo_t* cr = cairo_create(surf);
+        exported.getPage(static_cast<size_t>(p))->render(cr);
+        cairo_destroy(cr);
+        for (int i = 0; i < 3; i++) {
+            EXPECT_EQ(pixelAt(surf, 100, 40 + 50 * i).g < 50, i <= p) << "layer " << i + 1 << " on page " << p + 1;
+        }
+        cairo_surface_destroy(surf);
+    }
+}
+
+TEST(PdfExportAndViewTest, linksWithSpecialCharactersAndOnPdfPagesExportInBothBackends) {
     TempDir tmp;
     const fs::path srcPdf = tmp.path("linksrc.pdf");
     createSimpleTextPdf(srcPdf, {"Page with links"});
@@ -307,11 +567,13 @@ TEST(PdfExportAndViewTest, linksWithQuotesBackslashesAndOnPdfPagesExportInBothBa
     const std::string quoteUrl = "https://en.wikipedia.org/wiki/Bayes'_theorem";
     const std::string slashUrl = "https://example.com/trailing\\";
     const std::string injectUrl = "https://safe.example/' uri='https://evil.example";
+    const std::string accentUrl = "https://it.wikipedia.org/wiki/Citt\xC3\xA0";
 
     auto* layer = doc.getPage(0)->getSelectedLayer();
     layer->addElement(makeLink(20.0, 40.0, "Bayes", quoteUrl));
     layer->addElement(makeLink(20.0, 100.0, "Slash", slashUrl));
     layer->addElement(makeLink(20.0, 160.0, "Inject", injectUrl));
+    layer->addElement(makeLink(20.0, 220.0, "Accent", accentUrl));
 
     std::vector<PdfExportBackend> backends = {PdfExportBackend::CAIRO};
 #ifdef ENABLE_QPDF
@@ -327,17 +589,13 @@ TEST(PdfExportAndViewTest, linksWithQuotesBackslashesAndOnPdfPagesExportInBothBa
         GError* err = nullptr;
         ASSERT_TRUE(exported.load(outPdf, "", &err)) << (err ? err->message : "");
         ASSERT_EQ(exported.getPageCount(), 1U);
-        auto links = exported.getPage(0)->getLinks();
+        const auto links = exported.getPage(0)->getLinks();
 
-        std::vector<std::string> uris;
-        for (const auto& l: links) {
-            if (auto uri = l.action->getDestination()->getURI()) {
-                uris.push_back(*uri);
-            }
-        }
+        const auto uris = getUris(links);
         EXPECT_NE(std::find(uris.begin(), uris.end(), quoteUrl), uris.end());
         EXPECT_NE(std::find(uris.begin(), uris.end(), slashUrl), uris.end());
         EXPECT_NE(std::find(uris.begin(), uris.end(), injectUrl), uris.end());
+        EXPECT_NE(std::find(uris.begin(), uris.end(), "https://it.wikipedia.org/wiki/Citt%C3%A0"), uris.end());
         EXPECT_EQ(std::find(uris.begin(), uris.end(), "https://evil.example"), uris.end());
     }
 }
@@ -585,9 +843,9 @@ TEST(PdfExportAndViewTest, qpdfRebuildsPageLabelsAndWritesCleanModDate) {
         q.processFile(rawPdf.string().c_str());
         std::vector<QPDFObjectHandle> nums;
         nums.push_back(QPDFObjectHandle::newInteger(0));
-        nums.push_back(QPDFPageLabelDocumentHelper::pageLabelDict(pl_roman_lower, 1, ""));
+        nums.push_back(QPDFObjectHandle::parse("<< /S /r >>"));
         nums.push_back(QPDFObjectHandle::newInteger(2));
-        nums.push_back(QPDFPageLabelDocumentHelper::pageLabelDict(pl_digits, 1, ""));
+        nums.push_back(QPDFObjectHandle::parse("<< /S /D >>"));
         QPDFObjectHandle pl = QPDFObjectHandle::newDictionary();
         pl.replaceKey("/Nums", QPDFObjectHandle::newArray(nums));
         q.getRoot().replaceKey("/PageLabels", q.makeIndirectObject(pl));
