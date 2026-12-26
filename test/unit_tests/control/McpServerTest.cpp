@@ -109,7 +109,12 @@ auto pumpUntilReady(std::future<T> fut) -> T {
 }
 
 void pumpFor(std::chrono::milliseconds duration) {
-    pumpUntilReady(std::async(std::launch::async, [duration] { std::this_thread::sleep_for(duration); }));
+    const auto end = std::chrono::steady_clock::now() + duration;
+    do {
+        while (g_main_context_iteration(nullptr, FALSE)) {}
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));  // Takes much longer with the timer of Windows
+    } while (std::chrono::steady_clock::now() < end);
+    while (g_main_context_iteration(nullptr, FALSE)) {}
 }
 
 /// A connection whose requests can be sent in parts

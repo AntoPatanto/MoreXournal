@@ -971,6 +971,7 @@ TEST(PdfExportAndViewTest, exportSucceedsAfterRemovePdfBackgroundWithZipPdfAndDe
         EXPECT_EQ(exported.getPageCount(), doc->getPageCount());
     }
 
+#ifndef _WIN32  // Windows does not remove a file that is open
     // Case C: External PDF deleted after being opened.
     {
         const fs::path extPdf = tmp.path("ephemeral.pdf");
@@ -990,4 +991,5 @@ TEST(PdfExportAndViewTest, exportSucceedsAfterRemovePdfBackgroundWithZipPdfAndDe
         ASSERT_TRUE(exported.load(outPdf, "", &err)) << (err ? err->message : "");
         EXPECT_EQ(exported.getPageCount(), 1U);
     }
+#endif
 }

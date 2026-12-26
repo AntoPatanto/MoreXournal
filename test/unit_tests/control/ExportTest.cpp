@@ -47,7 +47,10 @@ protected:
         dir = Util::fromGFilename(d);
         g_free(d);
     }
-    void TearDown() override { fs::remove_all(dir); }
+    void TearDown() override {
+        doc.resetPdf();  // Windows does not remove a file that is open
+        fs::remove_all(dir);
+    }
 
     static void annotate(const PageRef& page) {
         auto stroke = std::make_unique<Stroke>();

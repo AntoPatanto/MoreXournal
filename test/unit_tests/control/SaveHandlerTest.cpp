@@ -129,10 +129,12 @@ TEST_F(SaveHandlerTest, attachedPdfIsNotRewrittenBySavingAgain) {
     EXPECT_EQ(save(*loaded, target), "");
     EXPECT_TRUE(fs::equivalent(pdf, link));
 
+#ifndef _WIN32  // Windows does not remove a file that is open
     // But a lost one is written again
     fs::remove(pdf);
     EXPECT_EQ(save(doc, target), "");
     EXPECT_TRUE(fs::exists(pdf));
+#endif
 }
 
 TEST_F(SaveHandlerTest, unreadablePdfFollowsTheDocument) {
@@ -224,6 +226,16 @@ TEST_F(SaveHandlerTest, attachedPdfWrittenByAnotherWindowIsReplaced) {
 
     Document second(&documentHandler);
     ASSERT_TRUE(second.readPdf(makePdf("three.pdf", 3), true, true));
+#ifdef _WIN32
+    // Windows does not replace the PDF that the first document reads, so neither file may change
+    const auto notes = read(target);
+    EXPECT_NE(save(second, target), "");
+    EXPECT_EQ(read(target), notes);
+    EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 1U);
+    loaded.reset();
+    EXPECT_EQ(save(second, target), "");
+    EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 3U);
+#else
     EXPECT_EQ(save(second, target), "");
     EXPECT_EQ(save(*loaded, target), "");
     EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 1U);
@@ -231,6 +243,7 @@ TEST_F(SaveHandlerTest, attachedPdfWrittenByAnotherWindowIsReplaced) {
     EXPECT_EQ(save(second, target), "");
     EXPECT_EQ(save(first, target), "");
     EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 1U);
+#endif
 }
 
 TEST_F(SaveHandlerTest, pdfChosenWhileSavingIsWrittenByTheNextSave) {
