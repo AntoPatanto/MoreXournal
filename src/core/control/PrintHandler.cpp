@@ -90,7 +90,7 @@ inline void handlePrintError(GError*& error, const char* message) {
 }  // namespace
 
 // Todo: maybe loop over this twice,
-void PrintHandler::print(Document* doc, size_t currentPage, GtkWindow* parent) {
+bool PrintHandler::print(Document* doc, size_t currentPage, GtkWindow* parent) {
     GtkPrintSettings* settings{};
     auto filepath = Util::getConfigFile(PRINT_CONFIG_FILE);
     if (fs::exists(filepath)) {
@@ -127,4 +127,5 @@ void PrintHandler::print(Document* doc, size_t currentPage, GtkWindow* parent) {
     }
 
     g_object_unref(op);
+    return res != GTK_PRINT_OPERATION_RESULT_ERROR;
 }

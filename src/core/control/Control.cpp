@@ -2132,16 +2132,18 @@ void Control::print() {
     //  * the application gets blocked, so that the pages don't change between the first one and the last one.
     const bool wasBlocked = this->isBlocking;
     block(_("Print"));
+    bool printed = false;
     {
         PrintGuard guard{this->isPrinting};
-        PrintHandler::print(this->doc, getCurrentPageNo(), this->getGtkWindow());
+        printed = PrintHandler::print(this->doc, getCurrentPageNo(), this->getGtkWindow());
     }
     if (!wasBlocked) {
         unblock();
         this->win->getXournal()->requestFocus();
     }
 
-    if (std::exchange(this->quitAfterPrinting, false)) {
+    // Quitting would close the error message with the window
+    if (std::exchange(this->quitAfterPrinting, false) && printed) {
         quit();
     }
 }

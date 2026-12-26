@@ -18,5 +18,6 @@
 class Document;
 
 namespace PrintHandler {
-void print(Document* doc, size_t currentPage, GtkWindow* parent);
-}
+/// @return false if an error stopped the printing. The user is told in a dialog that is still open then.
+bool print(Document* doc, size_t currentPage, GtkWindow* parent);
+}  // namespace PrintHandler
