@@ -533,7 +533,9 @@ auto Util::normalizeAssetPath(const fs::path& asset, const fs::path& base, PathS
             if (baseCanonical != basenormal) {
                 // If the note's folder goes through a symlink, ".." in a lexical path crosses the symlink target on
                 // load.
-                return fs::weakly_canonical(asset)
+                // The asset keeps its own name, even if it is a symlink itself.
+                const auto absolute = fs::absolute(asset);
+                return (fs::weakly_canonical(absolute.parent_path()) / absolute.filename())
                         .lexically_proximate(baseCanonical)
                         .lexically_normal()
                         .generic_u8string();
