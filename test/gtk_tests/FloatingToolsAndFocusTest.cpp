@@ -1,0 +1,169 @@
+/*
+ * MoreXournal
+ *
+ * GTK integration tests for FloatingTools (tooltips, RTL layout) and ShapeToolbox F6 focus cycling
+ *
+ * @license GNU GPLv2 or later
+ */
+
+#include <cstring>
+#include <memory>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include <gtk/gtk.h>
+
+#include "control/Control.h"
+#include "control/layer/LayerController.h"
+#include "control/tools/EditSelection.h"
+#include "control/zoom/ZoomControl.h"
+#include "dialog/GtkTest.h"
+#include "gui/GladeSearchpath.h"
+#include "gui/MainWindow.h"
+#include "gui/PageView.h"
+#include "gui/ShapeToolbox.h"
+#include "gui/XournalView.h"
+#include "model/Document.h"
+#include "model/Layer.h"
+#include "model/ShapeInfo.h"
+#include "model/Stroke.h"
+#include "model/XojPage.h"
+#include "util/PathUtil.h"
+
+#include "config-test.h"
+
+namespace {
+
+void pump(int64_t ms) {
+    const int64_t deadline = g_get_monotonic_time() + ms * 1000;
+    do {
+        while (g_main_context_iteration(nullptr, FALSE)) {}
+        g_usleep(500);
+    } while (g_get_monotonic_time() < deadline);
+}
+
+GtkWidget* findByName(GtkWidget* root, const char* name) {
+    if (!root) {
+        return nullptr;
+    }
+    if (const char* n = gtk_widget_get_name(root); n && std::strcmp(n, name) == 0) {
+        return root;
+    }
+    if (GTK_IS_CONTAINER(root)) {
+        GList* children = gtk_container_get_children(GTK_CONTAINER(root));
+        GtkWidget* found = nullptr;
+        for (GList* l = children; l && !found; l = l->next) {
+            found = findByName(GTK_WIDGET(l->data), name);
+        }
+        g_list_free(children);
+        return found;
+    }
+    return nullptr;
+}
+
+void collectButtons(GtkWidget* root, std::vector<GtkWidget*>& out) {
+    if (!root) {
+        return;
+    }
+    if (GTK_IS_BUTTON(root)) {
+        out.push_back(root);
+        return;
+    }
+    if (GTK_IS_CONTAINER(root)) {
+        GList* children = gtk_container_get_children(GTK_CONTAINER(root));
+        for (GList* l = children; l; l = l->next) {
+            collectButtons(GTK_WIDGET(l->data), out);
+        }
+        g_list_free(children);
+    }
+}
+
+bool isDescendantOrSelf(GtkWidget* w, GtkWidget* ancestor) {
+    return w && ancestor && (w == ancestor || gtk_widget_is_ancestor(w, ancestor));
+}
+
+struct FloatingApp {
+    GladeSearchpath gladeSearchPath;
+    std::unique_ptr<Control> control;
+    std::unique_ptr<MainWindow> window;
+    GtkTextDirection savedDir;
+
+    FloatingApp(GtkApplication* app, GtkTextDirection dir = GTK_TEXT_DIR_LTR, int width = 1400, int height = 900):
+            savedDir(gtk_widget_get_default_direction()) {
+        gtk_widget_set_default_direction(dir);
+        gladeSearchPath.addSearchDirectory(GET_UI_FOLDER);
+        gladeSearchPath.addSearchDirectory(Util::getExePath().parent_path() / "resources-templates");
+        control = std::make_unique<Control>(G_APPLICATION(app), &gladeSearchPath);
+        window = std::make_unique<MainWindow>(&gladeSearchPath, control.get(), app);
+        control->initWindow(window.get(), true);
+        window->populate(&gladeSearchPath);
+        gtk_window_set_default_size(GTK_WINDOW(window->getWindow()), width, height);
+        gtk_window_resize(GTK_WINDOW(window->getWindow()), width, height);
+        window->show(nullptr);
+        control->newFile();
+        pump(150);
+    }
+
+    ~FloatingApp() {
+        window->getXournal()->clearSelection();
+        window.reset();
+        control.reset();
+        gtk_widget_set_default_direction(savedDir);
+    }
+
+    GtkWidget* overlay() { return window->get("mainOverlay"); }
+
+    void sendKey(guint keyval, GdkModifierType state = static_cast<GdkModifierType>(0)) {
+        GtkWidget* win = window->getWindow();
+        GdkEvent* ev = gdk_event_new(GDK_KEY_PRESS);
+        ev->key.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(win)));
+        ev->key.send_event = TRUE;
+        ev->key.time = GDK_CURRENT_TIME;
+        ev->key.state = state;
+        ev->key.keyval = keyval;
+        gtk_widget_event(win, ev);
+        gdk_event_free(ev);
+        pump(20);
+    }
+};
+
+}  // namespace
+
+// Item 4: zoom buttons inside the overlay need an EventBox window so GTK 3 shows their tooltips
+class ZoomButtonsTooltipWindowTest: public GtkTest {
+    void runTest(GtkApplication* gtkApp) override {
+        FloatingApp app(gtkApp);
+        GtkWidget* zoom = findByName(app.overlay(), "zoomFloat");
+        ASSERT_NE(zoom, nullptr);
+
+        std::vector<GtkWidget*> buttons;
+        collectButtons(zoom, buttons);
+        ASSERT_EQ(buttons.size(), 4U);
+
+        for (GtkWidget* btn: buttons) {
+            GtkWidget* eventBox = gtk_widget_get_ancestor(btn, GTK_TYPE_EVENT_BOX);
+            EXPECT_NE(eventBox, nullptr) << "zoom button must be wrapped in a GtkEventBox";
+            if (eventBox) {
+                EXPECT_TRUE(isDescendantOrSelf(eventBox, zoom));
+                EXPECT_TRUE(gtk_widget_get_has_window(eventBox));
+                EXPECT_NE(gtk_widget_get_window(eventBox), gtk_widget_get_window(app.overlay()));
+            }
+            char* tip = gtk_widget_get_tooltip_text(btn);
+            EXPECT_NE(tip, nullptr);
+            if (tip) {
+                EXPECT_GT(std::strlen(tip), 0U);
+                g_free(tip);
+            }
+        }
+
+        // Clicking zoom in still works through the EventBox wrapper
+        const double zoomBefore = app.control->getZoomControl()->getZoom();
+        gtk_button_clicked(GTK_BUTTON(buttons[2]));
+        pump(50);
+        EXPECT_GT(app.control->getZoomControl()->getZoom(), zoomBefore);
+    }
+};
+TEST_F(ZoomButtonsTooltipWindowTest, zoomButtonsHaveOwnEventBoxWindowAndStayClickable) {}
+
