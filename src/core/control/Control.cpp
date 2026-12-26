@@ -188,8 +188,8 @@ Control::~Control() {
     g_source_remove(this->changeTimout);
     this->enableAutosave(false);
 
+    this->scheduler->stop();  // before the autosave file is deleted, as an autosave job may still write a new one
     deleteLastAutosaveFile();
-    this->scheduler->stop();
     this->changedPages.clear();  // can be removed, will be done by implicit destructor
 
     delete this->pluginController;
@@ -224,6 +224,8 @@ Control::~Control() {
     this->scheduler = nullptr;
     delete this->layerController;
     this->layerController = nullptr;
+
+    XojMsgBox::setDefaultWindow(nullptr);  // The window is gone or about to go
 }
 
 struct Control::MissingPdfData {
