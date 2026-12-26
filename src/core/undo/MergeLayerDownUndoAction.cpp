@@ -47,6 +47,7 @@ auto MergeLayerDownUndoAction::undo(Control* control) -> bool {
     layerController->moveElementsFromLayerToFreeLayer(this->page, this->lowerLayer, this->upperLayerElements,
                                                       this->upperLayer, this->upperLayerPos);
     this->page->setSelectedLayerId(this->upperLayerID);
+    layerController->fireRebuildLayerMenu();  // Again, now with the right layer
     this->undone = true;
 
     return true;
@@ -55,6 +56,7 @@ auto MergeLayerDownUndoAction::undo(Control* control) -> bool {
 auto MergeLayerDownUndoAction::redo(Control* control) -> bool {
     layerController->mergeLayers(this->page, this->lowerLayer, this->upperLayer);
     this->page->setSelectedLayerId(this->lowerLayerID);
+    layerController->fireRebuildLayerMenu();  // Again, now with the right layer
     this->undone = false;
 
     return true;

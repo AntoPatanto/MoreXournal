@@ -398,7 +398,22 @@ TEST_F(UndoPagesLayers, mergeLayerDown) {
         EXPECT_EQ(elements(before[2]), std::vector<const Element*>{c});
         EXPECT_EQ(page()->getSelectedLayerId(), 2);
     }
+
+    // The layer menu shows the layer that is selected afterwards
+    struct SelectedLayer: LayerCtrlListener {
+        void rebuildLayerMenu() override { updateSelectedLayer(); }
+        void layerVisibilityChanged() override {}
+        void updateSelectedLayer() override { id = app->control->getLayerController()->getCurrentLayerId(); }
+        Layer::Index id = 0;
+    } menu;
+    menu.registerListener(layers());
+    fire(Action::REDO);
+    EXPECT_EQ(menu.id, 1);
+    EXPECT_EQ(page()->getSelectedLayerId(), 1);
+    fire(Action::UNDO);
+    EXPECT_EQ(menu.id, 2);
     fire(Action::REDO);  // leaves the action with the merged layer
+    menu.unregisterListener();
 }
 
 TEST_F(UndoPagesLayers, deletingTheOnlyLayer) {
@@ -543,6 +558,10 @@ TEST_F(UndoPagesLayers, appendingPdfPagesOfAMissingPdf) {
     page()->setBackgroundPdfPageNr(2);
     fire(Action::APPEND_NEW_PDF_PAGES);
     EXPECT_EQ(doc()->getPageCount(), 1);
+    GtkWidget* error = findToplevel([](GtkWidget* w) { return GTK_IS_MESSAGE_DIALOG(w); });
+    ASSERT_NE(error, nullptr);
+    gtk_dialog_response(GTK_DIALOG(error), GTK_RESPONSE_OK);
+    pump();
 }
 
 TEST_F(UndoPagesLayers, appendingPdfPagesToReorderedPages) {

@@ -28,13 +28,18 @@ TEST(ModelCopy, layerKeepsNameAndVisibility) {
 }
 
 TEST(ModelCopy, pageKeepsBackgroundNameAndHiddenLayers) {
-    XojPage page(100, 100);
+    struct TestPage: public XojPage {
+        using XojPage::setLayerVisible;
+        using XojPage::XojPage;
+    } page(100, 100);
     page.setBackgroundName("Paper");
     page.getSelectedLayer()->setVisible(false);
+    page.setLayerVisible(0, false);
     XojPage copy(page);
     EXPECT_TRUE(copy.backgroundHasName());
     EXPECT_EQ(copy.getBackgroundName(), "Paper");
     EXPECT_FALSE(copy.isLayerVisible(1));
+    EXPECT_FALSE(copy.isLayerVisible(0));
 }
 
 TEST(ModelCopy, linkKeepsAlignment) {
