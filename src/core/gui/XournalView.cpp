@@ -113,7 +113,7 @@ XournalView::~XournalView() {
     g_source_remove(this->cleanupTimeout);
 
     gtk_widget_destroy(this->widget);
-    this->widget = nullptr;
+    g_clear_object(&this->widget);
 }
 
 
