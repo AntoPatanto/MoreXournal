@@ -2467,6 +2467,7 @@ void Control::deleteRecoveryFile() {
     } catch (const fs::filesystem_error& e) {
         g_warning("Could not delete the recovery file: %s", e.what());
     }
+    releaseRecoveryFile();  // On Windows the file only goes when nobody has it open
     this->recoveryFile.clear();
 }
 
