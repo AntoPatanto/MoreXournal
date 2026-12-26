@@ -124,25 +124,30 @@ void emergencySave() {
 extern "C" void crashHandler(int sig) {
     int crash = ++alreadyCrashed;
 
-    std::cerr << "\n\n\n*************************************************************************\n\n";
-    std::cerr << "[Crash Handler] Crashed " << crash << " time(s) with signal " << sig << std::endl;
-    if (crash == 1) {  // Avoid a loop in case we crash again on emergencySave()
 #ifndef _WIN32
-        // Nothing below is safe in a signal handler. If the crash happened while a lock was held (the one of the heap,
-        // say), it may wait forever: end the process then, so that the wrapper can tell the user about the crash.
+    if (crash == 1) {
+        // Nothing below is safe in a signal handler. If the crash happened while a lock was held (the one of the heap
+        // or of stderr, say), it may wait forever: end the process then, so that the wrapper can tell the user about
+        // the crash.
         std::signal(SIGALRM, SIG_DFL);
         constexpr unsigned int TIMEOUT_IN_SECONDS = 60;  // Way more than any document needs to be saved
         alarm(TIMEOUT_IN_SECONDS);
-
-        // Come back here if emergencySave() crashes the same way, to print the stacktrace nevertheless
-        sigset_t set;
-        sigemptyset(&set);
-        sigaddset(&set, sig);
-        pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
+    }
+    // Come back here if emergencySave() crashes the same way, to print the stacktrace nevertheless
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, sig);
+    sigaddset(&set, SIGALRM);
+    pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
 #endif
+
+    std::cerr << "\n\n\n*************************************************************************\n\n";
+    std::cerr << "[Crash Handler] Crashed " << crash << " time(s) with signal " << sig << std::endl;
+    if (crash == 1) {  // Avoid a loop in case we crash again on emergencySave()
         emergencySave();
     }
-    if (crash <= 2) {
+    static std::atomic<bool> stacktraceStarted = false;
+    if (!stacktraceStarted.exchange(true)) {  // It may be what crashed
         std::cerr << xoj::util::getVersionInfo() << std::endl;
 
         std::cerr << "\nTry to get a stacktrace...\n";
@@ -152,7 +157,7 @@ extern "C" void crashHandler(int sig) {
         std::cerr << std::endl;
     }
 
-#ifdef __unix__
+#ifndef _WIN32
     // Forward the signal for the system's default handling - we may get a coredump
     std::signal(sig, SIG_DFL);
     kill(getpid(), sig);
