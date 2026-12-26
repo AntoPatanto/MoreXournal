@@ -2,6 +2,7 @@
 
 #include <algorithm>  // for max, min, minmax
 #include <memory>     // for __shared_ptr_access
+#include <mutex>      // for lock_guard
 
 #include <gdk/gdk.h>  // for GDK_KEY_Control_L
 
@@ -126,11 +127,14 @@ auto VerticalToolHandler::finalize() -> std::unique_ptr<MoveUndoAction> {
                                                 this->page);
     }
 
-    for (auto&& e: this->elements) {
-        if (dY != 0.0) {
-            e->move(0, dY);
+    {
+        std::lock_guard lock(*this->control->getDocument());
+        for (auto&& e: this->elements) {
+            if (dY != 0.0) {
+                e->move(0, dY);
+            }
+            this->layer->addElement(std::move(e));
         }
-        this->layer->addElement(std::move(e));
     }
     this->elements.clear();
 

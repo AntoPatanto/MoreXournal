@@ -2333,6 +2333,9 @@ void Control::save(std::function<void(bool)> callback) { saveImpl(false, std::mo
 void Control::saveAs(std::function<void(bool)> callback) { saveImpl(true, std::move(callback)); }
 
 void Control::saveImpl(bool saveAs, std::function<void(bool)> callback) {
+    // Also if a save is running: what is not finished yet would not count as a change that it lacks
+    finishPendingInput();
+
     if (this->isSaving) {
         this->afterSave.emplace_back([this, saveAs, callback = std::move(callback)](bool saved) {
             if (!saveAs && (!saved || !this->undoRedo->isChanged())) {
@@ -2344,8 +2347,6 @@ void Control::saveImpl(bool saveAs, std::function<void(bool)> callback) {
         });
         return;
     }
-
-    finishPendingInput();
 
     this->doc->lock_shared();
     fs::path filepath = this->doc->getFilepath();
