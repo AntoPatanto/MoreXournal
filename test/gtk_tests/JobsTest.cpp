@@ -25,7 +25,9 @@
 #include "control/jobs/BaseExportJob.h"
 #include "control/jobs/CustomExportJob.h"
 #include "control/jobs/ExportParameters.h"
+#include "control/jobs/SaveJob.h"
 #include "control/jobs/XournalScheduler.h"
+#include "control/layer/LayerController.h"
 #include "control/settings/Settings.h"
 #include "control/zoom/ZoomControl.h"
 #include "dialog/GtkTest.h"
@@ -324,6 +326,21 @@ JOBS_TEST(aFailedExportShowsOneMessage) {
         pump(200);
         EXPECT_EQ(closeMessages(), 1) << "format " << format;
     }
+}
+
+JOBS_TEST(theThumbnailOmitsAHiddenPdfBackground) {
+    const auto pdf = makePdf("hidden.pdf", 1, 200);
+    App app(gtkApp);
+    app.openPdf(pdf);
+    auto cornerIsPainted = [&] {
+        SaveJob::updatePreview(app.control.get());
+        const auto preview = app.doc()->getPreview();
+        cairo_surface_flush(preview.get());
+        return *reinterpret_cast<const uint32_t*>(cairo_image_surface_get_data(preview.get())) != 0;
+    };
+    EXPECT_TRUE(cornerIsPainted());
+    app.control->getLayerController()->setLayerVisible(0, false);
+    EXPECT_FALSE(cornerIsPainted());
 }
 
 JOBS_TEST(aVeryTallPageIsDrawn) {
