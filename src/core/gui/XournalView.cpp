@@ -113,7 +113,7 @@ XournalView::~XournalView() {
     g_source_remove(this->cleanupTimeout);
 
     gtk_widget_destroy(this->widget);
-    this->widget = nullptr;
+    g_clear_object(&this->widget);
 }
 
 
@@ -874,6 +874,10 @@ auto XournalView::isPageVisible(size_t page, int* visibleHeight) const -> bool {
 }
 
 void XournalView::documentChanged(DocumentChangeType type) {
+    if (type == DOCUMENT_CHANGE_PDF_FILE) {
+        recreatePdfCache();
+        return;
+    }
     if (type != DOCUMENT_CHANGE_CLEARED && type != DOCUMENT_CHANGE_COMPLETE) {
         return;
     }
