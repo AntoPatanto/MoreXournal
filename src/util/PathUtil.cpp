@@ -17,7 +17,7 @@
 
 #include "util/PlaceholderString.h"  // for PlaceholderString
 #include "util/StringUtils.h"        // for replace_pair, StringUtils
-#include "util/Util.h"               // for getPid, execInUiThread
+#include "util/Util.h"               // for execInUiThread
 #include "util/XojMsgBox.h"          // for XojMsgBox
 #include "util/i18n.h"               // for FS, _F, FORMAT_STR
 #include "util/raii/CStringWrapper.h"
@@ -321,12 +321,6 @@ auto Util::getGettextFilepath(fs::path const& localeDir) -> fs::path {
     g_debug("TEXTDOMAINDIR = %s, Platform-specific locale dir = %s, chosen directory = %s", gettextEnv,
             localeDir.string().c_str(), dir.value_or(localeDir).string().c_str());
     return dir.value_or(localeDir);
-}
-
-auto Util::getAutosaveFilepath() -> fs::path {
-    fs::path p(getCacheSubfolder("autosaves"));
-    p /= std::to_string(getPid()) + ".xopp";
-    return p;
 }
 
 auto Util::getConfigFolder() -> fs::path {
@@ -636,6 +630,18 @@ auto Util::isChildOrEquivalent(fs::path const& path, fs::path const& base) -> bo
     };
     auto relativePath = safeCanonical(path).lexically_relative(safeCanonical(base));
     return !relativePath.empty() && *std::begin(relativePath) != "..";
+}
+
+bool Util::haveSameContent(const fs::path& a, const fs::path& b) {
+    std::error_code ecA;
+    std::error_code ecB;
+    if (!fs::is_regular_file(b, ecB) || fs::file_size(a, ecA) != fs::file_size(b, ecB) || ecA || ecB) {
+        return false;
+    }
+    std::ifstream inA(a, std::ios::binary);
+    std::ifstream inB(b, std::ios::binary);
+    using It = std::istreambuf_iterator<char>;
+    return inA && inB && std::equal(It(inA), It(), It(inB), It());
 }
 
 bool Util::safeRenameFile(fs::path const& from, fs::path const& to) {

@@ -356,7 +356,8 @@ private:
     /// Put the frame of the unrotated selection around elements with the given bounds
     void setFrame(const Range& bounds, const Range& snappingBounds);
 
-    /// If the selection lies completely outside of its page, move it to the closest position inside
+    /// If the user moved the selection completely outside of its page, move it to the closest position inside. This
+    /// becomes part of the last undo action.
     void bringBackOntoPage();
 
     /// Whether the underlying page is dark (e.g. dark-recoloured or dark paper colour)

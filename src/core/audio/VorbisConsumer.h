@@ -11,8 +11,11 @@
 
 #pragma once
 
-#include <atomic>  // for atomic
-#include <thread>  // for thread
+#include <atomic>      // for atomic
+#include <functional>  // for function
+#include <string>      // for string
+#include <thread>      // for thread
+#include <utility>     // for move
 
 #include "filesystem.h"  // for path
 
@@ -22,18 +25,23 @@ class AudioQueue;
 
 class VorbisConsumer final {
 public:
-    explicit VorbisConsumer(const Settings& settings, AudioQueue<float>& audioQueue):
-            settings(settings), audioQueue(audioQueue) {}
+    using ErrorCallback = std::function<void(const std::string&)>;
+
+    explicit VorbisConsumer(const Settings& settings, AudioQueue<float>& audioQueue, ErrorCallback onError = {}):
+            settings(settings), audioQueue(audioQueue), onError(std::move(onError)) {}
 
 public:
     bool start(fs::path const& file);
     void join();
     void stop();
+    [[nodiscard]] bool hasWriteError() const { return this->writeError.load(); }
 
 private:
     const Settings& settings;
     AudioQueue<float>& audioQueue;
+    ErrorCallback onError;
 
     std::thread consumerThread{};
     std::atomic<bool> stopConsumer{false};
+    std::atomic<bool> writeError{false};
 };

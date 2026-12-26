@@ -67,7 +67,81 @@ SearchBar::SearchBar(Control* control): control(control) {
                                    GTK_STYLE_PROVIDER(cssTextFild), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 }
 
-SearchBar::~SearchBar() { this->control = nullptr; }
+SearchBar::~SearchBar() {
+    cancelPendingRefresh();
+    this->control = nullptr;
+}
+
+void SearchBar::cancelPendingRefresh() {
+    if (this->refreshIdleId) {
+        g_source_remove(this->refreshIdleId);
+        this->refreshIdleId = 0;
+    }
+    this->pendingRefresh.reset();
+}
+
+void SearchBar::onPageSearchRefreshed(const PageRef& refreshedPage, size_t count, std::optional<size_t> activeIndex) {
+    Document* doc = control->getDocument();
+    if (this->page >= doc->getPageCount() || doc->getPage(this->page) != refreshedPage) {
+        return;
+    }
+    this->pendingRefresh = PendingRefresh{count, activeIndex};
+    if (!this->refreshIdleId) {
+        // Defer widget updates out of the page draw handler
+        this->refreshIdleId = g_idle_add(
+                +[](gpointer data) -> gboolean {
+                    static_cast<SearchBar*>(data)->applyPendingRefresh();
+                    return G_SOURCE_REMOVE;
+                },
+                this);
+    }
+}
+
+void SearchBar::applyPendingRefresh() {
+    this->refreshIdleId = 0;
+    if (!this->pendingRefresh) {
+        return;
+    }
+    const PendingRefresh update = *this->pendingRefresh;
+    this->pendingRefresh.reset();
+
+    MainWindow* win = control->getWindow();
+    if (!gtk_widget_get_visible(win->get("searchBar"))) {
+        return;
+    }
+    const char* text = gtk_entry_get_text(GTK_ENTRY(win->get("searchTextField")));
+    if (*text == 0) {
+        return;
+    }
+
+    GtkWidget* lbSearchState = win->get("lbSearchState");
+    this->occurrences = update.count;
+
+    if (this->occurrences == 0) {
+        this->indexInPage = 0;
+        gtk_label_set_text(GTK_LABEL(lbSearchState), _("Text not found"));
+        gtk_css_provider_load_from_data(cssTextFild, "GtkSearchEntry { color: #ff0000; }", -1, nullptr);
+        return;
+    }
+
+    gtk_css_provider_load_from_data(cssTextFild, "GtkSearchEntry {}", -1, nullptr);
+    if (update.activeIndex) {
+        this->indexInPage = *update.activeIndex;
+        gtk_label_set_text(GTK_LABEL(lbSearchState),
+                           (this->occurrences == 1 ? FC(_F("Text found once on page {1}") % (this->page + 1)) :
+                                                     FC(_F("Text found {1} times on page {2} ({3} of {1})") %
+                                                        this->occurrences % (this->page + 1) % this->indexInPage)));
+    } else {
+        this->indexInPage = 0;
+        if (this->occurrences == 1) {
+            gtk_label_set_text(GTK_LABEL(lbSearchState), _("Text found once on this page"));
+        } else {
+            char* msg = g_strdup_printf(_("Text found %zu times on this page"), this->occurrences);
+            gtk_label_set_text(GTK_LABEL(lbSearchState), msg);
+            g_free(msg);
+        }
+    }
+}
 
 auto SearchBar::searchTextOnCurrentPage(const char* text, size_t index, size_t* occurrences, XojPdfRectangle* matchRect)
         -> bool {
@@ -78,6 +152,7 @@ auto SearchBar::searchTextOnCurrentPage(const char* text, size_t index, size_t* 
 }
 
 void SearchBar::search(const char* text) {
+    cancelPendingRefresh();
     MainWindow* win = control->getWindow();
     GtkWidget* lbSearchState = win->get("lbSearchState");
 
@@ -119,6 +194,7 @@ void SearchBar::buttonCloseSearchClicked(GtkButton* button, SearchBar* searchBar
 
 template <class Fun>
 void SearchBar::search(Fun next) {
+    cancelPendingRefresh();
 
     MainWindow* win = control->getWindow();
     GtkWidget* searchTextField = win->get("searchTextField");
@@ -200,6 +276,7 @@ void SearchBar::showSearchBar(bool show) {
         gtk_widget_grab_focus(searchTextField);
         this->indexInPage = 0;
     } else {
+        cancelPendingRefresh();
         searchActive = false;
         gtk_widget_hide(searchBar);
         const size_t pageCount = control->getDocument()->getPageCount();

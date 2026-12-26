@@ -36,6 +36,7 @@ public:
     void stopPlaying();
 
 private:
+    friend struct PortAudioConsumerTestAccess;
     portaudio::System& sys{portaudio::System::instance()};
     AudioPlayer& audioPlayer;
     AudioQueue<float>& audioQueue;

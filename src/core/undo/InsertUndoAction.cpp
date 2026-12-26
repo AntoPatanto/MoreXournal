@@ -75,7 +75,7 @@ auto InsertsUndoAction::undo(Control* control) -> bool {
     Document* doc = control->getDocument();
     doc->lock();
     for (const Element* elem: this->elements) {
-        this->elementsOwn.emplace_back(this->layer->removeElement(elem).e);
+        this->elementsOwn.emplace_back(this->layer->removeElement(elem));
     }
     doc->unlock();
     for (const Element* elem: this->elements) {
@@ -90,11 +90,13 @@ auto InsertsUndoAction::undo(Control* control) -> bool {
 auto InsertsUndoAction::redo(Control* control) -> bool {
     Document* doc = control->getDocument();
     doc->lock();
-    for (auto&& elem: this->elementsOwn) {
-        this->layer->addElement(std::move(elem));
+    // Not on top: a copy made by dragging lies among the other elements. The last one removed goes first, so that the
+    // positions are valid.
+    for (auto it = this->elementsOwn.rbegin(); it != this->elementsOwn.rend(); ++it) {
+        this->layer->insertElement(std::move(it->e), it->pos);
     }
     doc->unlock();
-    this->elementsOwn = std::vector<ElementPtr>(0);
+    this->elementsOwn.clear();
 
     for (auto&& elem: this->elements) {
         this->page->fireElementChanged(elem);

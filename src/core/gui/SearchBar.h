@@ -11,8 +11,12 @@
 
 #pragma once
 
+#include <optional>
+
 #include <gtk/gtk.h>             // for GtkButton, GtkEntry
 #include <gtk/gtkcssprovider.h>  // for GtkCssProvider
+
+#include "model/PageRef.h"
 
 class Control;
 class XojPdfRectangle;
@@ -23,6 +27,8 @@ public:
     virtual ~SearchBar();
 
     void showSearchBar(bool show);
+    /// Updates the match count after a page's search results were refreshed
+    void onPageSearchRefreshed(const PageRef& refreshedPage, size_t count, std::optional<size_t> activeIndex);
 
 private:
     static void buttonCloseSearchClicked(GtkButton* button, SearchBar* searchBar);
@@ -52,12 +58,21 @@ private:
 
     void search(const char* text);
     bool searchTextOnCurrentPage(const char* text, size_t index, size_t* occurrences, XojPdfRectangle* matchRect);
+    void cancelPendingRefresh();
+    void applyPendingRefresh();
 
 private:
+    struct PendingRefresh {
+        size_t count = 0;
+        std::optional<size_t> activeIndex;
+    };
+
     Control* control;
     GtkCssProvider* cssTextFild;
     size_t page = 0;
     size_t indexInPage = 0;
     size_t occurrences = 0;
     bool searchActive = false;
+    std::optional<PendingRefresh> pendingRefresh;
+    guint refreshIdleId = 0;
 };

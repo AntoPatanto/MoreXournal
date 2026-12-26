@@ -114,6 +114,9 @@ private:
 
 [[maybe_unused]] [[nodiscard]] bool isChildOrEquivalent(fs::path const& path, fs::path const& base);
 
+/// Whether both are regular files with the same bytes. Does not throw.
+[[maybe_unused]] [[nodiscard]] bool haveSameContent(const fs::path& a, const fs::path& b);
+
 [[maybe_unused]] bool safeRenameFile(fs::path const& from, fs::path const& to);
 [[maybe_unused]] void safeReplaceExtension(fs::path& p, const char* nexExtension);
 
@@ -161,7 +164,6 @@ auto system_single_byte_filename(const fs::path& path) -> std::string;
 [[maybe_unused]] [[nodiscard]] fs::path getCacheFile(const fs::path& relativeFileName = "");
 /// A subfolder of the temporary folder of this process, which is private to the user and deleted at exit
 [[maybe_unused]] [[nodiscard]] fs::path getTmpDirSubfolder(const fs::path& subfolder = "");
-[[maybe_unused]] [[nodiscard]] fs::path getAutosaveFilepath();
 [[maybe_unused]] [[nodiscard]] fs::path getGettextFilepath(fs::path const& localeDir);
 [[maybe_unused]] [[nodiscard]] fs::path getDataPath();
 [[maybe_unused]] [[nodiscard]] fs::path getLocalePath();

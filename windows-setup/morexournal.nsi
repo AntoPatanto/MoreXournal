@@ -16,6 +16,10 @@ Unicode true
 ; Options for MultiUser plugin
 !define MULTIUSER_INSTALLMODE_INSTDIR "MoreXournal"
 !define MULTIUSER_INSTALLMODE_INSTDIR_REGISTRY_KEY "Software\MoreXournal"
+!define MULTIUSER_INSTALLMODE_INSTDIR_REGISTRY_VALUENAME ""
+!define MULTIUSER_INSTALLMODE_DEFAULT_REGISTRY_KEY "Software\MoreXournal"
+!define MULTIUSER_INSTALLMODE_DEFAULT_REGISTRY_VALUENAME ""
+!define MULTIUSER_INSTALLMODE_FUNCTION OnInstallModeChanged
 
 !define MULTIUSER_EXECUTIONLEVEL Highest ; Mixed-mode installer that can both be per-machine or per-user
 !define MULTIUSER_MUI
@@ -23,11 +27,25 @@ Unicode true
 !define MULTIUSER_USE_PROGRAMFILES64
 !include MultiUser.nsh
 
+;--------------------------------
+; Global Variables
+
+Var StartMenuFolder
+Var CmdLineInstDir
 
 ;--------------------------------
 ; Initialization
 
+Function OnInstallModeChanged
+	; Keep an explicit /D= path over the registry and mode defaults
+	${If} $CmdLineInstDir != ""
+		StrCpy $INSTDIR $CmdLineInstDir
+	${EndIf}
+FunctionEnd
+
 Function .onInit
+	StrCpy $CmdLineInstDir $INSTDIR
+
 	${If} ${RunningX64}
 		# 64-bit Windows (both x86_64 and ARM64 via WOW64)
 		SetRegView 64
@@ -50,11 +68,13 @@ Function un.onInit
 		Abort
 	${EndIf}
 
+	; MULTIUSER_UNINIT overwrites $INSTDIR from HKLM when an all-users install exists
+	StrCpy $1 $INSTDIR
 	!insertmacro MULTIUSER_UNINIT
 
 	; For administrators, the default is the installation for all users, even if they start the uninstaller of their own
 	ReadRegStr $0 HKCU "Software\MoreXournal" ""
-	${If} $0 == $INSTDIR
+	${If} $0 == $1
 		Call un.MultiUser.InstallMode.CurrentUser
 	${EndIf}
 FunctionEnd
@@ -62,11 +82,6 @@ FunctionEnd
 ; Name and file
 Name "MoreXournal ${MOREXOURNAL_VERSION}"
 OutFile "${OUTPUT_INSTALLER_FILE}"
-
-;--------------------------------
-; Global Variables
-
-Var StartMenuFolder
 
 ;--------------------------------
 ; Interface Settings

@@ -14,6 +14,7 @@
 #include "control/actions/ActionDatabase.h"  // for ActionDatabase
 #include "control/settings/Settings.h"       // for Settings
 #include "gui/MainWindow.h"                  // for MainWindow
+#include "util/Util.h"                       // for execInUiThread
 #include "util/XojMsgBox.h"                  // for XojMsgBox
 #include "util/i18n.h"                       // for _
 #include "util/safe_casts.h"                 // for as_signed
@@ -24,10 +25,14 @@ using std::vector;
 AudioController::AudioController(const Settings& settings, Control& control):
         settings(settings),
         control(control),
-        audioRecorder(std::make_unique<AudioRecorder>(settings)),
+        audioRecorder(std::make_unique<AudioRecorder>(settings, [this](const std::string&) { handleWriteError(); })),
         audioPlayer(std::make_unique<AudioPlayer>(control, settings)) {}
 
-AudioController::~AudioController() { stopWatchingInputDevice(); }
+AudioController::~AudioController() {
+    stopWatchingInputDevice();
+    this->audioRecorder.reset();  // Joins the thread that calls handleWriteError()
+    this->alive.reset();
+}
 
 
 auto AudioController::startRecording() -> bool {
@@ -52,6 +57,7 @@ auto AudioController::startRecording() -> bool {
 
         g_message("Start recording");
 
+        this->writeErrorReported = false;
         bool isRecording = this->audioRecorder->start(getAudioFolder() / data);
 
         if (!isRecording) {
@@ -80,6 +86,10 @@ auto AudioController::stopRecording() -> bool {
 }
 
 auto AudioController::checkInputDevice(AudioController* self) -> gboolean {
+    if (self->writeErrorReported.load()) {
+        self->inputDeviceWatch = 0;
+        return G_SOURCE_REMOVE;
+    }
     if (self->isRecording()) {
         return G_SOURCE_CONTINUE;
     }
@@ -90,6 +100,23 @@ auto AudioController::checkInputDevice(AudioController* self) -> gboolean {
                                _("The recording has stopped because the audio input device is no longer available. "
                                  "The audio recorded up to that point has been saved."));
     return G_SOURCE_REMOVE;
+}
+
+void AudioController::handleWriteError() {
+    if (this->writeErrorReported.exchange(true)) {
+        return;
+    }
+    // GTK may only be used on the main thread, and stopRecording() joins the consumer thread.
+    Util::execInUiThread([this, token = std::weak_ptr<char>(this->alive)]() {
+        if (token.expired()) {
+            return;
+        }
+        this->stopRecording();
+        this->control.getActionDatabase()->setActionState(Action::AUDIO_RECORD, false);
+        XojMsgBox::showErrorToUser(this->control.getGtkWindow(),
+                                   _("The recording has stopped because writing to the audio file failed. "
+                                     "The audio recorded up to that point has been kept."));
+    });
 }
 
 void AudioController::stopWatchingInputDevice() {

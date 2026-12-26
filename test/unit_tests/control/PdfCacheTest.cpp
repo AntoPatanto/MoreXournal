@@ -25,21 +25,24 @@
 
 #include "control/PdfCache.h"
 #include "pdf/base/XojPdfDocument.h"
+#include "view/background/PdfBackgroundView.h"
 
 #include "filesystem.h"
 
 namespace {
 
-auto renderPageToBytes(PdfCache& cache, size_t pageNo, double zoom, double pageWidth, double pageHeight)
-        -> std::vector<uint8_t> {
-    const int width = static_cast<int>(std::ceil(pageWidth * zoom));
-    const int height = static_cast<int>(std::ceil(pageHeight * zoom));
+/// @param deviceScale As set by GTK on the surfaces for HiDPI screens
+template <class Draw>
+auto drawToBytes(double zoom, int deviceScale, double pageWidth, double pageHeight, Draw draw) -> std::vector<uint8_t> {
+    const int width = static_cast<int>(std::ceil(pageWidth * zoom)) * deviceScale;
+    const int height = static_cast<int>(std::ceil(pageHeight * zoom)) * deviceScale;
 
     cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+    cairo_surface_set_device_scale(surface, deviceScale, deviceScale);
     cairo_t* cr = cairo_create(surface);
     cairo_scale(cr, zoom, zoom);
 
-    cache.render(cr, pageNo, zoom, pageWidth, pageHeight);
+    draw(cr);
     cairo_surface_flush(surface);
 
     const int stride = cairo_image_surface_get_stride(surface);
@@ -50,6 +53,12 @@ auto renderPageToBytes(PdfCache& cache, size_t pageNo, double zoom, double pageW
     cairo_destroy(cr);
     cairo_surface_destroy(surface);
     return bytes;
+}
+
+auto renderPageToBytes(PdfCache& cache, size_t pageNo, double zoom, double pageWidth, double pageHeight)
+        -> std::vector<uint8_t> {
+    return drawToBytes(zoom, 1, pageWidth, pageHeight,
+                       [&](cairo_t* cr) { cache.render(cr, pageNo, zoom, pageWidth, pageHeight); });
 }
 
 class PdfCacheTest: public ::testing::Test {
@@ -154,4 +163,34 @@ TEST_F(PdfCacheTest, rendersCorrectlyWhileEntriesAreEvictedFromAnotherThread) {
     done = true;
     evicter.join();
     EXPECT_EQ(mismatches, 0);
+}
+
+TEST_F(PdfCacheTest, theCachedPageHasTheResolutionOfTheDevice) {
+    PdfCache cache(doc, nullptr);
+    cache.setMaxSize(4);
+    cache.setRefreshThreshold(1.0);
+    const xoj::view::PdfBackgroundView view(pageWidth, pageHeight, 0, &cache);
+
+    // The scale goes up and down with the same cache, as when the window moves to another screen
+    for (int deviceScale: {1, 2, 3, 1}) {
+        const double zoom = 1.5;
+        const auto cached = drawToBytes(zoom, deviceScale, pageWidth, pageHeight, [&](cairo_t* cr) { view.draw(cr); });
+        // Without cache nor device scale: one pixel for each pixel. A bigger or smaller buffer would be resampled.
+        const double pixelsPerUnit = zoom * deviceScale;
+        cairo_surface_t* surface = cairo_image_surface_create(
+                CAIRO_FORMAT_ARGB32, static_cast<int>(std::ceil(pageWidth * zoom)) * deviceScale,
+                static_cast<int>(std::ceil(pageHeight * zoom)) * deviceScale);
+        cairo_t* cr = cairo_create(surface);
+        cairo_rectangle(cr, 0, 0, std::ceil(pageWidth * pixelsPerUnit), std::ceil(pageHeight * pixelsPerUnit));
+        cairo_clip(cr);
+        cairo_scale(cr, pixelsPerUnit, pixelsPerUnit);
+        doc.getPage(0)->render(cr);
+        cairo_surface_flush(surface);
+        const unsigned char* data = cairo_image_surface_get_data(surface);
+        const std::vector<uint8_t> direct(data, data + cached.size());
+        cairo_destroy(cr);
+        cairo_surface_destroy(surface);
+
+        EXPECT_TRUE(cached == direct) << "at scale " << deviceScale;
+    }
 }

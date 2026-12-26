@@ -15,7 +15,8 @@
 #include <vector>  // for vector
 
 #include "model/Element.h"
-#include "model/PageRef.h"  // for PageRef
+#include "model/ElementInsertionPosition.h"  // for InsertionOrder
+#include "model/PageRef.h"                   // for PageRef
 
 #include "UndoAction.h"  // for UndoAction
 
@@ -56,5 +57,5 @@ public:
 private:
     Layer* layer;
     std::vector<const Element*> elements;
-    std::vector<ElementPtr> elementsOwn;
+    InsertionOrder elementsOwn;  ///< In the order they were removed
 };

@@ -132,6 +132,8 @@ private:
     void clearFlash();
 
     void save();
+    /// Writes what the dialog shows to `settings`
+    void writeTo(Settings* settings);
     void setDpi(int dpi);
     void updatePageSpaceRows();
     void updateRecolorRows();
@@ -147,7 +149,7 @@ private:
     void showStabilizerAvMethodOptions(StrokeStabilizer::AveragingMethod method);
     void showStabilizerPreprocessorOptions(StrokeStabilizer::Preprocessor preprocessor);
 
-    void load();
+    void load(Settings* settings);
     void loadSwitch(const char* name, bool value);
     bool getSwitch(const char* name);
     void loadSlider(const char* name, double value);
@@ -159,6 +161,8 @@ private:
 
 private:
     Settings* settings = nullptr;
+    /// What the dialog shows: the content of the settings file, or `settings` if the file can't be used
+    std::shared_ptr<Settings> shownSettings;
     Control* control = nullptr;
     GtkWidget* callib = nullptr;
     int dpi = 72;

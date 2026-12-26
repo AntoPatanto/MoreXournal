@@ -60,9 +60,9 @@ auto SearchControl::search(const std::string& text, size_t index, size_t* occurr
     return found;
 }
 
-void SearchControl::refresh() {
+auto SearchControl::refresh() -> bool {
     if (!this->outdated || this->currentText.empty()) {
-        return;
+        return false;
     }
     this->outdated = false;
 
@@ -94,4 +94,5 @@ void SearchControl::refresh() {
         });
         this->highlightRect = it != this->results.end() ? &*it : nullptr;
     }
+    return true;
 }

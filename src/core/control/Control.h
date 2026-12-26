@@ -11,10 +11,12 @@
 
 #pragma once
 
+#include <atomic>    // for atomic
 #include <cstddef>   // for size_t
 #include <cstdint>   // for uint64_t
 #include <functional>  // for function
 #include <memory>    // for unique_ptr
+#include <mutex>     // for mutex
 #include <optional>  // for optional
 #include <string>    // for string, allocator
 #include <vector>    // for vector
@@ -37,6 +39,7 @@
 #include "undo/UndoRedoHandler.h"                   // for UndoRedoHandler (ptr only)
 #include "util/raii/GSourceURef.h"                  // for GSourceURef
 
+#include "AutosaveFiles.h"     // for AutosaveFiles
 #include "ClipboardHandler.h"  // for ClipboardListener
 #include "ToolHandler.h"       // for ToolListener
 #include "filesystem.h"        // for path
@@ -144,8 +147,9 @@ public:
     /**
      * To be called when the current document was loaded from a recovery file: it counts as unsaved, and the file is
      * kept until the document is saved or discarded.
+     * @param target Where to save the document. If it is empty, the user is asked for a file.
      */
-    void documentRecovered(fs::path file);
+    void documentRecovered(fs::path file, const fs::path& target = {});
     /// The recovery file of the current document, if any
     const fs::path& getRecoveryFile() const { return recoveryFile; }
 
@@ -157,6 +161,9 @@ public:
 
     /// Copies of the elements that are not on their layer at the moment, as they would be put back
     FloatingElements getFloatingElements() const;
+    /// What the user is typing or drawing and has not finished yet, in a form that is only good to compare it with a
+    /// later state. Empty if there is nothing. It does not count as a change for the UndoRedoHandler.
+    std::string describePendingInput() const;
 
     /**
      * Close the current document, prompting to save unsaved changes.
@@ -336,7 +343,10 @@ public:
     void block(const std::string& name);
     void unblock();
 
+    /// Where to autosave the given document, see AutosaveFiles::getPath()
+    fs::path getAutosavePath(const fs::path& document) { return autosaveFiles.getPath(document); }
     void setLastAutosaveFile(fs::path newAutosaveFile);
+    fs::path getLastAutosaveFile() const;
     void deleteLastAutosaveFile();
     void setClipboardHandlerSelection(EditSelection* selection);
 
@@ -490,6 +500,7 @@ private:
     void closeIfChangedSince(uint64_t state, std::function<void()> callback);
 
     void deleteRecoveryFile();
+    void removeAutosaveFile(const fs::path& file);
 
     /**
      * Forcibly replaces the opened document.
@@ -587,7 +598,10 @@ private:
      * The autosave handler ID
      */
     guint autosaveTimeout = 0;
+    AutosaveFiles autosaveFiles;
     fs::path lastAutosaveFilename;
+    mutable std::mutex autosaveMutex;  ///< for lastAutosaveFilename, which the autosave job sets
+    std::string autosavedInput;        ///< describePendingInput() at the last autosave
     bool isAutosaving = false;
     bool autosaveFailed = false;
 
@@ -606,7 +620,7 @@ private:
     GtkWidget* statusbar = nullptr;
     GtkLabel* lbState = nullptr;
     GtkProgressBar* pgState = nullptr;
-    size_t maxState = 0;
+    std::atomic<size_t> maxState = 0;  ///< Set by the thread of the job, read by the UI thread
     bool isBlocking;
     bool isPrinting = false;
     bool quitAfterPrinting = false;  ///< The user asked to quit while printing

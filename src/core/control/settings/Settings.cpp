@@ -1440,39 +1440,19 @@ auto Settings::load() -> bool {
         return false;
     }
 
-    xmlNodePtr cur = xmlDocGetRootElement(doc.get());
-    if (cur == nullptr) {
+    const xmlNodePtr root = xmlDocGetRootElement(doc.get());
+    if (root == nullptr) {
         handleDamagedSettingsFile("file has no root element");
         return false;
     }
 
-    if (xmlStrcmp(cur->name, reinterpret_cast<const xmlChar*>("settings"))) {
+    if (xmlStrcmp(root->name, reinterpret_cast<const xmlChar*>("settings"))) {
         handleDamagedSettingsFile("root element is not <settings>");
         return false;
     }
 
-    cur = cur->xmlChildrenNode;
-
-    // Files written before uiLayoutVersion existed have no such entry
-    this->uiLayoutVersion = 0;
-
-    while (cur != nullptr) {
-        try {
-            parseItem(doc.get(), cur);
-        } catch (const std::exception& e) {
-            g_warning("Settings::load: Ignoring invalid setting node: %s", e.what());
-        }
-
-        cur = cur->next;
-    }
-
+    parseDocument(doc.get());
     doc.reset();
-
-    loadButtonConfig();
-    loadDeviceClasses();
-
-    this->colorPaletteSetting = Settings::resolvePalettePath(
-            this->colorPaletteSetting, Util::getBuiltInPaletteDirectoryPath(), Util::getCustomPaletteDirectoryPath());
 
     // Must come after the loads above: migrating saves the file, and saving writes the current button
     // configuration and device classes
@@ -1480,11 +1460,8 @@ auto Settings::load() -> bool {
         migrateUiLayout();
     } else {
         if (loadPath == savePath) {
-            this->lastKnownDiskBytes = std::move(rawDiskBytes);
-            this->hasLoadedFromDisk = true;
+            rememberFile(std::move(rawDiskBytes));
         }
-        XmlDocUPtr snapDoc(buildXmlDoc());
-        this->lastSerializedXml = snapDoc ? serializeXmlDoc(snapDoc.get()) : std::string{};
         this->diskDivergedFromMemory = false;
         this->saveBlockedByUnreadableFile = false;
     }
@@ -1497,6 +1474,78 @@ auto Settings::load() -> bool {
 #endif
 
     return true;
+}
+
+void Settings::parseDocument(xmlDocPtr doc) {
+    // Files written before uiLayoutVersion existed have no such entry
+    this->uiLayoutVersion = 0;
+
+    for (xmlNodePtr cur = xmlDocGetRootElement(doc)->children; cur != nullptr; cur = cur->next) {
+        try {
+            parseItem(doc, cur);
+        } catch (const std::exception& e) {
+            g_warning("Settings: Ignoring invalid setting node: %s", e.what());
+        }
+    }
+
+    loadButtonConfig();
+    loadDeviceClasses();
+
+    this->colorPaletteSetting = Settings::resolvePalettePath(
+            this->colorPaletteSetting, Util::getBuiltInPaletteDirectoryPath(), Util::getCustomPaletteDirectoryPath());
+}
+
+void Settings::rememberFile(std::string bytes) {
+    this->lastKnownDiskBytes = std::move(bytes);
+    this->hasLoadedFromDisk = true;
+    const XmlDocUPtr doc(buildXmlDoc());
+    this->lastSerializedXml = doc ? serializeXmlDoc(doc.get()) : std::string{};
+}
+
+auto Settings::readFile() const -> std::unique_ptr<Settings> {
+    std::error_code ec;
+    if (this->saveBlockedByUnreadableFile || !this->hasLoadedFromDisk || !fs::is_regular_file(this->savePath, ec)) {
+        return nullptr;
+    }
+    std::string bytes;
+    std::string error;
+    if (!readFileBytes(this->savePath, bytes, error)) {
+        g_warning("Settings::readFile: %s", error.c_str());
+        return nullptr;
+    }
+    const XmlDocUPtr doc = parseSettingsXml(bytes);
+    if (!doc) {
+        return nullptr;
+    }
+    auto file = std::make_unique<Settings>(this->savePath);
+    file->parseDocument(doc.get());
+    if (file->uiLayoutVersion < UI_LAYOUT_VERSION) {
+        // Only load() migrates
+        return nullptr;
+    }
+    file->rememberFile(std::move(bytes));
+    return file;
+}
+
+void Settings::changePreferences(const std::function<void(Settings&)>& change) {
+    // This object only writes what differs from its last known copy, so the file gets the change on its own first
+    const auto file = readFile();
+    if (file) {
+        file->transactionStart();
+        change(*file);
+        file->transactionEnd();
+    }
+
+    transactionStart();
+    change(*this);
+    transactionEnd();
+
+    if (file && !file->lastSaveError.empty() && this->lastSaveError.empty()) {
+        this->lastSaveError = file->lastSaveError;
+        if (this->saveErrorCallback) {
+            this->saveErrorCallback(this->lastSaveError);
+        }
+    }
 }
 
 auto Settings::savePropertyDouble(const gchar* key, double value, xmlNodePtr parent) -> xmlNodePtr {

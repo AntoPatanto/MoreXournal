@@ -130,11 +130,10 @@ void PdfCache::render(cairo_t* cr, size_t pdfPageNo, double zoom, double pageWid
         return;
     }
 
-    // The buffer inherits the device scale of the target
-    double deviceScale = 1.0;
-    cairo_surface_get_device_scale(cairo_get_target(cr), &deviceScale, &deviceScale);
+    // The zoom already includes the device scale of the target, so the buffer must not have one
+    constexpr int BUFFER_SCALE = 1;
     const double renderZoom = xoj::view::Mask::limitZoom(std::max(zoom, 1.0), popplerPage->getWidth(),
-                                                         popplerPage->getHeight(), deviceScale);
+                                                         popplerPage->getHeight(), BUFFER_SCALE);
 
     bool needsRefresh = cacheResult == nullptr;
 
@@ -147,8 +146,8 @@ void PdfCache::render(cairo_t* cr, size_t pdfPageNo, double zoom, double pageWid
     }
 
     if (needsRefresh) {
-        xoj::view::Mask buffer(cairo_get_target(cr), Range(0, 0, popplerPage->getWidth(), popplerPage->getHeight()),
-                               renderZoom, CAIRO_CONTENT_COLOR_ALPHA);
+        xoj::view::Mask buffer(BUFFER_SCALE, Range(0, 0, popplerPage->getWidth(), popplerPage->getHeight()), renderZoom,
+                               CAIRO_CONTENT_COLOR_ALPHA);
         popplerPage->render(buffer.get());
         cacheResult = std::make_shared<const PdfCacheEntry>(std::move(popplerPage), std::move(buffer));
         cache(cacheResult);

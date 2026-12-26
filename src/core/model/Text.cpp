@@ -1,6 +1,8 @@
 #include "Text.h"
 
+#include <cstring>
 #include <memory>
+#include <string_view>
 #include <utility>  // for move
 
 #include <glib.h>  // for g_warning
@@ -12,8 +14,8 @@
 #include "pdf/base/XojPdfPage.h"  // for XojPdfRectangle
 #include "util/Rectangle.h"       // for Rectangle
 #include "util/Stacktrace.h"      // for Stacktrace
-#include "util/StringUtils.h"
 #include "util/matrix/RectangleMultiply.h"
+#include "util/raii/CStringWrapper.h"
 #include "util/raii/GObjectSPtr.h"
 #include "util/safe_casts.h"                      // for round_cast
 #include "util/serializing/ObjectInputStream.h"   // for ObjectInputStream
@@ -179,28 +181,57 @@ void Text::readSerialized(ObjectInputStream& in) {
     in.endObject();
 }
 
+/**
+ * @return the text in lower case, and for each of its bytes the offset in the original text of the character it comes
+ *         from. Lower case can have another length in UTF-8 (e.g. İ, ẞ and the Kelvin sign).
+ */
+static auto toSearchable(const std::string& text) -> std::pair<std::string, std::vector<size_t>> {
+    std::pair<std::string, std::vector<size_t>> result;
+    auto& [lower, offsets] = result;
+    lower.reserve(text.size());
+    offsets.reserve(text.size());
+
+    const char* const begin = text.c_str();
+    const char* const end = begin + text.size();
+    for (const char* p = begin; p < end;) {
+        const char* next = g_utf8_find_next_char(p, end);
+        if (!next) {
+            next = end;
+        }
+        auto down = xoj::util::OwnedCString::assumeOwnership(g_utf8_strdown(p, static_cast<gssize>(next - p)));
+        // The lower case of a sigma depends on its place in the word, which is unknown for a single character
+        const std::string_view c = std::strcmp(down.get(), "ς") == 0 ? "σ" : down.get();
+        lower.append(c);
+        offsets.insert(offsets.end(), c.size(), static_cast<size_t>(p - begin));
+        p = next;
+    }
+    return result;
+}
+
 auto Text::findText(const std::string& search) const -> std::vector<XojPdfRectangle> {
-    size_t patternLength = search.length();
-    if (patternLength == 0) {
+    if (search.empty() || this->text.empty()) {
+        return {};
+    }
+
+    const std::string pattern = toSearchable(search).first;
+    if (pattern.empty()) {
         return {};
     }
 
     auto layout = this->createPangoLayout();
     pango_layout_set_text(layout.get(), this->text.c_str(), static_cast<int>(this->text.length()));
 
-
-    std::string text = StringUtils::toLowerCase(this->text);
-    std::string pattern = StringUtils::toLowerCase(search);
+    const auto [lowerText, origByteOffset] = toSearchable(this->text);
 
     std::vector<XojPdfRectangle> list;
 
-    for (size_t pos = text.find(pattern); pos != std::string::npos; pos = text.find(pattern, pos + 1)) {
+    for (size_t pos = lowerText.find(pattern); pos != std::string::npos; pos = lowerText.find(pattern, pos + 1)) {
         PangoRectangle rect = {0};
-        pango_layout_index_to_pos(layout.get(), static_cast<int>(pos), &rect);
+        pango_layout_index_to_pos(layout.get(), static_cast<int>(origByteOffset[pos]), &rect);
         const double x1 = static_cast<double>(rect.x) / PANGO_SCALE;
         const double y1 = static_cast<double>(rect.y) / PANGO_SCALE;
 
-        pango_layout_index_to_pos(layout.get(), static_cast<int>(pos + patternLength - 1), &rect);
+        pango_layout_index_to_pos(layout.get(), static_cast<int>(origByteOffset[pos + pattern.size() - 1]), &rect);
         const double x2 = (static_cast<double>(rect.x) + rect.width) / PANGO_SCALE;
         const double y2 = (static_cast<double>(rect.y) + rect.height) / PANGO_SCALE;
 

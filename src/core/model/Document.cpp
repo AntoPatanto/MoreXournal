@@ -117,15 +117,15 @@ auto Document::isFileChangedOnDisk() const -> bool {
     return current && current != this->fileStamp;
 }
 
-void Document::addPdfCopy(fs::path path, std::optional<xoj::util::FileStamp> stamp) {
+void Document::addPdfCopy(fs::path path, std::optional<xoj::util::FileStamp> stamp, bool isOriginal) {
     if (stamp) {
-        this->pdfCopies.insert_or_assign(std::move(path), *stamp);
+        this->pdfCopies.insert_or_assign(std::move(path), PdfCopy{*stamp, isOriginal});
     }
 }
 
 auto Document::hasPdfCopyAt(const fs::path& path) const -> bool {
     const auto copy = this->pdfCopies.find(path);
-    return copy != this->pdfCopies.end() && xoj::util::FileStamp::of(path) == copy->second;
+    return copy != this->pdfCopies.end() && xoj::util::FileStamp::of(path) == copy->second.stamp;
 }
 
 auto Document::isPdfCopyChangedOnDisk(const fs::path& path) const -> bool {

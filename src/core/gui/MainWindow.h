@@ -196,7 +196,7 @@ private:
 #endif
     /// @return true if the event was used to hide the menu bar and must not go further
     bool handleMenubarKey(GdkEventKey* event);
-    /// Cycles keyboard focus across top bar -> tool pill -> floating layer/zoom -> page (F6 / Shift+F6)
+    /// Cycles keyboard focus across top bar -> tool pill -> shape bar -> floating layer/zoom -> page (F6 / Shift+F6)
     bool handleChromeFocusKey(GdkEventKey* event);
     /// Shows the menu bar until the next menu action, Escape, click, focus loss or Alt press
     void setMenubarTemporarilyVisible(bool visible);

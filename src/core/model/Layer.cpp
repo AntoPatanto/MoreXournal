@@ -143,4 +143,4 @@ auto Layer::hasName() const -> bool { return name.has_value(); }
 
 auto Layer::getName() const -> std::string { return name.value_or(""); }
 
-void Layer::setName(const std::string& newName) { this->name = newName; }
+void Layer::setName(std::optional<std::string> newName) { this->name = std::move(newName); }

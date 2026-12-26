@@ -147,7 +147,7 @@ void ZoomControl::startZoomSequence(xoj::util::Point<double> zoomCenter) {
     // Use this->zoomWidgetPos to zoom into a location other than the top-left (e.g. where the user pinched).
     this->scrollPosition = (view_pos + this->zoomWidgetPos - this->unscaledPixels -
                             xoj::util::Point<double>(centeringPadding.x, centeringPadding.y)) /
-                           this->zoom;
+                           this->getZoom();
 }
 
 void ZoomControl::zoomSequenceChange(double zoom, bool relative) {
@@ -204,7 +204,7 @@ auto ZoomControl::getScrollPositionAfterZoom() const -> xoj::util::Point<double>
     }
 
     auto centeringPadding = view->getLayout()->getCenteringPadding();
-    return this->scrollPosition * this->zoom - this->zoomWidgetPos + this->unscaledPixels +
+    return this->scrollPosition * this->getZoom() - this->zoomWidgetPos + this->unscaledPixels +
            xoj::util::Point<double>(centeringPadding.x, centeringPadding.y);
 }
 

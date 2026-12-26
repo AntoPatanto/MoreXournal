@@ -21,9 +21,12 @@
 #include "control/actions/ActionDatabase.h"
 #include "control/jobs/XournalScheduler.h"
 #include "control/layer/LayerController.h"
+#include "control/settings/ButtonConfig.h"
 #include "control/settings/Settings.h"
+#include "control/settings/SettingsEnums.h"
 #include "control/tools/CursorSelectionType.h"
 #include "control/tools/EditSelection.h"
+#include "control/tools/TextEditor.h"
 #include "control/xojfile/SaveHandler.h"
 #include "control/zoom/ZoomControl.h"
 #include "dialog/GtkTest.h"
@@ -32,6 +35,7 @@
 #include "gui/PageView.h"
 #include "gui/XournalView.h"
 #include "gui/inputdevices/InputEvents.h"
+#include "gui/inputdevices/MouseInputHandler.h"
 #include "gui/inputdevices/StylusInputHandler.h"
 #include "gui/widgets/XournalWidget.h"
 #include "model/Document.h"
@@ -747,6 +751,67 @@ SELECTION_TEST(theEraserTipErasesAShapeThatWasJustDrawn, 1) {
     app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_DEFAULT);
 }
 
+SELECTION_TEST(rightClickMappedToEraserErasesATransientShapeButCopiesAnOrdinarySelection, 1) {
+    Settings* settings = app.control->getSettings();
+    *settings->getButtonConfig(Button::BUTTON_MOUSE_RIGHT) =
+            ButtonConfig(TOOL_ERASER, std::nullopt, TOOL_SIZE_NONE, DRAWING_TYPE_DONT_CHANGE, ERASER_TYPE_DEFAULT);
+    app.control->getToolHandler()->loadButtonSettings();
+
+    MouseInputHandler mouse(GTK_XOURNAL(app.xournal()->getWidget())->input);
+    guint32 clock = 1000;
+    auto sendMouse = [&](InputEventType type, P p, guint button, GdkModifierType state = {}) {
+        InputEvent e;
+        e.device = gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_display_get_default()));
+        e.type = type;
+        e.deviceClass = INPUT_DEVICE_MOUSE;
+        e.deviceName = "mouse";
+        const auto pagePos = app.xournal()->getViewFor(0)->getPixelPosition();
+        e.relative = P(pagePos.x, pagePos.y) + p * app.xournal()->getZoom();
+        e.absolute = e.relative;
+        e.button = button;
+        e.state = state;
+        e.pressure = Point::NO_PRESSURE;
+        e.timestamp = (clock += 100);
+        e.deviceId = DeviceId(e.device);
+        mouse.handle(e);
+    };
+    auto dragMouse = [&](guint button, P from, P to) {
+        const auto mask = button == 3 ? GDK_BUTTON3_MASK : GDK_BUTTON1_MASK;
+        sendMouse(BUTTON_PRESS_EVENT, from, button);
+        for (int i = 1; i <= 4; i++) {
+            sendMouse(MOTION_EVENT, from + (to - from) * (i / 4.), button, mask);
+        }
+        sendMouse(BUTTON_RELEASE_EVENT, to, button);
+    };
+
+    // Draw a rectangle with the mouse left button: leaves a transient selection
+    app.control->selectTool(TOOL_PEN);
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_RECTANGLE);
+    dragMouse(1, {100, 100}, {200, 180});
+    ASSERT_TRUE(app.sel());
+    ASSERT_TRUE(app.sel()->isTransient());
+    const auto before = app.sel()->getElementsView().clone().front()->getBoundingBox();
+
+    // Right click mapped to Eraser must erase the just-drawn shape instead of duplicating it
+    dragMouse(3, {150, 100}, {150, 130});
+    app.deselect();
+    ASSERT_EQ(app.elements(0).size(), 1U);
+    const auto* erased = static_cast<const Stroke*>(app.elements(0).front());
+    EXPECT_FALSE(erased->getShape()) << "the rectangle was not erased";
+    EXPECT_NEAR(erased->getBoundingBox().x, before.x, 1);
+    EXPECT_NEAR(erased->getBoundingBox().y, before.y, 1);
+
+    // Right click on an ordinary (non-transient) selection must still duplicate and drag it
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_DEFAULT);
+    const Stroke* ordinary = app.addRect(0, 260, 100, 80, 60);
+    app.select(0, ordinary);
+    ASSERT_TRUE(app.sel());
+    ASSERT_FALSE(app.sel()->isTransient());
+    dragMouse(3, {300, 130}, {340, 170});
+    app.deselect();
+    EXPECT_EQ(app.elements(0).size(), 3U);
+}
+
 SELECTION_TEST(shiftClickOnAnotherPageStartsANewSelection, 2) {
     const Stroke* first = app.addRect(0, 100, 600);
     const Stroke* second = app.addRect(1, 100, 60);
@@ -815,7 +880,8 @@ SELECTION_TEST(undoOfATextEditRestoresTheOrder, 1) {
     app.control->clearSelectionEndText();
     const auto edited = app.elements(0);
     ASSERT_EQ(edited.size(), 2U);
-    ASSERT_NE(edited.back(), t);
+    ASSERT_NE(edited.front(), t);
+    ASSERT_EQ(edited.back(), s);
     app.undo();
     EXPECT_EQ(app.elements(0), (Elements{t, s}));
     app.redo();
@@ -1004,4 +1070,220 @@ SELECTION_TEST(aMoveToTheSamePlaceOnAnotherPageCanBeUndone, 2) {
     app.redo();
     app.deselect();
     EXPECT_EQ(app.elements(1), Elements{s});
+}
+
+SELECTION_TEST(droppingASelectionOffThePageIsOneUndoStep, 1) {
+    const Stroke* s = app.addRect(0, 100, 100);
+    for (bool deselectFirst: {true, false}) {
+        app.select(0, s);
+        app.drag(CURSOR_SELECTION_MOVE, {110, 110}, {-390, 210});
+        if (deselectFirst) {
+            app.deselect();
+        }
+        app.undo();
+        app.deselect();
+        expectPoint(s, 0, 100, 100);
+        EXPECT_FALSE(app.undoStack()->canUndo());
+        app.redo();
+        app.deselect();
+        expectPoint(s, 0, 0, 200);
+        EXPECT_FALSE(app.undoStack()->canRedo());
+        app.undo();
+        app.deselect();
+    }
+
+    // A change made after the drop is undone alone, and the elements stay on the page
+    app.select(0, s);
+    app.drag(CURSOR_SELECTION_MOVE, {110, 110}, {-390, 210});
+    app.undoStack()->addUndoAction(app.sel()->setColor(Colors::red));
+    app.deselect();
+    app.undo();
+    expectPoint(s, 0, 0, 200);
+    app.undo();
+    expectPoint(s, 0, 100, 100);
+    EXPECT_FALSE(app.undoStack()->canUndo());
+}
+
+SELECTION_TEST(resizingASelectionOffThePageIsOneUndoStep, 1) {
+    // Only the right end is on the page, and the left side stays where it is
+    const Stroke* s = app.addRect(0, -100, 100, 110, 40);
+    app.select(0, s);
+    const auto r = app.sel()->getRect();
+    const P handle(r.x + r.width, r.y + r.height / 2);
+    app.drag(CURSOR_SELECTION_RIGHT, handle, handle - P(60, 0));
+    app.deselect();
+    EXPECT_NEAR(s->getPoint(0).x, 0, 1e-6);
+    const auto dropped = s->cloneStroke();
+    app.undo();
+    expectPoint(s, 0, -100, 100);
+    expectPoint(s, 2, 10, 140);
+    EXPECT_FALSE(app.undoStack()->canUndo());
+    app.redo();
+    expectSamePoints(s, dropped.get());
+}
+
+SELECTION_TEST(arrowKeysOffThePageAreUndoneOneByOne, 1) {
+    const Stroke* s = app.addRect(0, 5, 100);
+    app.select(0, s);
+    app.sel()->moveSelection(-30, 0, true);
+    app.sel()->moveSelection(-30, 0, true);
+    app.deselect();
+    expectPoint(s, 0, 0, 100);
+    app.undo();
+    expectPoint(s, 0, -25, 100);
+    app.undo();
+    expectPoint(s, 0, 5, 100);
+    EXPECT_FALSE(app.undoStack()->canUndo());
+    app.redo();
+    app.redo();
+    expectPoint(s, 0, 0, 100);
+}
+
+SELECTION_TEST(endingASelectionDuringADragCanBeUndone, 1) {
+    const Stroke* s = app.addRect(0, 200, 200, 100, 40);
+    // An earlier step: it must stay, and the undo action is disabled without one
+    app.select(0, s);
+    app.sel()->moveSelection(10, 0, true);
+    app.deselect();
+    const auto earlierStep = app.undoStack()->currentState();
+    const auto original = s->cloneStroke();
+    const auto startDrag = [&](CursorSelectionType type) {
+        const double zoom = app.xournal()->getZoom();
+        app.select(0, s);
+        const auto r = app.sel()->getRect();
+        const P from = type == CURSOR_SELECTION_BOTTOM_RIGHT ? P(r.x + r.width, r.y + r.height) :
+                                                               P(r.x + r.width / 2 + 40, r.y + r.height / 2);
+        app.sel()->mouseDown(type, from.x * zoom, from.y * zoom);
+        app.sel()->mouseMove((from.x + 25) * zoom, (from.y + 50) * zoom, app.control->getSettings()->isSnapGrid());
+    };
+    for (auto type: {CURSOR_SELECTION_MOVE, CURSOR_SELECTION_BOTTOM_RIGHT, CURSOR_SELECTION_ROTATE}) {
+        SCOPED_TRACE(static_cast<int>(type));
+        // Ctrl+Z puts the elements back, and keeps them selected
+        startDrag(type);
+        app.action(Action::UNDO);
+        ASSERT_TRUE(app.sel());
+        EXPECT_FALSE(app.sel()->isMoving());
+        app.sel()->mouseUp();  // the button is released later
+        app.deselect();
+        expectSamePoints(s, original.get());
+        EXPECT_EQ(app.undoStack()->currentState(), earlierStep);
+        ASSERT_TRUE(app.undoStack()->canRedo());
+        app.redo();
+        const auto dragged = s->cloneStroke();
+        EXPECT_GT(dragged->getPoint(2).lineLengthTo(original->getPoint(2)), 10);
+        app.undo();
+        expectSamePoints(s, original.get());
+
+        // Anything else that ends the selection keeps what is shown, and that is one step
+        startDrag(type);
+        app.control->clearSelectionEndText();
+        expectSamePoints(s, dragged.get());
+        ASSERT_NE(app.undoStack()->currentState(), earlierStep);
+        app.undo();
+        expectSamePoints(s, original.get());
+        EXPECT_EQ(app.undoStack()->currentState(), earlierStep);
+
+        // Deleting drops the drag
+        startDrag(type);
+        app.control->deleteSelection();
+        EXPECT_TRUE(app.elements(0).empty());
+        app.undo();
+        app.deselect();
+        expectSamePoints(s, original.get());
+        EXPECT_EQ(app.undoStack()->currentState(), earlierStep);
+    }
+}
+
+SELECTION_TEST(undoDuringTheDragOfAShapeHandleUndoesOnlyTheDrag, 1) {
+    auto shape = std::make_unique<Stroke>();
+    shape->setWidth(2);
+    shape->setShape(ShapeInfo{ShapeType::RECTANGLE, {{200, 200}, {200, 300}, {320, 200}}});
+    const Stroke* s = app.add(0, std::move(shape));
+    const auto original = s->cloneStroke();
+    app.select(0, s);
+    app.sel()->moveSelection(10, 0, true);
+    const double zoom = app.xournal()->getZoom();
+    app.sel()->mouseDown(CURSOR_SELECTION_SHAPE_HANDLE, 210 * zoom, 200 * zoom);
+    app.sel()->mouseMove(180 * zoom, 170 * zoom, app.control->getSettings()->isSnapGrid());
+    app.action(Action::UNDO);
+    ASSERT_TRUE(app.sel());
+    EXPECT_EQ(app.sel()->getElementsView().clone(), Elements{s});
+    app.deselect();
+    ASSERT_TRUE(app.undoStack()->canUndo());
+    ASSERT_TRUE(app.undoStack()->canRedo());
+    EXPECT_NEAR(s->getBoundingBox().x, original->getBoundingBox().x + 10, 1e-6);
+    EXPECT_NEAR(s->getBoundingBox().width, original->getBoundingBox().width, 1e-6);
+    app.undo();
+    expectSamePoints(s, original.get());
+}
+
+SELECTION_TEST(changingTheFontDuringADragKeepsTheDragUndoable, 1) {
+    const Text* t = app.addText(0, 100, 100, "Some text");
+    app.select(0, t);
+    const double zoom = app.xournal()->getZoom();
+    app.sel()->mouseDown(CURSOR_SELECTION_MOVE, 105 * zoom, 105 * zoom);
+    app.sel()->mouseMove(155 * zoom, 185 * zoom, app.control->getSettings()->isSnapGrid());
+    XojFont font = t->getFont();
+    font.setSize(24);
+    app.control->fontChanged(font);
+    app.deselect();
+    app.undo();
+    app.undo();
+    app.deselect();
+    EXPECT_NEAR(t->getFontSize(), 12, 1e-6);
+    EXPECT_NEAR(t->getOrigin().x, 100, 1e-6);
+    EXPECT_NEAR(t->getOrigin().y, 100, 1e-6);
+}
+
+SELECTION_TEST(redoOfACopyRestoresTheOrder, 1) {
+    const Stroke* a = app.addRect(0, 100, 100);
+    const Stroke* b = app.addRect(0, 110, 110);
+    const Stroke* c = app.addRect(0, 120, 120);
+    InsertionOrderRef elts{InsertionPositionRef{a, 0}, InsertionPositionRef{b, 1}};
+    app.xournal()->setSelection(SelectionFactory::createFromElementsOnActiveLayer(app.control.get(), app.page(0),
+                                                                                  app.xournal()->getViewFor(0), elts)
+                                        .release());
+    app.sel()->copySelection();  // what a press with Ctrl does
+    app.drag(CURSOR_SELECTION_MOVE, {105, 105}, {110, 110});
+    app.deselect();
+    const auto copied = app.elements(0);
+    ASSERT_EQ(copied.size(), 5U);
+
+    for (int i = 0; i < 2; i++) {
+        app.undo();
+        app.undo();
+        EXPECT_EQ(app.elements(0), (Elements{a, b, c}));
+        app.redo();
+        app.redo();
+        EXPECT_EQ(app.elements(0), copied);
+    }
+}
+
+SELECTION_TEST(editingATextKeepsItsPlaceInTheLayer, 1) {
+    const Text* back = app.addText(0, 100, 100, "Back");
+    const Text* front = app.addText(0, 100, 100, "Front");
+    const Stroke* s = app.addRect(0, 90, 90);
+    app.control->selectTool(TOOL_TEXT);
+    // The one that is edited is in front of the other one, and stays there
+    for (size_t length: {4, 3}) {
+        Pen(app).stroke(INPUT_DEVICE_PEN, 0, {105, 105}, {105, 105});
+        TextEditor* editor = app.control->getTextEditor();
+        ASSERT_TRUE(editor);
+        editor->deleteFromCursor(GTK_DELETE_CHARS, 1);
+        app.control->clearSelectionEndText();
+
+        const auto elements = app.elements(0);
+        ASSERT_EQ(elements.size(), 3U);
+        EXPECT_EQ(elements[0], back);
+        ASSERT_EQ(elements[1]->getType(), ELEMENT_TEXT);
+        EXPECT_EQ(static_cast<const Text*>(elements[1])->getText().size(), length);
+        EXPECT_EQ(elements[2], s);
+    }
+    const auto edited = app.elements(0);
+    app.undo();
+    app.undo();
+    EXPECT_EQ(app.elements(0), (Elements{back, front, s}));
+    app.redo();
+    app.redo();
+    EXPECT_EQ(app.elements(0), edited);
 }

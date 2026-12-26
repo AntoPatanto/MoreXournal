@@ -159,7 +159,6 @@ auto main(int argc, char* argv[]) -> int {
         );
 
         std::vector<const char*> subargv;
-        std::cout << Util::getExePath() << std::endl;
 
         const std::u8string path = (Util::getExePath() / "morexournal").u8string();
         subargv.emplace_back(char_cast(path.c_str()));  // Data is owned by `path` - Do not delete it
@@ -226,7 +225,7 @@ auto main(int argc, char* argv[]) -> int {
     int exitstatus = -1;
 
     if (err) {
-        printf("Failed to start\n");
+        std::cerr << "Failed to start: " << err->message << std::endl;
         errorlog << "Failed to start: " << err->message << std::endl;
         g_error_free(err);
         err = nullptr;
@@ -236,7 +235,6 @@ auto main(int argc, char* argv[]) -> int {
         GBytes* stderrBytes = nullptr;
 #endif
 
-        std::cout << "MoreXournal started with PID: " << g_subprocess_get_identifier(p.get()) << std::endl;
         errorlog << "MoreXournal started with PID: " << g_subprocess_get_identifier(p.get()) << std::endl;
 
         g_subprocess_communicate(p.get(), nullptr, nullptr, &stdoutBytes,
@@ -254,16 +252,25 @@ auto main(int argc, char* argv[]) -> int {
         if (g_subprocess_get_if_exited(p.get())) {
             exitstatus = g_subprocess_get_exit_status(p.get());
             if (exitstatus == 0) [[likely]] {
-                std::cout << "Execution completed normally" << std::endl;
+                if (!stdoutBuffer.empty()) {
+                    std::cout.write(stdoutBuffer.data(), as_signed(stdoutBuffer.size()));
+                    std::cout.flush();
+                }
+#ifdef _WIN32
+                if (!stderrBuffer.empty()) {
+                    std::cerr.write(stderrBuffer.data(), as_signed(stderrBuffer.size()));
+                    std::cerr.flush();
+                }
+#endif
                 return 0;
             } else {
-                std::cout << "Exited with error status: " << exitstatus << std::endl;
+                std::cerr << "Exited with error status: " << exitstatus << std::endl;
                 errorlog << "Exited with error status: " << exitstatus << std::endl;
             }
         }
         if (g_subprocess_get_if_signaled(p.get())) {
             auto sig = g_subprocess_get_term_sig(p.get());
-            std::cout << "Crashed with signal: " << sig << std::endl;
+            std::cerr << "Crashed with signal: " << sig << std::endl;
             errorlog << "Crashed with signal: " << sig << std::endl;
         }
 

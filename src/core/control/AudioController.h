@@ -14,6 +14,7 @@
 #include "config-features.h"  // for ENABLE_AUDIO
 #ifdef ENABLE_AUDIO
 
+#include <atomic>  // for atomic
 #include <cstddef>  // for size_t
 #include <memory>   // for make_unique, unique_ptr
 #include <vector>   // for vector
@@ -54,9 +55,11 @@ public:
     std::vector<DeviceInfo> getInputDevices() const;
 
 private:
+    friend struct AudioControllerTestAccess;
     /// PortAudio just ends the stream when the device is unplugged
     static gboolean checkInputDevice(AudioController* self);
     void stopWatchingInputDevice();
+    void handleWriteError();
 
 private:
     const Settings& settings;
@@ -67,6 +70,8 @@ private:
      * AudioRecorder and AudioPlayer
      * */
     portaudio::AutoSystem autoSys;
+    std::shared_ptr<char> alive = std::make_shared<char>();
+    std::atomic<bool> writeErrorReported{false};
     std::unique_ptr<AudioRecorder> audioRecorder;
     std::unique_ptr<AudioPlayer> audioPlayer;
 

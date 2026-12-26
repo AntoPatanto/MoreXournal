@@ -39,8 +39,12 @@ public:
 
     bool canUndo();
     bool canRedo();
+    /// Whether an action is being undone or redone. Adding an action now would delete the one that runs.
+    bool isRunning() const;
 
     void addUndoAction(UndoActionPtr action);
+    /// Turn the last two actions into one step. Call it right after adding the second one.
+    void mergeLastTwoActions();
 
     std::string undoDescription();
     std::string redoDescription();
@@ -94,6 +98,7 @@ private:
     uint64_t oldestState = 0;
     bool neverSaved = false;
     bool neverAutosaved = false;
+    bool running = false;
 
     std::vector<UndoRedoListener*> listener;
 

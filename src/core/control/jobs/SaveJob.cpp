@@ -113,18 +113,25 @@ void SaveJob::run() {
 
 void SaveJob::afterRun() {
     const auto& error = this->handler.getErrorMessage();
+    Document* doc = this->control->getDocument();
+    // Otherwise another document was opened meanwhile
+    const bool isSameDocument = this->documentSession == this->control->getDocumentSession();
+    if (isSameDocument) {
+        std::lock_guard lock(*doc);
+        this->handler.updateDocumentInfo(doc);
+    }
     if (error.empty()) {
-        // Otherwise another document was opened meanwhile
-        if (this->documentSession == this->control->getDocumentSession()) {
-            Document* doc = this->control->getDocument();
+        if (isSameDocument) {
             {
                 std::lock_guard lock(*doc);
-                this->handler.updateDocumentInfo(doc);
                 doc->setPreview(std::move(this->preview));
                 doc->setFilepath(this->target);
                 doc->setFileStamp(this->handler.getSavedStamp());
             }
             this->control->documentSaved(this->undoState);
+        }
+        if (const auto& warning = this->handler.getWarningMessage(); !warning.empty()) {
+            XojMsgBox::showMessageToUser(this->control->getGtkWindow(), warning, GTK_MESSAGE_WARNING);
         }
     } else {
         XojMsgBox::showErrorToUser(this->control->getGtkWindow(), FS(_F("Save file error: {1}") % error));

@@ -78,7 +78,8 @@ public:
 
     std::string getBackgroundName() const;
     bool backgroundHasName() const;
-    void setBackgroundName(const std::string& newName);
+    /// Without a value, the background gets the default name again
+    void setBackgroundName(std::optional<std::string> newName);
 
     auto getHighlighterOperator() const -> cairo_operator_t;
 

@@ -1300,6 +1300,53 @@ TEST(SettingsTest, testTwoWindowsMergeAddedRemovedAndNestedEntries) {
     EXPECT_EQ(afterRemoval.getSidebarWidth(), 260);
 }
 
+TEST(SettingsTest, testReadFileReturnsNothingForUnusableFiles) {
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_readFile.xml"};
+    Settings win(tmp.path);
+    EXPECT_EQ(win.readFile(), nullptr);  // no file
+    win.setAutosaveTimeout(8);
+    {
+        Settings other(tmp.path);
+        ASSERT_TRUE(other.load());
+        other.setAutosaveTimeout(9);
+    }
+    auto file = win.readFile();
+    ASSERT_NE(file, nullptr);
+    EXPECT_EQ(file->getAutosaveTimeout(), 9);
+    EXPECT_EQ(win.getAutosaveTimeout(), 8);
+
+    // Values that are missing are the defaults, not those of this window. Old files are left to load(), which migrates.
+    auto write = [&](const std::string& content) { std::ofstream(tmp.path, std::ios::binary) << content; };
+    write("<settings><property name=\"uiLayoutVersion\" value=\"" + std::to_string(UI_LAYOUT_VERSION) +
+          "\"/></settings>");
+    file = win.readFile();
+    ASSERT_NE(file, nullptr);
+    EXPECT_EQ(file->getAutosaveTimeout(), 3);
+    for (const char* content: {"", "<settings", "<other/>", "<settings/>"}) {
+        write(content);
+        EXPECT_EQ(win.readFile(), nullptr) << content;
+        EXPECT_EQ(fs::file_size(tmp.path), std::string(content).size());
+    }
+}
+
+TEST(SettingsTest, testChangePreferencesWritesValuesThisWindowAlreadyHas) {
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_changePreferences.xml"};
+    Settings winA(tmp.path);
+    winA.setAutosaveTimeout(3);
+    winA.setSidebarWidth(200);
+    Settings winB(tmp.path);
+    ASSERT_TRUE(winB.load());
+    winB.setAutosaveTimeout(9);
+    winB.setSidebarWidth(300);
+
+    winA.changePreferences([](Settings& s) { s.setAutosaveTimeout(3); });
+    EXPECT_EQ(winA.getSidebarWidth(), 200);
+    Settings check(tmp.path);
+    ASSERT_TRUE(check.load());
+    EXPECT_EQ(check.getAutosaveTimeout(), 3);
+    EXPECT_EQ(check.getSidebarWidth(), 300);
+}
+
 TEST(SettingsTest, testWindowStartedWithDamagedFileKeepsWhatAnotherWindowWrites) {
     const fs::path dir = fs::temp_directory_path() / "morexournal-test-damaged-two-windows";
     std::error_code ec;

@@ -142,4 +142,35 @@ TEST_F(VorbisProducerTest, aSeekDoesNotCarryOverToTheNextFile) {
     EXPECT_TRUE(playAndFindJump().empty());
 }
 
+TEST_F(VorbisProducerTest, seekingBackAtTheEndContinuesPlayback) {
+    // 10s + 16384 frames so starting at 10s fills the queue with the last 16384 frames and blocks at EOF (numFrames=0)
+    const size_t totalFrames = static_cast<size_t>(10 * RATE) + 16384;
+    const fs::path eofFile = fs::temp_directory_path() /
+                             ("morexournal-test-units_VorbisProducer_eof_" + std::to_string(g_random_int()) + ".wav");
+    {
+        std::vector<float> samples(totalFrames);
+        std::iota(samples.begin(), samples.end(), 0.f);
+        SF_INFO info{};
+        info.samplerate = RATE;
+        info.channels = 1;
+        info.format = SF_FORMAT_WAV | SF_FORMAT_FLOAT;
+        auto out = xoj::audio::make_snd_file(eofFile, SFM_WRITE, &info);
+        ASSERT_TRUE(out);
+        ASSERT_EQ(sf_writef_float(out.get(), samples.data(), static_cast<sf_count_t>(samples.size())),
+                  static_cast<sf_count_t>(samples.size()));
+    }
+
+    ASSERT_TRUE(producer.start(eofFile, 10000));
+    waitUntilQueueIsFull();
+    producer.seek(-5);
+    const auto played = playToTheEnd();
+    producer.abort();
+
+    std::error_code ec;
+    fs::remove(eofFile, ec);
+
+    EXPECT_GT(played.size(), static_cast<size_t>(16384 + 4 * RATE));
+    EXPECT_EQ(played.back(), static_cast<float>(totalFrames - 1));
+}
+
 #endif

@@ -5,6 +5,7 @@
 #include <chrono>        // for abs, seconds
 #include <cstdio>        // for snprintf
 #include <system_error>  // for error_code, generic_category
+#include <utility>       // for move
 
 #include <fcntl.h>        // for O_RDWR
 #include <glib.h>         // for g_random_int, g_warning
@@ -156,6 +157,8 @@ void AtomicFile::replaceTarget() {
         g_warning("Could not delete backup! Failed with %s", ec.message().c_str());
     }
 }
+
+void AtomicFile::setTarget(fs::path newTarget) { this->target = std::move(newTarget); }
 
 std::optional<FileStamp> AtomicFile::commit() {
     if (this->tempPath == this->target) {

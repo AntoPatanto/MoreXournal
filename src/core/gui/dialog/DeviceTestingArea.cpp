@@ -180,11 +180,13 @@ static void saveLog(const std::stringstream& fullLog, const std::stringstream& e
     popup.showNative(GTK_WINDOW(gtk_widget_get_ancestor(parent, GTK_TYPE_WINDOW)));
 }
 
-DeviceTestingArea::DeviceTestingArea(GladeSearchpath* gladeSearchPath, GtkBox* parent, Settings* settings):
+DeviceTestingArea::DeviceTestingArea(GladeSearchpath* gladeSearchPath, GtkBox* parent, Settings* settings,
+                                     std::shared_ptr<Settings> shown):
         settings(settings),
+        shownSettings(std::move(shown)),
         gladeSearchPath(gladeSearchPath),
-        emulateTipContactOnButtonPress(settings->getInputSystemTPCButtonEnabled()),
-        inputContext(std::make_unique<InputContext>(settings, *this)),
+        emulateTipContactOnButtonPress(shownSettings->getInputSystemTPCButtonEnabled()),
+        inputContext(std::make_unique<InputContext>(shownSettings.get(), *this)),
         ancestorScrolledWindow(gtk_widget_get_ancestor(GTK_WIDGET(parent), GTK_TYPE_SCROLLED_WINDOW), xoj::util::ref),
         data(std::make_unique<Data>()) {
     data->log << std::setprecision(6);
@@ -236,15 +238,15 @@ DeviceTestingArea::DeviceTestingArea(GladeSearchpath* gladeSearchPath, GtkBox* p
 
     g_signal_connect(builder.get("btnAllDevices"), "clicked", G_CALLBACK(+[](GtkButton* btn, gpointer d) {
                          auto* self = static_cast<DeviceTestingArea*>(d);
-                         auto dlg = xoj::popup::PopupWindowWrapper<DeviceListDialog>(self->gladeSearchPath,
-                                                                                     self->settings);
+                         auto dlg = xoj::popup::PopupWindowWrapper<DeviceListDialog>(
+                                 self->gladeSearchPath, self->settings, self->shownSettings);
                          dlg.show(GTK_WINDOW(gtk_widget_get_ancestor(GTK_WIDGET(btn), GTK_TYPE_WINDOW)));
                      }),
                      this);
 
 
     lastDeviceClassConfig = std::make_unique<DeviceClassConfigGui>(
-            gladeSearchPath, GTK_BOX(builder.get("boxLastDevice")), settings, true);
+            gladeSearchPath, GTK_BOX(builder.get("boxLastDevice")), settings, true, shownSettings);
     drawingArea.reset(builder.get("testArea"), xoj::util::ref);
 
     mouseIndicators[0].reset(builder.get("mouse-in-use"), xoj::util::ref);
@@ -430,7 +432,12 @@ bool DeviceTestingArea::handle(const InputEvent& e, HandlerType handlerType) {
     return true;
 }
 
-void DeviceTestingArea::saveSettings() const {
-    this->settings->setInputSystemTPCButtonEnabled(this->emulateTipContactOnButtonPress);
-    this->lastDeviceClassConfig->saveSettings();
+void DeviceTestingArea::saveSettings(Settings& target) const {
+    target.setInputSystemTPCButtonEnabled(this->emulateTipContactOnButtonPress);
+    for (const InputDevice& device: this->shownSettings->getKnownInputDevices()) {
+        target.setDeviceClassForDevice(
+                device.getName(), device.getSource(),
+                this->shownSettings->getDeviceClassForDevice(device.getName(), device.getSource()));
+    }
+    this->lastDeviceClassConfig->writeTo(target);
 }

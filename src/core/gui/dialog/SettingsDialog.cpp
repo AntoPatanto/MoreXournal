@@ -14,6 +14,7 @@
 
 #include "control/AudioController.h"
 #include "control/Control.h"
+#include "control/settings/ButtonConfig.h"
 #include "control/settings/Settings.h"
 #include "control/settings/SettingsEnums.h"
 #include "control/tools/StrokeStabilizerEnum.h"
@@ -207,11 +208,21 @@ GtkWidget* buildPlaceholdersPopover(GtkWidget* relativeTo) {
     return popover;
 }
 
+/// Another window may have changed the file. If this window could not save, only the running settings have its changes.
+auto getSettingsToShow(Settings* settings) -> std::shared_ptr<Settings> {
+    if (settings->getLastSaveError().empty()) {
+        if (std::shared_ptr<Settings> file = settings->readFile()) {
+            return file;
+        }
+    }
+    return {std::shared_ptr<void>(), settings};  // not owned
+}
 }  // namespace
 
 SettingsDialog::SettingsDialog(GladeSearchpath* gladeSearchPath, Settings* settings, Control* control,
                                const std::vector<fs::path>& paletteDirectories, std::function<void()> callback):
         settings(settings),
+        shownSettings(getSettingsToShow(settings)),
         control(control),
         callib(zoomcallib_new()),
         builder(gladeSearchPath, UI_FILE),
@@ -238,9 +249,9 @@ SettingsDialog::SettingsDialog(GladeSearchpath* gladeSearchPath, Settings* setti
     buildPages(gladeSearchPath);
     initMouseButtonEvents(gladeSearchPath);
 
-    languageConfig = std::make_unique<LanguageConfigGui>(GTK_BOX(getWidget("hboxLanguageSelect")), settings);
-    deviceTestingArea = std::make_unique<DeviceTestingArea>(gladeSearchPath,
-                                                            GTK_BOX(getWidget("hboxInputDeviceClasses")), settings);
+    languageConfig = std::make_unique<LanguageConfigGui>(GTK_BOX(getWidget("hboxLanguageSelect")), shownSettings.get());
+    deviceTestingArea = std::make_unique<DeviceTestingArea>(
+            gladeSearchPath, GTK_BOX(getWidget("hboxInputDeviceClasses")), settings, shownSettings);
 
     ignoreScrollEventsOnControls(GTK_WIDGET(this->contentStack));
 
@@ -435,7 +446,7 @@ SettingsDialog::SettingsDialog(GladeSearchpath* gladeSearchPath, Settings* setti
 #endif
 
     gtk_widget_show_all(GTK_WIDGET(builder.get("prefsMainBox")));
-    load();
+    load(shownSettings.get());
 
     // Select first page ("General")
     if (!pages.empty() && pages[0].navRow) {
@@ -2290,7 +2301,7 @@ void SettingsDialog::clearFlash() {
 void SettingsDialog::initMouseButtonEvents(GladeSearchpath* gladeSearchPath) {
     auto emplaceButton = [gladeSearchPath, this](const char* hbox, Button button, bool withDevice = false) {
         buttonConfigs.emplace_back(std::make_unique<ButtonConfigGui>(gladeSearchPath, GTK_BOX(getWidget(hbox)),
-                                                                     settings, button, withDevice));
+                                                                     shownSettings.get(), button, withDevice));
     };
 
     emplaceButton("hboxLeftMouse", BUTTON_MOUSE_LEFT);
@@ -2457,7 +2468,7 @@ void SettingsDialog::showStabilizerPreprocessorOptions(StrokeStabilizer::Preproc
     setRowDepState("cbStabilizerEnableFinalizeStroke", showDeadzone || showInertia || averagingOn);
 }
 
-void SettingsDialog::load() {
+void SettingsDialog::load(Settings* settings) {
     loadSwitch("cbSettingPresureSensitivity", settings->isPressureSensitivity());
     loadSwitch("cbEnableZoomGestures", settings->isZoomGesturesEnabled());
     loadSwitch("cbForceZoomToFitOnLoad", settings->getForceZoomToFitOnLoad());
@@ -2785,7 +2796,7 @@ void SettingsDialog::load() {
                                       audioInputDevice.getDeviceName().c_str());
         }
         for (size_t i = 0; i < this->audioInputDevices.size(); i++) {
-            if (this->audioInputDevices[i].getSelected()) {
+            if (this->audioInputDevices[i].getIndex() == settings->getAudioInputDevice()) {
                 gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioInputDevice")), static_cast<gint>(i + 1));
             }
         }
@@ -2798,7 +2809,7 @@ void SettingsDialog::load() {
                                       audioOutputDevice.getDeviceName().c_str());
         }
         for (size_t i = 0; i < this->audioOutputDevices.size(); i++) {
-            if (this->audioOutputDevices[i].getSelected()) {
+            if (this->audioOutputDevices[i].getIndex() == settings->getAudioOutputDevice()) {
                 gtk_combo_box_set_active(GTK_COMBO_BOX(getWidget("cbAudioOutputDevice")), static_cast<gint>(i + 1));
             }
         }
@@ -2826,13 +2837,41 @@ void SettingsDialog::load() {
 #endif
 
     this->latexPanel.load(settings->latexSettings);
-    paletteTab.renderPaletteTab(this->control->getPalette().getFilePath());
+    const bool samePalette = settings->getColorPaletteSetting() == this->settings->getColorPaletteSetting();
+    paletteTab.renderPaletteTab(samePalette ? this->control->getPalette().getFilePath() :
+                                              settings->getColorPaletteSetting());
     this->mcpSettingsPanel->load(*settings);
 }
 
 void SettingsDialog::save() {
-    settings->transactionStart();
+#ifndef __APPLE__
+    const bool alwaysShowMenubar = getSwitch("cbHideMenubarStartup");
+    const bool showMenubarNow =
+            settings->getActiveViewMode() == PresetViewModeIds::VIEW_MODE_DEFAULT &&
+            settings->getViewModes()[PresetViewModeIds::VIEW_MODE_DEFAULT].showMenubar != alwaysShowMenubar;
+#endif
 
+    // These widgets save to the settings they were created with
+    shownSettings->transactionStart();
+    for (auto&& bcg: this->buttonConfigs) {
+        bcg->saveSettings();
+    }
+    languageConfig->saveSettings();
+
+    settings->changePreferences([this](Settings& target) { writeTo(&target); });
+
+#ifndef __APPLE__
+    if (showMenubarNow) {
+        this->control->setShowMenubar(alwaysShowMenubar);
+    }
+#endif
+
+    this->control->getWindow()->setGtkTouchscreenScrollingForDeviceMapping();
+    this->control->getToolHandler()->loadButtonSettings();
+    this->control->getWindow()->getXournal()->onSettingsChanged();
+}
+
+void SettingsDialog::writeTo(Settings* settings) {
     settings->setPressureSensitivity(getSwitch("cbSettingPresureSensitivity"));
     settings->setMinimumPressure(getSlider("scaleMinimumPressure"));
     settings->setPressureMultiplier(getSlider("scalePressureMultiplier"));
@@ -3023,11 +3062,9 @@ void SettingsDialog::save() {
 
 #ifndef __APPLE__
     const bool alwaysShowMenubar = getSwitch("cbHideMenubarStartup");
-    bool menubarPreferenceChanged = false;
-    const bool inDefaultViewMode = settings->getActiveViewMode() == PresetViewModeIds::VIEW_MODE_DEFAULT;
+    const bool inDefaultViewMode = this->settings->getActiveViewMode() == PresetViewModeIds::VIEW_MODE_DEFAULT;
     {
         ViewMode viewModeDefault = settings->getViewModes()[PresetViewModeIds::VIEW_MODE_DEFAULT];
-        menubarPreferenceChanged = alwaysShowMenubar != viewModeDefault.showMenubar;
         viewModeDefault.showMenubar = alwaysShowMenubar;
         settings->setViewMode(PresetViewModeIds::VIEW_MODE_DEFAULT, viewModeDefault);
     }
@@ -3107,11 +3144,10 @@ void SettingsDialog::save() {
     settings->setPDFPageRerenderThreshold(gtk_spin_button_get_value(GTK_SPIN_BUTTON(getWidget("spReRenderThreshold"))));
     settings->setDisplayDpi(getSwitch("zoomCallibAutomaticCb") ? -1 : dpi);
 
-    for (auto&& bcg: this->buttonConfigs) {
-        bcg->saveSettings();
+    for (unsigned int i = 0; i < BUTTON_COUNT; i++) {
+        *settings->getButtonConfig(i) = *shownSettings->getButtonConfig(i);
     }
-
-    languageConfig->saveSettings();
+    settings->setPreferredLocale(shownSettings->getPreferredLocale());
 
     SElement& touch = settings->getCustomElement("touch");
     touch.setBool("disableTouch", getSwitch("cbDisableTouchOnPenNear"));
@@ -3187,21 +3223,9 @@ void SettingsDialog::save() {
         settings->setColorPaletteSetting(selectedPalette.value());
     }
 
-    this->deviceTestingArea->saveSettings();
+    this->deviceTestingArea->saveSettings(*settings);
     this->latexPanel.save(settings->latexSettings);
     this->mcpSettingsPanel->save(*settings);
-
-    settings->transactionEnd();
-
-#ifndef __APPLE__
-    if (menubarPreferenceChanged && inDefaultViewMode) {
-        this->control->setShowMenubar(alwaysShowMenubar);
-    }
-#endif
-
-    this->control->getWindow()->setGtkTouchscreenScrollingForDeviceMapping();
-    this->control->getToolHandler()->loadButtonSettings();
-    this->control->getWindow()->getXournal()->onSettingsChanged();
 }
 
 #ifdef ENABLE_AUDIO

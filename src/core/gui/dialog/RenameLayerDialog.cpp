@@ -1,12 +1,15 @@
 #include "RenameLayerDialog.h"
 
-#include <memory>  // for allocator, make_unique
-#include <string>  // for string
+#include <memory>    // for allocator, make_unique
+#include <optional>  // for optional
+#include <string>    // for string
+#include <utility>   // for move
 
 #include <glib-object.h>  // for G_CALLBACK, g_signal_connect
 
 #include "control/layer/LayerController.h"  // for LayerController
 #include "gui/Builder.h"
+#include "model/Layer.h"                 // for Layer
 #include "model/PageRef.h"               // for PageRef
 #include "model/XojPage.h"               // for XojPage
 #include "undo/LayerRenameUndoAction.h"  // for LayerRenameUndoAction
@@ -33,8 +36,12 @@ RenameLayerDialog::RenameLayerDialog(GladeSearchpath* gladeSearchPath, UndoRedoH
                                  // getSelectedLayer() is the lowest layer when the background (id 0) is selected
                                  PageRef page = self->lc->getCurrentPage();
                                  Layer* layer = self->lc->getCurrentLayerId() > 0 ? page->getSelectedLayer() : nullptr;
+                                 std::optional<std::string> oldName;
+                                 if (layer ? layer->hasName() : page->backgroundHasName()) {
+                                     oldName = layer ? layer->getName() : page->getBackgroundName();
+                                 }
                                  self->undo->addUndoAction(std::make_unique<LayerRenameUndoAction>(
-                                         self->lc, page, layer, newName, self->lc->getCurrentLayerName()));
+                                         self->lc, page, layer, newName, std::move(oldName)));
 
                                  self->lc->setCurrentLayerName(newName);
                                  gtk_window_close(self->window.get());

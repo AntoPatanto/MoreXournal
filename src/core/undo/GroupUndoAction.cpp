@@ -38,7 +38,10 @@ auto GroupUndoAction::redo(Control* control) -> bool {
 
 auto GroupUndoAction::undo(Control* control) -> bool {
     bool result = true;
-    for (auto& action: actions) { result = result && action->undo(control); }
+    // The last one first: each action expects the state that it left behind
+    for (auto it = actions.rbegin(); it != actions.rend(); ++it) {
+        result = result && (*it)->undo(control);
+    }
 
     return result;
 }
