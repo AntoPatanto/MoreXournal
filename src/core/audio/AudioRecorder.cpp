@@ -1,14 +1,16 @@
 #include "AudioRecorder.h"
 
+#include <utility>
+
 #include "audio/AudioQueue.h"         // for AudioQueue
 #include "audio/DeviceInfo.h"         // for DeviceInfo
 #include "audio/PortAudioProducer.h"  // for PortAudioProducer
 #include "audio/VorbisConsumer.h"     // for VorbisConsumer
 
-AudioRecorder::AudioRecorder(const Settings& settings):
+AudioRecorder::AudioRecorder(const Settings& settings, std::function<void(const std::string&)> onWriteError):
         audioQueue(std::make_unique<AudioQueue<float>>()),
         portAudioProducer(std::make_unique<PortAudioProducer>(settings, *audioQueue)),
-        vorbisConsumer(std::make_unique<VorbisConsumer>(settings, *audioQueue)) {}
+        vorbisConsumer(std::make_unique<VorbisConsumer>(settings, *audioQueue, std::move(onWriteError))) {}
 
 AudioRecorder::~AudioRecorder() { this->stop(); }
 

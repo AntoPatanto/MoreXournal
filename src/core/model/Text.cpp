@@ -1,5 +1,6 @@
 #include "Text.h"
 
+#include <cstring>
 #include <memory>
 #include <utility>  // for move
 
@@ -180,27 +181,50 @@ void Text::readSerialized(ObjectInputStream& in) {
 }
 
 auto Text::findText(const std::string& search) const -> std::vector<XojPdfRectangle> {
-    size_t patternLength = search.length();
-    if (patternLength == 0) {
+    if (search.empty() || this->text.empty()) {
+        return {};
+    }
+
+    const std::string pattern = StringUtils::toLowerCase(search);
+    if (pattern.empty()) {
         return {};
     }
 
     auto layout = this->createPangoLayout();
     pango_layout_set_text(layout.get(), this->text.c_str(), static_cast<int>(this->text.length()));
 
+    // Lower-casing in UTF-8 can change byte lengths (e.g. İ, ẞ, K), so map each lowered byte back to its
+    // original character offset in this->text.
+    std::string lowerText;
+    lowerText.reserve(this->text.size());
+    std::vector<size_t> origByteOffset;
+    origByteOffset.reserve(this->text.size());
 
-    std::string text = StringUtils::toLowerCase(this->text);
-    std::string pattern = StringUtils::toLowerCase(search);
+    const char* const base = this->text.c_str();
+    const char* const end = base + this->text.size();
+    for (const char* p = base; p < end;) {
+        const char* next = g_utf8_find_next_char(p, end);
+        if (!next) {
+            next = end;
+        }
+        const auto charStart = static_cast<size_t>(p - base);
+        char* down = g_utf8_strdown(p, static_cast<gssize>(next - p));
+        const size_t downLen = std::strlen(down);
+        lowerText.append(down, downLen);
+        origByteOffset.insert(origByteOffset.end(), downLen, charStart);
+        g_free(down);
+        p = next;
+    }
 
     std::vector<XojPdfRectangle> list;
 
-    for (size_t pos = text.find(pattern); pos != std::string::npos; pos = text.find(pattern, pos + 1)) {
+    for (size_t pos = lowerText.find(pattern); pos != std::string::npos; pos = lowerText.find(pattern, pos + 1)) {
         PangoRectangle rect = {0};
-        pango_layout_index_to_pos(layout.get(), static_cast<int>(pos), &rect);
+        pango_layout_index_to_pos(layout.get(), static_cast<int>(origByteOffset[pos]), &rect);
         const double x1 = static_cast<double>(rect.x) / PANGO_SCALE;
         const double y1 = static_cast<double>(rect.y) / PANGO_SCALE;
 
-        pango_layout_index_to_pos(layout.get(), static_cast<int>(pos + patternLength - 1), &rect);
+        pango_layout_index_to_pos(layout.get(), static_cast<int>(origByteOffset[pos + pattern.size() - 1]), &rect);
         const double x2 = (static_cast<double>(rect.x) + rect.width) / PANGO_SCALE;
         const double y2 = (static_cast<double>(rect.y) + rect.height) / PANGO_SCALE;
 

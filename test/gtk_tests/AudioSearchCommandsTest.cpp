@@ -54,7 +54,11 @@
 #include <sndfile.h>
 
 #include "audio/AudioPlayer.h"
+#include "audio/AudioQueue.h"
+#include "audio/PortAudioConsumer.h"
 #include "audio/SNDFileCpp.h"
+#include "audio/VorbisProducer.h"
+#include "control/AudioController.h"
 #endif
 #ifdef G_OS_UNIX
 #include <csignal>
@@ -277,6 +281,38 @@ TEST_F(AudioSearchCommands, searchFindsWhatWasWrittenLater) {
     write(0, "hello again", 200);
     click("btSearchForward");
     EXPECT_EQ(searchResult(), "Text found 2 times on page 1 (1 of 2)");
+    closeSearch();
+}
+
+TEST_F(AudioSearchCommands, searchBarCountRefreshesWhenTextChanges) {
+    openSearch("hello");
+    EXPECT_EQ(searchResult(), "Text not found");
+
+    write(0, "hello");
+    pump(300);
+    EXPECT_EQ(searchResult(), "Text found once on this page");
+
+    Text* second = write(0, "hello again", 200);
+    pump(300);
+    EXPECT_EQ(searchResult(), "Text found 2 times on this page");
+
+    click("btSearchForward");
+    EXPECT_EQ(searchResult(), "Text found 2 times on page 1 (1 of 2)");
+
+    Layer* layer = doc()->getPage(0)->getSelectedLayer();
+    doc()->lock();
+    auto removedSecond = layer->removeElement(second);
+    doc()->unlock();
+    doc()->getPage(0)->fireElementChanged(removedSecond.e.get());
+    pump(300);
+    EXPECT_EQ(searchResult(), "Text found once on page 1");
+
+    doc()->lock();
+    auto removedFirst = layer->removeElement(layer->getElementsView().front());
+    doc()->unlock();
+    doc()->getPage(0)->fireElementChanged(removedFirst.e.get());
+    pump(300);
+    EXPECT_EQ(searchResult(), "Text not found");
     closeSearch();
 }
 
@@ -548,6 +584,23 @@ TEST_F(AudioSearchCommands, latexCommandThatNeverEndsIsStopped) {
 #endif
 
 #ifdef ENABLE_AUDIO
+struct AudioPlayerTestAccess {
+    static void setStartOutputHook(AudioPlayer& player, std::function<bool()> hook) {
+        player.startOutputHook = std::move(hook);
+    }
+    static bool isProducerRunning(const AudioPlayer& player) { return player.vorbisProducer->isRunning(); }
+};
+
+struct PortAudioConsumerTestAccess {
+    static void setUnopenedStream(PortAudioConsumer& consumer) {
+        consumer.outputStream = std::make_unique<portaudio::MemFunCallbackStream<PortAudioConsumer>>();
+    }
+};
+
+struct AudioControllerTestAccess {
+    static void triggerWriteError(AudioController& controller) { controller.handleWriteError(); }
+};
+
 TEST_F(AudioSearchCommands, playbackButtonsFollowThePlayback) {
     const fs::path file = dir / "silence.wav";
     {
@@ -567,11 +620,11 @@ TEST_F(AudioSearchCommands, playbackButtonsFollowThePlayback) {
     };
     portaudio::AutoSystem autoSys;
     AudioPlayer player(*control, *control->getSettings());
-    // Like AudioController::startPlayback(). start() fails if there is no sound card, but the player knows the
-    // playback.
+    // Simulate an available output device so start() succeeds without a sound card
+    AudioPlayerTestAccess::setStartOutputHook(player, [] { return true; });
     auto play = [&] {
         player.stop();
-        player.start(file, 0);
+        ASSERT_TRUE(player.start(file, 0));
         for (Action a: buttons) {
             actions()->enableAction(a, true);
         }
@@ -603,5 +656,88 @@ TEST_F(AudioSearchCommands, playbackButtonsFollowThePlayback) {
     ASSERT_TRUE(waitForMainThread());
     EXPECT_EQ(enabled(), 4);
     player.stop();
+}
+
+TEST_F(AudioSearchCommands, failedPlaybackStartStopsProducerAndDisablesButtons) {
+    const fs::path file = dir / "silence.wav";
+    {
+        SF_INFO info{};
+        info.samplerate = 44100;
+        info.channels = 1;
+        info.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
+        auto out = xoj::audio::make_snd_file(file, SFM_WRITE, &info);
+        ASSERT_TRUE(out);
+        const std::vector<float> silence(44100 * 5);
+        sf_writef_float(out.get(), silence.data(), static_cast<sf_count_t>(silence.size()));
+    }
+    const std::vector<Action> buttons = {Action::AUDIO_PAUSE_PLAYBACK, Action::AUDIO_STOP_PLAYBACK,
+                                         Action::AUDIO_SEEK_FORWARDS, Action::AUDIO_SEEK_BACKWARDS};
+    auto enabled = [&] {
+        return std::count_if(buttons.begin(), buttons.end(), [&](Action a) { return actions()->isActionEnabled(a); });
+    };
+    for (Action a: buttons) {
+        actions()->enableAction(a, true);
+    }
+    actions()->setActionState(Action::AUDIO_PAUSE_PLAYBACK, true);
+
+    portaudio::AutoSystem autoSys;
+    AudioPlayer player(*control, *control->getSettings());
+    AudioPlayerTestAccess::setStartOutputHook(player, [] { return false; });
+
+    EXPECT_FALSE(player.start(file, 0));
+    EXPECT_FALSE(AudioPlayerTestAccess::isProducerRunning(player));
+    EXPECT_FALSE(player.isPlaying());
+    EXPECT_EQ(enabled(), 0);
+    EXPECT_FALSE(state(Action::AUDIO_PAUSE_PLAYBACK));
+}
+
+TEST_F(AudioSearchCommands, portAudioConsumerIsPlayingCatchesPaException) {
+    portaudio::AutoSystem autoSys;
+    AudioPlayer player(*control, *control->getSettings());
+    AudioQueue<float> queue;
+    PortAudioConsumer consumer(player, queue);
+    PortAudioConsumerTestAccess::setUnopenedStream(consumer);
+    EXPECT_NO_THROW(EXPECT_FALSE(consumer.isPlaying()));
+}
+
+TEST_F(AudioSearchCommands, audioWriteErrorStopsRecordingOnceOnUiThread) {
+    auto countVisibleDialogs = [] {
+        size_t n = 0;
+        GList* list = gtk_window_list_toplevels();
+        for (GList* l = list; l; l = l->next) {
+            GtkWidget* w = GTK_WIDGET(l->data);
+            if (GTK_IS_MESSAGE_DIALOG(w) && gtk_widget_get_visible(w)) {
+                ++n;
+            }
+        }
+        g_list_free(list);
+        return n;
+    };
+    const size_t dialogsBefore = countVisibleDialogs();
+
+    AudioController audio(*control->getSettings(), *control);
+    actions()->setActionState(Action::AUDIO_RECORD, true);
+
+    std::thread([&] {
+        AudioControllerTestAccess::triggerWriteError(audio);
+        AudioControllerTestAccess::triggerWriteError(audio);
+    }).join();
+    EXPECT_TRUE(state(Action::AUDIO_RECORD)) << "GTK was used from the worker thread";
+
+    bool reached = false;
+    Util::execInUiThread([&] { reached = true; });
+    ASSERT_TRUE(pumpUntil([&] { return reached; }, 10));
+    EXPECT_FALSE(state(Action::AUDIO_RECORD));
+    EXPECT_EQ(countVisibleDialogs(), dialogsBefore + 1);
+
+    GList* list = gtk_window_list_toplevels();
+    for (GList* l = list; l; l = l->next) {
+        GtkWidget* w = GTK_WIDGET(l->data);
+        if (GTK_IS_MESSAGE_DIALOG(w) && gtk_widget_get_visible(w)) {
+            gtk_widget_destroy(w);
+        }
+    }
+    g_list_free(list);
+    pump();
 }
 #endif

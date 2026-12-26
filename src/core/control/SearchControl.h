@@ -35,8 +35,8 @@ public:
 
     /// To be called when elements or layers of the page may have changed: the results are out of date
     void contentChanged() { outdated = true; }
-    /// Updates the results if they are out of date
-    void refresh();
+    /// Updates the results if they are out of date. @return true if the results were refreshed
+    bool refresh();
 
     const std::vector<XojPdfRectangle>& getResults() const { return results; }
 
