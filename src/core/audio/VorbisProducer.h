@@ -26,6 +26,7 @@ public:
     bool start(fs::path const& file, unsigned int timestamp);
     void abort();
     void stop();
+    /// Moves the position. Requests made before the file is read on, e.g. in a pause, add up.
     void seek(int seconds);
 
 private:

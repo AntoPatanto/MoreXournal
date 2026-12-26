@@ -15,6 +15,10 @@
 
 #include "model/Element.h"
 #include "model/Stroke.h"
+#include "model/Text.h"
+#include "pdf/base/XojPdfPage.h"
+#include "util/Matrix.h"
+#include "util/Rectangle.h"
 
 TEST(ElementGeometry, distanceToADotOrARepeatedPoint) {
     Stroke dot;
@@ -64,4 +68,38 @@ TEST(ElementGeometry, theSizeIsCompleteForEveryThread) {
     started.get_future().wait();
     EXPECT_EQ(e.getBoundingBox(), xoj::util::Rectangle<double>(10, 20, 30, 40));
     EXPECT_EQ(renderThread.get(), xoj::util::Rectangle<double>(10, 20, 30, 40));
+}
+
+TEST(ElementGeometry, searchMarksFollowTheTransformationOfTheText) {
+    using xoj::util::Matrix;
+    Text plain;
+    plain.setText("Hello");
+    plain.setTransformation(Matrix::TRANSLATION(100, 100));
+    const auto marks = plain.findText("hello");
+    ASSERT_EQ(marks.size(), 1U);
+    const double width = marks[0].x2 - marks[0].x1;
+    const double height = marks[0].y2 - marks[0].y1;
+    EXPECT_NEAR(marks[0].x1, 100, 1);
+    EXPECT_NEAR(marks[0].y1, 100, 1);
+    ASSERT_GT(width, height);
+
+    Text scaled;
+    scaled.setText("Hello");
+    scaled.setTransformation(Matrix{3, 0, 0, 3, {100, 100}});
+    const auto big = scaled.findText("hello");
+    ASSERT_EQ(big.size(), 1U);
+    EXPECT_NEAR(big[0].x1, 100, 1);
+    EXPECT_NEAR(big[0].x2 - big[0].x1, 3 * width, 1);
+    EXPECT_NEAR(big[0].y2 - big[0].y1, 3 * height, 1);
+
+    // A quarter turn: the word runs downwards, to the left of the origin
+    Text rotated;
+    rotated.setText("Hello");
+    rotated.setTransformation(Matrix{0, 1, -1, 0, {100, 100}});
+    const auto turned = rotated.findText("hello");
+    ASSERT_EQ(turned.size(), 1U);
+    EXPECT_NEAR(turned[0].x1, 100 - height, 1);
+    EXPECT_NEAR(turned[0].x2, 100, 1);
+    EXPECT_NEAR(turned[0].y1, 100, 1);
+    EXPECT_NEAR(turned[0].y2, 100 + width, 1);
 }

@@ -1,7 +1,9 @@
 #include "SearchControl.h"
 
-#include <memory>   // for __shared_ptr_access
-#include <utility>  // for move
+#include <algorithm>  // for find_if
+#include <memory>     // for __shared_ptr_access
+#include <optional>   // for optional
+#include <utility>    // for move
 
 #include "model/Element.h"                   // for Element, ELEMENT_TEXT
 #include "model/Layer.h"                     // for Layer
@@ -20,37 +22,23 @@ auto SearchControl::search(const std::string& text, size_t index, size_t* occurr
         -> bool {
     this->highlightRect = nullptr;
     if (text.empty()) {
+        this->currentText.clear();
         if (!this->results.empty()) {
             this->results.clear();
-            this->currentText.clear();
             this->viewPool->dispatch(xoj::view::SearchResultView::SEARCH_CHANGED_NOTIFICATION);
         }
         return true;
     }
 
     if (text != this->currentText) {
-        this->results.clear();
         this->currentText = text;
-
+        this->pdfResults.clear();
         if (this->pdf) {
-            this->results = this->pdf->findText(text);
+            this->pdfResults = this->pdf->findText(text);
         }
-
-        for (Layer* l: this->page->getLayers()) {
-            if (!l->isVisible()) {
-                continue;
-            }
-
-            for (auto&& e: l->getElementsView()) {
-                if (e->getType() == ELEMENT_TEXT) {
-                    const Text* t = dynamic_cast<const Text*>(e);
-
-                    std::vector<XojPdfRectangle> textResult = t->findText(text);
-                    this->results.insert(this->results.end(), textResult.begin(), textResult.end());
-                }
-            }
-        }
+        this->outdated = true;
     }
+    this->refresh();
 
     this->viewPool->dispatch(xoj::view::SearchResultView::SEARCH_CHANGED_NOTIFICATION);
     if (occurrences) {
@@ -70,4 +58,40 @@ auto SearchControl::search(const std::string& text, size_t index, size_t* occurr
         found = true;
     }
     return found;
+}
+
+void SearchControl::refresh() {
+    if (!this->outdated || this->currentText.empty()) {
+        return;
+    }
+    this->outdated = false;
+
+    std::optional<XojPdfRectangle> highlighted;
+    if (this->highlightRect) {
+        highlighted = *this->highlightRect;
+        this->highlightRect = nullptr;
+    }
+
+    this->results = this->pdfResults;
+    for (Layer* l: this->page->getLayers()) {
+        if (!l->isVisible()) {
+            continue;
+        }
+
+        for (auto&& e: l->getElementsView()) {
+            if (e->getType() == ELEMENT_TEXT) {
+                const Text* t = dynamic_cast<const Text*>(e);
+
+                std::vector<XojPdfRectangle> textResult = t->findText(this->currentText);
+                this->results.insert(this->results.end(), textResult.begin(), textResult.end());
+            }
+        }
+    }
+
+    if (highlighted) {
+        auto it = std::find_if(this->results.begin(), this->results.end(), [&h = *highlighted](const auto& r) {
+            return r.x1 == h.x1 && r.y1 == h.y1 && r.x2 == h.x2 && r.y2 == h.y2;
+        });
+        this->highlightRect = it != this->results.end() ? &*it : nullptr;
+    }
 }

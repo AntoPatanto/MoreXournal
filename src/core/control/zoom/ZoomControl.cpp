@@ -32,6 +32,10 @@ auto onScrolledwindowMainScrollEvent(GtkWidget* widget, GdkEventScroll* event, Z
     }
 
     if (state & GDK_CONTROL_MASK) {
+        if (event->direction == GDK_SCROLL_LEFT || event->direction == GDK_SCROLL_RIGHT ||
+            (event->direction == GDK_SCROLL_SMOOTH && event->delta_y == 0)) {
+            return true;
+        }
         auto direction =
                 (event->direction == GDK_SCROLL_UP || (event->direction == GDK_SCROLL_SMOOTH && event->delta_y < 0)) ?
                         ZOOM_IN :

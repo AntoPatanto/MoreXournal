@@ -69,10 +69,10 @@ public:
     ActionRef getAction(Action a) const;
     bool isActionEnabled(Action a) const;
 
-    /// Disables every action
+    /// Disables every action. Until restoreEnableStatus() is called, enableAction() only takes note of the new value
     void disableAll();
-    /// Set the actions enabled flag depending on ActionProperties::initiallyEnabled()
-    void resetEnableStatus();
+    /// Reverts disableAll()
+    void restoreEnableStatus();
 
     /**
      * @brief Set the action's state, without triggering callbacks
@@ -112,6 +112,8 @@ public:
 private:
     EnumIndexedArray<ActionRef, Action> gActions;
     EnumIndexedArray<gulong, Action> signalIds;
+    EnumIndexedArray<bool, Action> enabledFlags;  ///< Without the effect of disableAll()
+    bool allDisabled = false;
     Control* control;
     GtkApplicationWindow* win;
 

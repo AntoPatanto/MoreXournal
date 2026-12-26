@@ -1,6 +1,7 @@
 #include "ClipboardHandler.h"
 
 #include <functional>  // for function
+#include <memory>      // for unique_ptr
 #include <set>         // for multiset, operator!=
 #include <utility>     // for move
 #include <vector>      // for vector
@@ -39,7 +40,7 @@ ClipboardHandler::ClipboardHandler(ClipboardListener* listener, GtkWidget* widge
     this->listener->clipboardCutCopyEnabled(false);
 
     gtk_clipboard_request_contents(clipboard, gdk_atom_intern_static_string("TARGETS"),
-                                   reinterpret_cast<GtkClipboardReceivedFunc>(receivedClipboardContents), this);
+                                   reinterpret_cast<GtkClipboardReceivedFunc>(receivedClipboardContents), newRequest());
 }
 
 ClipboardHandler::~ClipboardHandler() { g_signal_handler_disconnect(this->clipboard, this->handlerId); }
@@ -54,7 +55,7 @@ auto ClipboardHandler::paste() -> bool {
      * https://gitlab.gnome.org/GNOME/gtk/-/issues/1757 */
     this->pastePending = true;
     gtk_clipboard_request_contents(clipboard, gdk_atom_intern_static_string("TARGETS"),
-                                   reinterpret_cast<GtkClipboardReceivedFunc>(receivedClipboardContents), this);
+                                   reinterpret_cast<GtkClipboardReceivedFunc>(receivedClipboardContents), newRequest());
     return true;
 }
 
@@ -73,6 +74,9 @@ auto ElementCompareFunc(const Element* a, const Element* b) -> bool {
 
 static GdkAtom atomSvg1 = gdk_atom_intern_static_string("image/svg");
 static GdkAtom atomSvg2 = gdk_atom_intern_static_string("image/svg+xml");
+
+/// What a target of the clipboard is served with
+enum TargetInfo : guint { TARGET_TEXT, TARGET_IMAGE, TARGET_SVG, TARGET_XOURNAL };
 
 // The contents of the clipboard
 class ClipboardContents {
@@ -94,18 +98,23 @@ public:
                             ClipboardContents* contents) {
         GdkAtom target = gtk_selection_data_get_target(selection);
 
-        if (target == gdk_atom_intern_static_string("UTF8_STRING")) {
-            gtk_selection_data_set_text(selection, contents->text.c_str(), -1);
-        } else if (target == gdk_atom_intern_static_string("image/png") ||
-                   target == gdk_atom_intern_static_string("image/jpeg") ||
-                   target == gdk_atom_intern_static_string("image/gif")) {
-            gtk_selection_data_set_pixbuf(selection, contents->image);
-        } else if (atomSvg1 == target || atomSvg2 == target) {
-            gtk_selection_data_set(selection, target, 8, reinterpret_cast<guchar const*>(contents->svg.c_str()),
-                                   static_cast<gint>(contents->svg.length()));
-        } else if (atomXournal == target) {
-            gtk_selection_data_set(selection, target, 8, reinterpret_cast<guchar*>(contents->str->str),
-                                   static_cast<gint>(contents->str->len));
+        switch (info) {
+            case TARGET_TEXT:  // GTK converts to the encoding of the target
+                gtk_selection_data_set_text(selection, contents->text.c_str(), -1);
+                break;
+            case TARGET_IMAGE:  // GTK converts to the format of the target
+                gtk_selection_data_set_pixbuf(selection, contents->image);
+                break;
+            case TARGET_SVG:
+                gtk_selection_data_set(selection, target, 8, reinterpret_cast<guchar const*>(contents->svg.c_str()),
+                                       static_cast<gint>(contents->svg.length()));
+                break;
+            case TARGET_XOURNAL:
+                gtk_selection_data_set(selection, target, 8, reinterpret_cast<guchar*>(contents->str->str),
+                                       static_cast<gint>(contents->str->len));
+                break;
+            default:
+                g_warning("ClipboardHandler: unknown target %u", info);
         }
     }
 
@@ -229,13 +238,13 @@ auto ClipboardHandler::copy() -> bool {
 
     // if we have text elements...
     if (!text.empty()) {
-        gtk_target_list_add_text_targets(list, 0);
+        gtk_target_list_add_text_targets(list, TARGET_TEXT);
     }
     // we always copy an image to clipboard
-    gtk_target_list_add_image_targets(list, 0, true);
-    gtk_target_list_add(list, atomSvg1, 0, 0);
-    gtk_target_list_add(list, atomSvg2, 0, 0);
-    gtk_target_list_add(list, atomXournal, 0, 0);
+    gtk_target_list_add_image_targets(list, TARGET_IMAGE, true);
+    gtk_target_list_add(list, atomSvg1, 0, TARGET_SVG);
+    gtk_target_list_add(list, atomSvg2, 0, TARGET_SVG);
+    gtk_target_list_add(list, atomXournal, 0, TARGET_XOURNAL);
 
     targets = gtk_target_table_new_from_list(list, &n_targets);
 
@@ -276,10 +285,22 @@ void ClipboardHandler::ownerChangedCallback(GtkClipboard* clip, GdkEvent* event,
 
 void ClipboardHandler::clipboardUpdated(GdkAtom atom) {
     gtk_clipboard_request_contents(clipboard, gdk_atom_intern_static_string("TARGETS"),
-                                   reinterpret_cast<GtkClipboardReceivedFunc>(receivedClipboardContents), this);
+                                   reinterpret_cast<GtkClipboardReceivedFunc>(receivedClipboardContents), newRequest());
 }
 
-void ClipboardHandler::pasteClipboardImage(GtkClipboard* clipboard, GdkPixbuf* pixbuf, ClipboardHandler* handler) {
+auto ClipboardHandler::newRequest() const -> gpointer { return new Request(this->self); }
+
+auto ClipboardHandler::finishRequest(gpointer request) -> ClipboardHandler* {
+    const std::unique_ptr<Request> owned(static_cast<Request*>(request));
+    const auto handler = owned->lock();
+    return handler ? *handler : nullptr;
+}
+
+void ClipboardHandler::pasteClipboardImage(GtkClipboard* clipboard, GdkPixbuf* pixbuf, gpointer request) {
+    ClipboardHandler* handler = finishRequest(request);
+    if (!handler) {
+        return;
+    }
     if (pixbuf) {
         handler->listener->clipboardPasteImage(pixbuf);
     } else {
@@ -288,7 +309,11 @@ void ClipboardHandler::pasteClipboardImage(GtkClipboard* clipboard, GdkPixbuf* p
 }
 
 void ClipboardHandler::pasteClipboardContents(GtkClipboard* clipboard, GtkSelectionData* selectionData,
-                                              ClipboardHandler* handler) {
+                                              gpointer request) {
+    ClipboardHandler* handler = finishRequest(request);
+    if (!handler) {
+        return;
+    }
     ObjectInputStream in;
 
     if (in.read(reinterpret_cast<const char*>(gtk_selection_data_get_data(selectionData)),
@@ -297,7 +322,11 @@ void ClipboardHandler::pasteClipboardContents(GtkClipboard* clipboard, GtkSelect
     }
 }
 
-void ClipboardHandler::pasteClipboardText(GtkClipboard* clipboard, const gchar* text, ClipboardHandler* handler) {
+void ClipboardHandler::pasteClipboardText(GtkClipboard* clipboard, const gchar* text, gpointer request) {
+    ClipboardHandler* handler = finishRequest(request);
+    if (!handler) {
+        return;
+    }
     if (text) {
         handler->listener->clipboardPasteText(text);
     }
@@ -322,7 +351,11 @@ auto gtk_selection_data_targets_include_xournal(GtkSelectionData* selection_data
 }
 
 void ClipboardHandler::receivedClipboardContents(GtkClipboard* clipboard, GtkSelectionData* selectionData,
-                                                 ClipboardHandler* handler) {
+                                                 gpointer request) {
+    ClipboardHandler* handler = finishRequest(request);
+    if (!handler) {
+        return;
+    }
     handler->containsText = gtk_selection_data_targets_include_text(selectionData);
     handler->containsXournal = gtk_selection_data_targets_include_xournal(selectionData);
     handler->containsImage = gtk_selection_data_targets_include_image(selectionData, false);
@@ -340,12 +373,13 @@ void ClipboardHandler::dispatchPaste() {
     // Priority: xournal native format > text > image
     if (this->containsXournal) {
         gtk_clipboard_request_contents(this->clipboard, atomXournal,
-                                       reinterpret_cast<GtkClipboardReceivedFunc>(pasteClipboardContents), this);
+                                       reinterpret_cast<GtkClipboardReceivedFunc>(pasteClipboardContents),
+                                       newRequest());
     } else if (this->containsText) {
         gtk_clipboard_request_text(this->clipboard, reinterpret_cast<GtkClipboardTextReceivedFunc>(pasteClipboardText),
-                                   this);
+                                   newRequest());
     } else if (this->containsImage) {
         gtk_clipboard_request_image(this->clipboard,
-                                    reinterpret_cast<GtkClipboardImageReceivedFunc>(pasteClipboardImage), this);
+                                    reinterpret_cast<GtkClipboardImageReceivedFunc>(pasteClipboardImage), newRequest());
     }
 }

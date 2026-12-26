@@ -32,24 +32,21 @@ private:
     static void buttonPreviousSearchClicked(GtkButton* button, SearchBar* searchBar);
 
     /**
-     * @brief Searches the entire document until a match is found, starting from `page = next(currentPage)` and
-     * iterating through the pages via page = next(page). The search stops after the first page with at least one match.
-     * All the match on that page are stored in XojPageView::search of the corresponding page. The current page is not
-     * search!
-     * @param next The parameter `next` must be convertible to size_t(size_t) and satisfy the following assertions
-     *              * Iterating from page = next(currentPage) by page = next(page) must reach page == currentPage at
-     * some point.
-     *              * If page is a valid page number, then so is next(page).
+     * @brief Searches the entire document until a match is found, going from match to match with `next`. The current
+     * page comes last.
+     * All the matches on the found page are stored in XojPageView::search of the corresponding page.
+     * @param next void(const char* text, size_t pageCount): goes to the next match on the current page, or to the first
+     * place to look at on the page that comes after it. It must reach every page.
      */
     template <class Fun>
     void search(Fun next);
 
     /**
-     * @brief Named specialization of search(), where next(page) = (page + 1) % pageCount
+     * @brief Named specialization of search(), going to page (page + 1) % pageCount
      */
     void searchNext();
     /**
-     * @brief Named specialization of search(), where next(page) = (page + pageCount - 1) % pageCount
+     * @brief Named specialization of search(), going to page (page + pageCount - 1) % pageCount
      */
     void searchPrevious();
 

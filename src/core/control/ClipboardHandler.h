@@ -12,6 +12,7 @@
 #pragma once
 
 #include <limits>  // for numeric_limits
+#include <memory>  // for shared_ptr, weak_ptr
 #include <string>  // for string
 
 #include <gdk-pixbuf/gdk-pixbuf.h>  // for GdkPixbuf
@@ -51,18 +52,25 @@ public:
 private:
     static void ownerChangedCallback(GtkClipboard* clip, GdkEvent* event, ClipboardHandler* handler);
     void clipboardUpdated(GdkAtom atom);
-    static void receivedClipboardContents(GtkClipboard* clipboard, GtkSelectionData* selectionData,
-                                          ClipboardHandler* handler);
+    static void receivedClipboardContents(GtkClipboard* clipboard, GtkSelectionData* selectionData, gpointer request);
 
     void dispatchPaste();
 
-    static void pasteClipboardContents(GtkClipboard* clipboard, GtkSelectionData* selectionData,
-                                       ClipboardHandler* handler);
-    static void pasteClipboardImage(GtkClipboard* clipboard, GdkPixbuf* pixbuf, ClipboardHandler* handler);
+    using Request = std::weak_ptr<ClipboardHandler*>;
+    /// The user data for a request to the clipboard. The reply may arrive after this handler has been destroyed.
+    gpointer newRequest() const;
+    /// To be called once per reply. Returns nullptr if the handler is gone.
+    static ClipboardHandler* finishRequest(gpointer request);
 
-    static void pasteClipboardText(GtkClipboard* clipboard, const gchar* text, ClipboardHandler* handler);
+    static void pasteClipboardContents(GtkClipboard* clipboard, GtkSelectionData* selectionData, gpointer request);
+    static void pasteClipboardImage(GtkClipboard* clipboard, GdkPixbuf* pixbuf, gpointer request);
+
+    static void pasteClipboardText(GtkClipboard* clipboard, const gchar* text, gpointer request);
 
 private:
+    /// Expires with this handler
+    std::shared_ptr<ClipboardHandler*> self = std::make_shared<ClipboardHandler*>(this);
+
     ClipboardListener* listener = nullptr;
     GtkClipboard* clipboard = nullptr;
     gulong handlerId = std::numeric_limits<gulong>::max();

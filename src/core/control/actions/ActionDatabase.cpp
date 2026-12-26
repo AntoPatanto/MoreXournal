@@ -206,7 +206,8 @@ ActionDatabase::~ActionDatabase() {
 
 void ActionDatabase::enableAction(Action action, bool enable) {
     xoj_assert(gActions[action]);
-    g_simple_action_set_enabled(gActions[action].get(), enable);
+    enabledFlags[action] = enable;
+    g_simple_action_set_enabled(gActions[action].get(), enable && !allDisabled);
     ACTIONDB_PRINT_DEBUG((enable ? "Enabling Action \"" : "Disabling Action\"") << Action_toString(action) << "\"");
 }
 
@@ -218,16 +219,16 @@ bool ActionDatabase::isActionEnabled(Action a) const {
 }
 
 void ActionDatabase::disableAll() {
+    allDisabled = true;
     for (auto&& a: gActions) {
         g_simple_action_set_enabled(a.get(), false);
     }
 }
 
-template <size_t... As>
-static void resetEnableStatusImpl(std::index_sequence<As...>, ActionDatabase* db, Control* ctrl) {
-    ((InitiallyEnabled<static_cast<Action>(As)>::setup(db, ctrl)), ...);
-}
-
-void ActionDatabase::resetEnableStatus() {
-    resetEnableStatusImpl(std::make_index_sequence<xoj::to_underlying(Action::ENUMERATOR_COUNT)>(), this, control);
+void ActionDatabase::restoreEnableStatus() {
+    allDisabled = false;
+    auto enabled = enabledFlags.begin();
+    for (auto&& a: gActions) {
+        g_simple_action_set_enabled(a.get(), *enabled++);
+    }
 }

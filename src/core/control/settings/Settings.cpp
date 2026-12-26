@@ -2519,6 +2519,19 @@ void Settings::migrateUiLayout() {
             this->selectionMarkerColor = DEFAULT_SELECTION_COLOR;
         }
     }
+    if (this->uiLayoutVersion < 4) {
+        // Version 4: fullscreen does not open a hidden sidebar by default. The default view mode did not store that the
+        // toolbar was hidden, so take it from showToolbar if it can't be the value of another view mode.
+        ViewMode& defaultMode = this->viewModes.at(PresetViewModeIds::VIEW_MODE_DEFAULT);
+        ViewMode& fullscreenMode = this->viewModes.at(PresetViewModeIds::VIEW_MODE_FULLSCREEN);
+        if (!defaultMode.showSidebar && fullscreenMode == ViewMode{true, false, true, true}) {
+            fullscreenMode.showSidebar = false;
+        }
+        if (!this->showToolbar && fullscreenMode.showToolbar &&
+            this->viewModes.at(PresetViewModeIds::VIEW_MODE_PRESENTATION).showToolbar) {
+            defaultMode.showToolbar = false;
+        }
+    }
     this->uiLayoutVersion = UI_LAYOUT_VERSION;
     save();
 }

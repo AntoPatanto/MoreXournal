@@ -130,7 +130,7 @@ auto PortAudioConsumer::playCallback(const void* /*inputBuffer*/, void* outputBu
 
         // Continue playback if there is still data available
         if (this->audioQueue.hasStreamEnded() && this->audioQueue.empty()) {
-            this->audioPlayer.disableAudioPlaybackButtons();
+            this->audioPlayer.playbackEnded();
             return paComplete;
         }
 
@@ -140,7 +140,7 @@ auto PortAudioConsumer::playCallback(const void* /*inputBuffer*/, void* outputBu
 
     // The output buffer is no longer available - Abort!
     this->audioQueue.signalEndOfStream();
-    this->audioPlayer.disableAudioPlaybackButtons();
+    this->audioPlayer.playbackEnded();
     return paAbort;
 }
 
