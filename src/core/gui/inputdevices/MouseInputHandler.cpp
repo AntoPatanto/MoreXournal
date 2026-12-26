@@ -6,6 +6,7 @@
 
 #include "control/ToolHandler.h"               // for ToolHandler
 #include "control/settings/SettingsEnums.h"    // for Button, BUTTON_MOUSE_M...
+#include "control/tools/EditSelection.h"       // for EditSelection
 #include "gui/XournalView.h"                   // for XournalView
 #include "gui/XournalppCursor.h"               // for XournalppCursor
 #include "gui/inputdevices/InputEvents.h"      // for InputEvent, BUTTON_PRE...
@@ -163,7 +164,8 @@ void MouseInputHandler::setPressedState(InputEvent const& event) {
 auto MouseInputHandler::changeTool(InputEvent const& event) -> bool {
     Settings* settings = this->inputContext->getSettings();
     ToolHandler* toolHandler = this->inputContext->getToolHandler();
-    bool isClickOnSelection = this->inputContext->getXournal()->selection;
+    EditSelection* selection = this->inputContext->getXournal()->selection;
+    const bool isClickOnSelection = selection && !selection->isTransient();
     bool toolChanged = false;
 
     if (!isClickOnSelection) {

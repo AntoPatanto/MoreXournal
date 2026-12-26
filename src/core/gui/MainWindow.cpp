@@ -640,6 +640,7 @@ bool MainWindow::handleChromeFocusKey(GdkEventKey* event) {
 
     GtkWidget* bar = topBar ? topBar->getActiveBar() : nullptr;
     GtkWidget* pill = floatingTools ? floatingTools->getPillWidget() : nullptr;
+    GtkWidget* shapeBar = shapeToolbox ? shapeToolbox->getWidget() : nullptr;
     GtkWidget* layer = floatingTools ? floatingTools->getLayerWidget() : nullptr;
     GtkWidget* zoom = floatingTools ? floatingTools->getZoomWidget() : nullptr;
     GtkWidget* page = xournal ? xournal->getWidget() : nullptr;
@@ -653,17 +654,20 @@ bool MainWindow::handleChromeFocusKey(GdkEventKey* event) {
         return current && container && (current == container || gtk_widget_is_ancestor(current, container));
     };
 
-    int region = 3;  // default: page
+    constexpr int REGION_COUNT = 5;
+    int region = 4;  // default: page
     if (inWidget(bar)) {
         region = 0;
     } else if (inWidget(pill)) {
         region = 1;
-    } else if (inWidget(layer) || inWidget(zoom)) {
+    } else if (inWidget(shapeBar)) {
         region = 2;
+    } else if (inWidget(layer) || inWidget(zoom)) {
+        region = 3;
     }
 
     if (event->keyval == GDK_KEY_Escape) {
-        if (region != 3 && page) {
+        if (region != 4 && page) {
             xournal->requestFocus();
             return true;
         }
@@ -675,14 +679,16 @@ bool MainWindow::handleChromeFocusKey(GdkEventKey* event) {
     }
 
     const int dir = (event->state & GDK_SHIFT_MASK) ? -1 : 1;
-    for (int step = 1; step <= 4; step++) {
-        const int next = (region + dir * step + 4) % 4;
+    for (int step = 1; step <= REGION_COUNT; step++) {
+        const int next = (region + dir * step + REGION_COUNT) % REGION_COUNT;
         GtkWidget* target = nullptr;
         if (next == 0) {
             target = findFirstFocusable(bar);
         } else if (next == 1) {
             target = findFirstFocusable(pill);
         } else if (next == 2) {
+            target = findFirstFocusable(shapeBar);
+        } else if (next == 3) {
             target = findFirstFocusable(layer);
             if (!target) {
                 target = findFirstFocusable(zoom);

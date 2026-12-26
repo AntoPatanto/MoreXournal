@@ -21,7 +21,9 @@
 #include "control/actions/ActionDatabase.h"
 #include "control/jobs/XournalScheduler.h"
 #include "control/layer/LayerController.h"
+#include "control/settings/ButtonConfig.h"
 #include "control/settings/Settings.h"
+#include "control/settings/SettingsEnums.h"
 #include "control/tools/CursorSelectionType.h"
 #include "control/tools/EditSelection.h"
 #include "control/xojfile/SaveHandler.h"
@@ -32,6 +34,7 @@
 #include "gui/PageView.h"
 #include "gui/XournalView.h"
 #include "gui/inputdevices/InputEvents.h"
+#include "gui/inputdevices/MouseInputHandler.h"
 #include "gui/inputdevices/StylusInputHandler.h"
 #include "gui/widgets/XournalWidget.h"
 #include "model/Document.h"
@@ -745,6 +748,67 @@ SELECTION_TEST(theEraserTipErasesAShapeThatWasJustDrawn, 1) {
     EXPECT_NEAR(s->getBoundingBox().x, before.x, 1);
     EXPECT_NEAR(s->getBoundingBox().y, before.y, 1);
     app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_DEFAULT);
+}
+
+SELECTION_TEST(rightClickMappedToEraserErasesATransientShapeButCopiesAnOrdinarySelection, 1) {
+    Settings* settings = app.control->getSettings();
+    *settings->getButtonConfig(Button::BUTTON_MOUSE_RIGHT) =
+            ButtonConfig(TOOL_ERASER, std::nullopt, TOOL_SIZE_NONE, DRAWING_TYPE_DONT_CHANGE, ERASER_TYPE_DEFAULT);
+    app.control->getToolHandler()->loadButtonSettings();
+
+    MouseInputHandler mouse(GTK_XOURNAL(app.xournal()->getWidget())->input);
+    guint32 clock = 1000;
+    auto sendMouse = [&](InputEventType type, P p, guint button, GdkModifierType state = {}) {
+        InputEvent e;
+        e.device = gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_display_get_default()));
+        e.type = type;
+        e.deviceClass = INPUT_DEVICE_MOUSE;
+        e.deviceName = "mouse";
+        const auto pagePos = app.xournal()->getViewFor(0)->getPixelPosition();
+        e.relative = P(pagePos.x, pagePos.y) + p * app.xournal()->getZoom();
+        e.absolute = e.relative;
+        e.button = button;
+        e.state = state;
+        e.pressure = Point::NO_PRESSURE;
+        e.timestamp = (clock += 100);
+        e.deviceId = DeviceId(e.device);
+        mouse.handle(e);
+    };
+    auto dragMouse = [&](guint button, P from, P to) {
+        const auto mask = button == 3 ? GDK_BUTTON3_MASK : GDK_BUTTON1_MASK;
+        sendMouse(BUTTON_PRESS_EVENT, from, button);
+        for (int i = 1; i <= 4; i++) {
+            sendMouse(MOTION_EVENT, from + (to - from) * (i / 4.), button, mask);
+        }
+        sendMouse(BUTTON_RELEASE_EVENT, to, button);
+    };
+
+    // Draw a rectangle with the mouse left button: leaves a transient selection
+    app.control->selectTool(TOOL_PEN);
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_RECTANGLE);
+    dragMouse(1, {100, 100}, {200, 180});
+    ASSERT_TRUE(app.sel());
+    ASSERT_TRUE(app.sel()->isTransient());
+    const auto before = app.sel()->getElementsView().clone().front()->getBoundingBox();
+
+    // Right click mapped to Eraser must erase the just-drawn shape instead of duplicating it
+    dragMouse(3, {150, 100}, {150, 130});
+    app.deselect();
+    ASSERT_EQ(app.elements(0).size(), 1U);
+    const auto* erased = static_cast<const Stroke*>(app.elements(0).front());
+    EXPECT_FALSE(erased->getShape()) << "the rectangle was not erased";
+    EXPECT_NEAR(erased->getBoundingBox().x, before.x, 1);
+    EXPECT_NEAR(erased->getBoundingBox().y, before.y, 1);
+
+    // Right click on an ordinary (non-transient) selection must still duplicate and drag it
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_DEFAULT);
+    const Stroke* ordinary = app.addRect(0, 260, 100, 80, 60);
+    app.select(0, ordinary);
+    ASSERT_TRUE(app.sel());
+    ASSERT_FALSE(app.sel()->isTransient());
+    dragMouse(3, {300, 130}, {340, 170});
+    app.deselect();
+    EXPECT_EQ(app.elements(0).size(), 3U);
 }
 
 SELECTION_TEST(shiftClickOnAnotherPageStartsANewSelection, 2) {
