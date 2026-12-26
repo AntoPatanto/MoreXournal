@@ -247,3 +247,59 @@ class ShapeToolboxFocusCycleTest: public GtkTest {
 };
 TEST_F(ShapeToolboxFocusCycleTest, shapeBarIsReachableWithF6AndShiftF6WhenVisible) {}
 
+// Item 6: FloatingTools mirrors layer and zoom corners in RTL without overlapping
+class FloatingToolsRtlLayoutTest: public GtkTest {
+    static std::pair<int, int> horizontalBoundsInOverlay(GtkWidget* child, GtkWidget* overlay) {
+        int x = 0;
+        int y = 0;
+        EXPECT_TRUE(gtk_widget_translate_coordinates(child, overlay, 0, 0, &x, &y));
+        GtkAllocation alloc{};
+        gtk_widget_get_allocation(child, &alloc);
+        return {x, x + alloc.width};
+    }
+
+    void runTest(GtkApplication* gtkApp) override {
+        // LTR baseline: layer on the left, zoom on the right
+        {
+            FloatingApp app(gtkApp, GTK_TEXT_DIR_LTR, 1400, 900);
+            GtkWidget* layer = findByName(app.overlay(), "layerFloat");
+            GtkWidget* zoom = findByName(app.overlay(), "zoomFloat");
+            ASSERT_NE(layer, nullptr);
+            ASSERT_NE(zoom, nullptr);
+
+            const auto [layerLeft, layerRight] = horizontalBoundsInOverlay(layer, app.overlay());
+            const auto [zoomLeft, zoomRight] = horizontalBoundsInOverlay(zoom, app.overlay());
+            EXPECT_LT(layerLeft, zoomLeft);
+            EXPECT_LE(layerRight, zoomLeft);
+            EXPECT_LE(zoomRight, gtk_widget_get_allocated_width(app.overlay()));
+        }
+
+        // RTL: zoom on the left, layer on the right, both in wide and narrow windows
+        {
+            FloatingApp app(gtkApp, GTK_TEXT_DIR_RTL, 1400, 900);
+            GtkWidget* layer = findByName(app.overlay(), "layerFloat");
+            GtkWidget* zoom = findByName(app.overlay(), "zoomFloat");
+            ASSERT_NE(layer, nullptr);
+            ASSERT_NE(zoom, nullptr);
+
+            auto [layerLeft, layerRight] = horizontalBoundsInOverlay(layer, app.overlay());
+            auto [zoomLeft, zoomRight] = horizontalBoundsInOverlay(zoom, app.overlay());
+            EXPECT_LT(zoomLeft, layerLeft);
+            EXPECT_LE(zoomRight, layerLeft);
+            EXPECT_LE(layerRight, gtk_widget_get_allocated_width(app.overlay()));
+
+            // Narrow window with a long layer name must still keep zoom on the left and layer on the right without
+            // overlap
+            app.control->getLayerController()->setCurrentLayerName("A very long layer name for narrow RTL window test");
+            gtk_window_resize(GTK_WINDOW(app.window->getWindow()), 520, 700);
+            pump(150);
+
+            std::tie(layerLeft, layerRight) = horizontalBoundsInOverlay(layer, app.overlay());
+            std::tie(zoomLeft, zoomRight) = horizontalBoundsInOverlay(zoom, app.overlay());
+            EXPECT_LT(zoomLeft, layerLeft);
+            EXPECT_LE(zoomRight, layerLeft);
+            EXPECT_LE(layerRight, gtk_widget_get_allocated_width(app.overlay()));
+        }
+    }
+};
+TEST_F(FloatingToolsRtlLayoutTest, mirrorsLayerAndZoomInRtlWithoutOverlap) {}

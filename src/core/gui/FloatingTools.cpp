@@ -252,7 +252,8 @@ auto FloatingTools::getChildPosition(GtkOverlay* overlay, GtkWidget* widget, Gdk
         allocation->x = std::clamp(centred, areaX + SIDE_GAP, std::max(areaX + SIDE_GAP, areaX + areaW - w - SIDE_GAP));
         allocation->y = areaY + TOP_GAP;
     } else {
-        allocation->x = isZoom ? areaX + areaW - w - CORNER_GAP : areaX + CORNER_GAP;
+        const bool onRight = isZoom != (gtk_widget_get_direction(GTK_WIDGET(overlay)) == GTK_TEXT_DIR_RTL);
+        allocation->x = onRight ? areaX + areaW - w - CORNER_GAP : areaX + CORNER_GAP;
         allocation->y = areaY + areaH - h - CORNER_GAP;
     }
     return true;
