@@ -132,8 +132,7 @@ void LayoutMapper::configureFromSettings(size_t numPages, Settings* settings) {
     // get from user settings:
     data.actualPages = numPages;
     data.showPairedPages = settings->isShowPairedPages();
-    auto const pairsOffset =
-            data.showPairedPages ? static_cast<uint32_t>(std::clamp(settings->getPairsOffset(), 0, 100)) : 0U;
+    auto const pairsOffset = data.showPairedPages ? static_cast<uint32_t>(settings->getPairsOffset()) : 0U;
 
     auto const& isPresentationMode = settings->isPresentationMode();
     auto const& fixRows = !isPresentationMode && settings->isViewFixedRows();

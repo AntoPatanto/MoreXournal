@@ -219,19 +219,23 @@ protected:
             ASSERT_NE(spin, nullptr);
             ASSERT_NE(combo, nullptr);
             ASSERT_NE(scale, nullptr);
+            GtkWidget* shapeScale = findWidgetByName(dlgRoot, "scaleShapeSensitivity");
+            ASSERT_NE(shapeScale, nullptr);
 
             const double spinBefore = gtk_spin_button_get_value(GTK_SPIN_BUTTON(spin));
             const int comboBefore = gtk_combo_box_get_active(GTK_COMBO_BOX(combo));
             const double scaleBefore = gtk_range_get_value(GTK_RANGE(scale));
+            const double shapeScaleBefore = gtk_range_get_value(GTK_RANGE(shapeScale));
 
             sendWheelScroll(spin, GDK_SCROLL_UP);
-            sendWheelScroll(spin, GDK_SCROLL_DOWN);
             sendWheelScroll(combo, GDK_SCROLL_DOWN);
             sendWheelScroll(scale, GDK_SCROLL_UP);
+            sendWheelScroll(shapeScale, GDK_SCROLL_UP);
 
             EXPECT_DOUBLE_EQ(gtk_spin_button_get_value(GTK_SPIN_BUTTON(spin)), spinBefore);
             EXPECT_EQ(gtk_combo_box_get_active(GTK_COMBO_BOX(combo)), comboBefore);
             EXPECT_DOUBLE_EQ(gtk_range_get_value(GTK_RANGE(scale)), scaleBefore);
+            EXPECT_DOUBLE_EQ(gtk_range_get_value(GTK_RANGE(shapeScale)), shapeScaleBefore);
 
             // Change pairsOffset to 2 and save via btOk
             GtkWidget* pairsSpin = findWidgetByName(dlgRoot, "spPairsOffset");

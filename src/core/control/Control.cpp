@@ -3135,9 +3135,7 @@ auto Control::loadPaletteFromSettings() -> void {
         return;
     }
 
-    const auto palettePath = Settings::resolvePalettePath(storedPath, Util::getBuiltInPaletteDirectoryPath(),
-                                                          Util::getCustomPaletteDirectoryPath());
-    auto newPalette = std::make_unique<Palette>(palettePath);
+    auto newPalette = std::make_unique<Palette>(storedPath);
     this->palette = std::move(newPalette);
 
     // If file does not exist there is no need to attempt parsing it
