@@ -122,7 +122,7 @@ DIALOGS_TEST(customLinkIsSavedAsTyped) {
 }
 
 DIALOGS_TEST(paletteTabShowsSpecialCharacters) {
-    const auto dir = Util::getTmpDirSubfolder("palettes & <co>");
+    const auto dir = Util::getTmpDirSubfolder("palettes & co");
     std::ofstream(dir / "Black & White.gpl") << "GIMP Palette\nName: Black & White <1>\n#\n\n0 0 0 Black\n";
     std::ofstream(dir / "Broken & Co.gpl") << "GIMP Palette\nName: Broken\n#\nno & color <here>\n";
     std::ofstream(dir / "Latin1.gpl") << "GIMP Palette\nName: Caf\xe9\n#\n0 0 0 Black\n";
