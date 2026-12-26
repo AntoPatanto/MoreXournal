@@ -3,6 +3,7 @@
 #include <algorithm>  // for min, max, stable_sort
 #include <cmath>      // for abs, cos, sin, cop...
 #include <cstddef>    // for size_t
+#include <iterator>   // for distance
 #include <limits>     // for numeric_limits
 #include <memory>     // for make_unique, __sha...
 #include <numeric>    // for reduce
@@ -12,6 +13,7 @@
 #include <gdk/gdk.h>  // for gdk_cairo_set_sour...
 
 #include "control/Control.h"                       // for Control
+#include "control/layer/LayerController.h"         // for LayerController
 #include "control/settings/Settings.h"             // for Settings
 #include "control/shapes/ShapeEditController.h"    // for applyGeometry
 #include "control/shapes/ShapeHandles.h"           // for handlesFor, dragHandle
@@ -393,6 +395,12 @@ auto EditSelection::getSourcePage() const -> PageRef { return this->sourcePage; 
  */
 auto EditSelection::getSourceLayer() const -> Layer* { return this->sourceLayer; }
 
+auto EditSelection::getSourceLayerIndex() const -> size_t {
+    const auto& layers = this->sourcePage->getLayers();
+    const auto it = std::find(layers.begin(), layers.end(), this->sourceLayer);
+    return it == layers.end() ? npos : static_cast<size_t>(std::distance(layers.begin(), it));
+}
+
 /**
  * Sets the tool size for pen or eraser, returs an undo action
  * (or nullptr if nothing is done)
@@ -429,8 +437,14 @@ void EditSelection::setTransient(bool transient) { this->transient = transient; 
 
 auto EditSelection::isTransient() const -> bool { return this->transient; }
 
-void EditSelection::setSourceLayer(Layer* layer) {
+void EditSelection::setSource(const PageRef& page, Layer* layer) {
+    this->sourcePage = page;
     this->sourceLayer = layer;
+    this->view->getXournal()->getControl()->getLayerController()->updateSelectionActions();
+}
+
+void EditSelection::setSourceLayer(Layer* layer) {
+    this->setSource(this->sourcePage, layer);
     this->contents->setSourceLayer(layer);
 }
 
@@ -581,8 +595,7 @@ void EditSelection::mouseUp() {
     Layer* layer = page->getSelectedLayer();
     this->rotation = snappingHandler.snapAngle(this->rotation, false);
 
-    this->sourcePage = page;
-    this->sourceLayer = layer;
+    this->setSource(page, layer);
 
     this->contents->updateContent(this->getRect(), this->snappedBounds, this->rotation, layer, page, this->undo,
                                   this->mouseDownType);
@@ -956,8 +969,8 @@ void EditSelection::moveSelection(double dx, double dy, bool addMoveUndo) {
 
             translateToView(v);
         }
-        this->sourcePage = this->view->getPage();
-        this->sourceLayer = this->sourcePage->getSelectedLayer();
+        const PageRef page = this->view->getPage();
+        this->setSource(page, page->getSelectedLayer());
         this->contents->updateContent(this->getRect(), this->snappedBounds, this->rotation, this->sourceLayer,
                                       this->sourcePage, this->undo, CURSOR_SELECTION_MOVE);
     }

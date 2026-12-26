@@ -2867,17 +2867,16 @@ void Control::moveSelectionToNextLayer(bool up) {
     }
     // Not the current page: the user may have scrolled away from the selection
     const PageRef page = selection->getSourcePage();
-    const auto oldLayerId = page->getSelectedLayerId();
-    if (up ? oldLayerId >= page->getLayerCount() : oldLayerId < 2) {
+    // Not the selected layer: that is the background if something was pasted while it was selected
+    const auto oldLayerNo = selection->getSourceLayerIndex();
+    if (oldLayerNo == npos || (up ? oldLayerNo + 1 >= page->getLayerCount() : oldLayerNo == 0)) {
         return;
     }
-    // Layer number = layer id - 1
-    const auto layerNo = up ? oldLayerId : oldLayerId - 2;
+    const auto layerNo = up ? oldLayerNo + 1 : oldLayerNo - 1;
 
-    auto* oldLayer = page->getSelectedLayer();
     auto* newLayer = page->getLayers().at(layerNo);
-    auto moveSelUndo = std::make_unique<MoveSelectionToLayerUndoAction>(page, getLayerController(), oldLayer,
-                                                                        oldLayerId - 1, layerNo);
+    auto moveSelUndo = std::make_unique<MoveSelectionToLayerUndoAction>(
+            page, getLayerController(), selection->getSourceLayer(), oldLayerNo, layerNo);
     for (const auto& [e, pos]: selection->getInsertionOrder()) {
         moveSelUndo->addElement(newLayer, e.get(), pos);
     }

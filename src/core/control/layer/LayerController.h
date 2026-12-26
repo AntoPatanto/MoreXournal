@@ -85,6 +85,10 @@ public:
     void switchToLayOfPage(const PageRef& page, Layer::Index layerId);
     void setLayerVisible(Layer::Index layerId, bool visible);
 
+    /// Enables the actions that move the selection to the next layer. To be called when the selection or its layer
+    /// changes
+    void updateSelectionActions();
+
     PageRef getCurrentPage() const;
     size_t getCurrentPageId() const;
 

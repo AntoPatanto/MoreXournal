@@ -835,3 +835,62 @@ SELECTION_TEST(savingWhileAHandleIsDraggedSavesWhatIsShown, 1) {
     app.deselect();
     expectSamePoints(whileDragging.get(), s);
 }
+
+SELECTION_TEST(movingToAnotherLayerDependsOnTheLayersAroundTheSelection, 2) {
+    auto* layers = app.control->getLayerController();
+    const auto enabled = [&](Action a) {
+        GAction* action = g_action_map_lookup_action(G_ACTION_MAP(app.window->getWindow()), Action_toString(a));
+        return g_action_get_enabled(action);
+    };
+    layers->addNewLayer(false);
+    layers->switchToLay(1);
+    const Stroke* s = app.addRect(0, 100, 600);
+    app.select(0, s);
+    app.control->getScrollHandler()->scrollToPage(1);
+    pump(50);
+    ASSERT_EQ(app.control->getCurrentPageNo(), 1U);
+    EXPECT_TRUE(enabled(Action::MOVE_SELECTION_LAYER_UP));
+    EXPECT_FALSE(enabled(Action::MOVE_SELECTION_LAYER_DOWN));
+
+    app.action(Action::MOVE_SELECTION_LAYER_UP);
+    EXPECT_FALSE(enabled(Action::MOVE_SELECTION_LAYER_UP));
+    EXPECT_TRUE(enabled(Action::MOVE_SELECTION_LAYER_DOWN));
+    app.action(Action::MOVE_SELECTION_LAYER_DOWN);
+    EXPECT_TRUE(enabled(Action::MOVE_SELECTION_LAYER_UP));
+
+    // The second page has one layer
+    app.sel()->moveSelection(0, app.page(0)->getHeight() - 400, true);
+    ASSERT_EQ(app.sel()->getSourcePage(), app.page(1));
+    EXPECT_FALSE(enabled(Action::MOVE_SELECTION_LAYER_UP));
+    EXPECT_FALSE(enabled(Action::MOVE_SELECTION_LAYER_DOWN));
+    app.deselect();
+    EXPECT_EQ(app.elements(1), Elements{s});
+}
+
+SELECTION_TEST(anElementPastedOnTheBackgroundCanChangeLayer, 1) {
+    auto* layers = app.control->getLayerController();
+    layers->addNewLayer(false);
+    layers->switchToLay(1);
+    const Stroke* s = app.addRect(0, 100, 100);
+    app.select(0, s);
+    ObjectOutputStream out(new BinObjectEncoding());
+    out.writeString("test");
+    app.sel()->serialize(out);
+    GString* data = out.stealData();
+    layers->switchToLay(0);
+    app.paste(std::string(data->str, data->len));
+    g_string_free(data, true);
+    ASSERT_TRUE(app.sel());
+    const Element* pasted = app.sel()->getElementsView().clone().front();
+
+    app.action(Action::MOVE_SELECTION_LAYER_UP);
+    app.deselect();
+    EXPECT_EQ(app.elements(0, 0), Elements{s});
+    EXPECT_EQ(app.elements(0, 1), Elements{pasted});
+
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0, 0), (Elements{s, pasted}));
+    EXPECT_TRUE(app.elements(0, 1).empty());
+    EXPECT_EQ(app.page(0)->getSelectedLayerId(), 1U);
+}

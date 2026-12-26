@@ -151,6 +151,9 @@ public:
      */
     Layer* getSourceLayer() const;
 
+    /// The index of the source layer in the source page, or npos if the page does not have it any more
+    size_t getSourceLayerIndex() const;
+
     /// To be called when another layer of the page gets selected while this selection is kept
     void setSourceLayer(Layer* layer);
 
@@ -347,6 +350,9 @@ public:
     static constexpr double PADDING = 12.;
 
 private:
+    /// Changes where the elements come from. The actions that move the selection to another layer depend on it.
+    void setSource(const PageRef& page, Layer* layer);
+
     /// Put the frame of the unrotated selection around elements with the given bounds
     void setFrame(const Range& bounds, const Range& snappingBounds);
 
