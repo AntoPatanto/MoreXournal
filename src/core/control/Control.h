@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <atomic>    // for atomic
 #include <cstddef>   // for size_t
 #include <cstdint>   // for uint64_t
 #include <functional>  // for function
@@ -606,7 +607,7 @@ private:
     GtkWidget* statusbar = nullptr;
     GtkLabel* lbState = nullptr;
     GtkProgressBar* pgState = nullptr;
-    size_t maxState = 0;
+    std::atomic<size_t> maxState = 0;  ///< Set by the thread of the job, read by the UI thread
     bool isBlocking;
     bool isPrinting = false;
     bool quitAfterPrinting = false;  ///< The user asked to quit while printing
