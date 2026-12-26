@@ -15,10 +15,12 @@
 #include <cstddef>
 #include <iterator>
 #include <numeric>
+#include <string>
 #include <system_error>
 #include <thread>
 #include <vector>
 
+#include <glib.h>
 #include <gtest/gtest.h>
 #include <sndfile.h>
 
@@ -90,7 +92,9 @@ protected:
         return {*it, *std::next(it)};
     }
 
-    const fs::path file = fs::temp_directory_path() / "morexournal-test-units_VorbisProducer.wav";
+    // Tests may run in parallel processes
+    const fs::path file = fs::temp_directory_path() /
+                          ("morexournal-test-units_VorbisProducer_" + std::to_string(g_random_int()) + ".wav");
     AudioQueue<float> queue;
     VorbisProducer producer{queue};
 };
