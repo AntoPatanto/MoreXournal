@@ -1204,6 +1204,67 @@ TEST(SettingsTest, testLastSaverWinsWhenAValueGoesBackToWhatTheFirstWindowLoaded
     EXPECT_EQ(widthOnDisk(), 201);
 }
 
+TEST(SettingsTest, testTwoWindowsMergeAddedRemovedAndNestedEntries) {
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_mergeNested.xml"};
+    {
+        Settings init(tmp.path);
+        init.transactionStart();
+        init.setColorPaletteSetting(fs::path("some") / "palette.gpl");
+        init.setFont(XojFont("Serif", 12));
+        init.getCustomElement("custom").setInt("shared", 1);
+        init.getCustomElement("custom").setInt("removed", 1);
+        init.getCustomElement("custom").child("nested").setInt("shared", 1);
+        init.getCustomElement("removed").setInt("x", 1);
+        init.transactionEnd();
+    }
+    Settings winA(tmp.path);
+    Settings winB(tmp.path);
+    ASSERT_TRUE(winA.load());
+    ASSERT_TRUE(winB.load());
+
+    winA.transactionStart();
+    winA.setColorPaletteSetting({});
+    winA.setFont(XojFont("Serif", 20));
+    winA.getCustomElement("custom").attributes().erase("removed");
+    winA.getCustomElement("custom").child("nested").setInt("shared", 2);
+    winA.getCustomElement("added").setInt("fromA", 1);
+    winA.setDeviceClassForDevice("Pen A", GDK_SOURCE_PEN, InputDeviceTypeOption::Pen);
+    winA.transactionEnd();
+
+    winB.transactionStart();
+    winB.getCustomElement("custom").child("nested").setInt("fromB", 3);
+    winB.getCustomElement("added").setInt("fromB", 1);
+    winB.setDeviceClassForDevice("Pen B", GDK_SOURCE_PEN, InputDeviceTypeOption::Eraser);
+    winB.transactionEnd();
+
+    Settings merged(tmp.path);
+    ASSERT_TRUE(merged.load());
+    EXPECT_EQ(merged.getColorPaletteSetting(), Settings(tmp.path).getColorPaletteSetting());  // the default again
+    EXPECT_EQ(merged.getFont().getName(), "Serif");
+    EXPECT_DOUBLE_EQ(merged.getFont().getSize(), 20);
+    int value = 0;
+    EXPECT_FALSE(merged.getCustomElement("custom").getInt("removed", value));
+    EXPECT_TRUE(merged.getCustomElement("custom").getInt("shared", value));
+    EXPECT_TRUE(merged.getCustomElement("custom").child("nested").getInt("shared", value));
+    EXPECT_EQ(value, 2);
+    EXPECT_TRUE(merged.getCustomElement("custom").child("nested").getInt("fromB", value));
+    EXPECT_EQ(value, 3);
+    EXPECT_TRUE(merged.getCustomElement("added").getInt("fromA", value));
+    EXPECT_TRUE(merged.getCustomElement("added").getInt("fromB", value));
+    EXPECT_EQ(merged.getDeviceClassForDevice("Pen A", GDK_SOURCE_PEN), InputDeviceTypeOption::Pen);
+    EXPECT_EQ(merged.getDeviceClassForDevice("Pen B", GDK_SOURCE_PEN), InputDeviceTypeOption::Eraser);
+
+    // Window B still has the element in memory, but did not change it
+    winA.transactionStart();
+    winA.getCustomElement("removed").attributes().clear();
+    winA.transactionEnd();
+    winB.setSidebarWidth(260);
+    Settings afterRemoval(tmp.path);
+    ASSERT_TRUE(afterRemoval.load());
+    EXPECT_FALSE(afterRemoval.getCustomElement("removed").getInt("x", value));
+    EXPECT_EQ(afterRemoval.getSidebarWidth(), 260);
+}
+
 TEST(SettingsTest, testResolveMovedPalettePath) {
     const fs::path baseDir = fs::temp_directory_path() / "morexournal-test-palette-resolve";
     std::error_code ec;

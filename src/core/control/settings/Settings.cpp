@@ -346,181 +346,66 @@ auto writeFileAtomically(const fs::path& savePath, std::string_view contents, bo
     return true;
 }
 
-auto nodeSubtreeXml(xmlDocPtr doc, xmlNodePtr node) -> std::string {
+auto nodeSubtreeXml(xmlNodePtr node) -> std::string {
     xmlBufferPtr buf = xmlBufferCreate();
     if (!buf) {
         return {};
     }
-    xmlNodeDump(buf, doc, node, 0, 0);
+    xmlNodeDump(buf, node->doc, node, 0, 0);
     std::string out(reinterpret_cast<const char*>(xmlBufferContent(buf)), xmlBufferLength(buf));
     xmlBufferFree(buf);
     return out;
 }
 
-auto collectChildrenByName(xmlNodePtr parent, const char* tag) -> std::map<std::string, xmlNodePtr> {
-    std::map<std::string, xmlNodePtr> out;
-    for (xmlNodePtr n = parent->children; n != nullptr; n = n->next) {
-        if (n->type == XML_ELEMENT_NODE && xmlStrcmp(n->name, reinterpret_cast<const xmlChar*>(tag)) == 0) {
+/// The child elements by tag and "name"
+auto namedChildren(xmlNodePtr parent) -> std::map<std::pair<std::string, std::string>, xmlNodePtr> {
+    std::map<std::pair<std::string, std::string>, xmlNodePtr> out;
+    for (xmlNodePtr n = parent ? parent->children : nullptr; n != nullptr; n = n->next) {
+        if (n->type == XML_ELEMENT_NODE) {
             if (auto name = xmlPropStr(n, "name")) {
-                out[*name] = n;
+                out[{reinterpret_cast<const char*>(n->name), *name}] = n;
             }
         }
     }
     return out;
 }
 
-auto propertyNodesEqual(xmlNodePtr a, xmlNodePtr b) -> bool {
-    const auto nameA = xmlPropStr(a, "name");
-    if (nameA && *nameA == "font") {
-        return xmlPropStr(a, "font") == xmlPropStr(b, "font") && xmlPropStr(a, "size") == xmlPropStr(b, "size");
-    }
-    return xmlPropStr(a, "value") == xmlPropStr(b, "value");
-}
-
-void copyPropertyAttributes(xmlNodePtr dst, xmlNodePtr src) {
-    const auto name = xmlPropStr(src, "name");
-    if (name && *name == "font") {
-        if (auto font = xmlPropStr(src, "font")) {
-            xmlSetProp(dst, reinterpret_cast<const xmlChar*>("font"), reinterpret_cast<const xmlChar*>(font->c_str()));
-        }
-        if (auto size = xmlPropStr(src, "size")) {
-            xmlSetProp(dst, reinterpret_cast<const xmlChar*>("size"), reinterpret_cast<const xmlChar*>(size->c_str()));
-        }
-    } else if (auto val = xmlPropStr(src, "value")) {
-        xmlSetProp(dst, reinterpret_cast<const xmlChar*>("value"), reinterpret_cast<const xmlChar*>(val->c_str()));
-    }
-}
-
-void mergeDataNodes(xmlDocPtr diskDoc, xmlNodePtr diskData, xmlDocPtr baseDoc, xmlNodePtr baseData, xmlDocPtr newDoc,
-                    xmlNodePtr newData) {
-    auto diskAttrs = collectChildrenByName(diskData, "attribute");
-    auto baseAttrs = collectChildrenByName(baseData, "attribute");
-    auto newAttrs = collectChildrenByName(newData, "attribute");
-
-    for (const auto& [name, newAttr]: newAttrs) {
-        auto baseIt = baseAttrs.find(name);
-        const bool changed = baseIt == baseAttrs.end() ||
-                             xmlPropStr(baseIt->second, "type") != xmlPropStr(newAttr, "type") ||
-                             xmlPropStr(baseIt->second, "value") != xmlPropStr(newAttr, "value");
-        if (!changed) {
-            continue;
-        }
-        auto diskIt = diskAttrs.find(name);
-        if (diskIt != diskAttrs.end()) {
-            if (auto t = xmlPropStr(newAttr, "type")) {
-                xmlSetProp(diskIt->second, reinterpret_cast<const xmlChar*>("type"),
-                           reinterpret_cast<const xmlChar*>(t->c_str()));
-            }
-            if (auto v = xmlPropStr(newAttr, "value")) {
-                xmlSetProp(diskIt->second, reinterpret_cast<const xmlChar*>("value"),
-                           reinterpret_cast<const xmlChar*>(v->c_str()));
-            }
-        } else if (xmlNodePtr copy = xmlDocCopyNode(newAttr, diskDoc, 1)) {
-            xmlAddChild(diskData, copy);
+/// Applies to `disk` what changed from `base` to `mine`. `base` is null if this window added the element.
+void mergeNode(xmlNodePtr disk, xmlNodePtr base, xmlNodePtr mine) {
+    for (xmlAttrPtr attr = mine->properties; attr != nullptr; attr = attr->next) {
+        const auto* name = reinterpret_cast<const char*>(attr->name);
+        const auto value = xmlPropStr(mine, name);
+        if (value && (!base || value != xmlPropStr(base, name))) {
+            xmlSetProp(disk, attr->name, reinterpret_cast<const xmlChar*>(value->c_str()));
         }
     }
-    for (const auto& [name, baseAttr]: baseAttrs) {
-        if (newAttrs.find(name) == newAttrs.end()) {
-            if (auto diskIt = diskAttrs.find(name); diskIt != diskAttrs.end()) {
-                xmlUnlinkNode(diskIt->second);
-                xmlFreeNode(diskIt->second);
-            }
+    for (xmlAttrPtr attr = base ? base->properties : nullptr; attr != nullptr; attr = attr->next) {
+        if (!xmlHasProp(mine, attr->name)) {
+            xmlUnsetProp(disk, attr->name);
         }
     }
 
-    auto diskChildren = collectChildrenByName(diskData, "data");
-    auto baseChildren = collectChildrenByName(baseData, "data");
-    auto newChildren = collectChildrenByName(newData, "data");
-
-    for (const auto& [name, newChild]: newChildren) {
-        auto baseIt = baseChildren.find(name);
-        if (baseIt != baseChildren.end() &&
-            nodeSubtreeXml(baseDoc, baseIt->second) == nodeSubtreeXml(newDoc, newChild)) {
-            continue;
-        }
-        auto diskIt = diskChildren.find(name);
-        if (baseIt != baseChildren.end() && diskIt != diskChildren.end()) {
-            mergeDataNodes(diskDoc, diskIt->second, baseDoc, baseIt->second, newDoc, newChild);
-        } else {
-            if (diskIt != diskChildren.end()) {
-                xmlUnlinkNode(diskIt->second);
-                xmlFreeNode(diskIt->second);
-            }
-            if (xmlNodePtr copy = xmlDocCopyNode(newChild, diskDoc, 1)) {
-                xmlAddChild(diskData, copy);
-            }
+    const auto diskChildren = namedChildren(disk);
+    const auto baseChildren = namedChildren(base);
+    const auto myChildren = namedChildren(mine);
+    auto find = [](const auto& children, const auto& key) -> xmlNodePtr {
+        const auto it = children.find(key);
+        return it == children.end() ? nullptr : it->second;
+    };
+    for (const auto& [key, myChild]: myChildren) {
+        const xmlNodePtr baseChild = find(baseChildren, key);
+        if (const xmlNodePtr diskChild = find(diskChildren, key)) {
+            mergeNode(diskChild, baseChild, myChild);
+        } else if (!baseChild || nodeSubtreeXml(baseChild) != nodeSubtreeXml(myChild)) {
+            // An element that is missing on disk and did not change here was removed by the other window
+            xmlAddChild(disk, xmlDocCopyNode(myChild, disk->doc, 1));
         }
     }
-    for (const auto& [name, baseChild]: baseChildren) {
-        if (newChildren.find(name) == newChildren.end()) {
-            if (auto diskIt = diskChildren.find(name); diskIt != diskChildren.end()) {
-                xmlUnlinkNode(diskIt->second);
-                xmlFreeNode(diskIt->second);
-            }
-        }
-    }
-}
-
-void mergeSettingsDocs(xmlDocPtr diskDoc, xmlDocPtr baseDoc, xmlDocPtr newDoc) {
-    xmlNodePtr diskRoot = xmlDocGetRootElement(diskDoc);
-    xmlNodePtr baseRoot = xmlDocGetRootElement(baseDoc);
-    xmlNodePtr newRoot = xmlDocGetRootElement(newDoc);
-    if (!diskRoot || !baseRoot || !newRoot) {
-        return;
-    }
-
-    auto diskProps = collectChildrenByName(diskRoot, "property");
-    auto baseProps = collectChildrenByName(baseRoot, "property");
-    auto newProps = collectChildrenByName(newRoot, "property");
-
-    for (const auto& [name, newProp]: newProps) {
-        auto baseIt = baseProps.find(name);
-        if (baseIt != baseProps.end() && propertyNodesEqual(baseIt->second, newProp)) {
-            continue;
-        }
-        if (auto diskIt = diskProps.find(name); diskIt != diskProps.end()) {
-            copyPropertyAttributes(diskIt->second, newProp);
-        } else if (xmlNodePtr copy = xmlDocCopyNode(newProp, diskDoc, 1)) {
-            xmlAddChild(diskRoot, copy);
-        }
-    }
-    for (const auto& [name, baseProp]: baseProps) {
-        if (newProps.find(name) == newProps.end()) {
-            if (auto diskIt = diskProps.find(name); diskIt != diskProps.end()) {
-                xmlUnlinkNode(diskIt->second);
-                xmlFreeNode(diskIt->second);
-            }
-        }
-    }
-
-    auto diskData = collectChildrenByName(diskRoot, "data");
-    auto baseData = collectChildrenByName(baseRoot, "data");
-    auto newData = collectChildrenByName(newRoot, "data");
-
-    for (const auto& [name, newNode]: newData) {
-        auto baseIt = baseData.find(name);
-        if (baseIt != baseData.end() && nodeSubtreeXml(baseDoc, baseIt->second) == nodeSubtreeXml(newDoc, newNode)) {
-            continue;
-        }
-        auto diskIt = diskData.find(name);
-        if (baseIt != baseData.end() && diskIt != diskData.end()) {
-            mergeDataNodes(diskDoc, diskIt->second, baseDoc, baseIt->second, newDoc, newNode);
-        } else {
-            if (diskIt != diskData.end()) {
-                xmlUnlinkNode(diskIt->second);
-                xmlFreeNode(diskIt->second);
-            }
-            if (xmlNodePtr copy = xmlDocCopyNode(newNode, diskDoc, 1)) {
-                xmlAddChild(diskRoot, copy);
-            }
-        }
-    }
-    for (const auto& [name, baseNode]: baseData) {
-        if (newData.find(name) == newData.end()) {
-            if (auto diskIt = diskData.find(name); diskIt != diskData.end()) {
-                xmlUnlinkNode(diskIt->second);
-                xmlFreeNode(diskIt->second);
-            }
+    for (const auto& [key, baseChild]: baseChildren) {
+        const xmlNodePtr diskChild = find(diskChildren, key);
+        if (diskChild && !find(myChildren, key)) {
+            xmlUnlinkNode(diskChild);
+            xmlFreeNode(diskChild);
         }
     }
 }
@@ -2041,7 +1926,8 @@ void Settings::save() {
             if (diskDoc && baseDoc && xmlDocGetRootElement(diskDoc.get()) &&
                 xmlStrcmp(xmlDocGetRootElement(diskDoc.get())->name, reinterpret_cast<const xmlChar*>("settings")) ==
                         0) {
-                mergeSettingsDocs(diskDoc.get(), baseDoc.get(), newDoc.get());
+                mergeNode(xmlDocGetRootElement(diskDoc.get()), xmlDocGetRootElement(baseDoc.get()),
+                          xmlDocGetRootElement(newDoc.get()));
                 std::string mergedXml = serializeXmlDoc(diskDoc.get());
                 if (!mergedXml.empty()) {
                     bytesToWrite = std::move(mergedXml);
