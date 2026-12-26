@@ -269,7 +269,7 @@ void EditSelection::finalizeSelection() {
         this->bringBackOntoPage();
     }
 
-    auto insertOrder = this->contents->makeMoveEffective(this->getRect(), this->snappedBounds);
+    auto insertOrder = this->makeMoveEffective();
 
 
     auto* doc = view->getXournal()->getControl()->getDocument();
@@ -325,11 +325,11 @@ void EditSelection::bringBackOntoPage() {
 }
 
 auto EditSelection::makeMoveEffective() -> InsertionOrder {
-    return contents->makeMoveEffective(this->getRect(), this->snappedBounds);
+    return contents->makeMoveEffective(this->getRect(), this->snappedBounds, this->rotation);
 }
 
 auto EditSelection::cloneTransformedElements() const -> std::vector<ElementPtr> {
-    return contents->cloneTransformedElements(this->getRect(), this->snappedBounds);
+    return contents->cloneTransformedElements(this->getRect(), this->snappedBounds, this->rotation);
 }
 
 

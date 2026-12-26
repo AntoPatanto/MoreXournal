@@ -24,6 +24,7 @@
 #include "control/settings/Settings.h"
 #include "control/tools/CursorSelectionType.h"
 #include "control/tools/EditSelection.h"
+#include "control/xojfile/SaveHandler.h"
 #include "dialog/GtkTest.h"
 #include "gui/GladeSearchpath.h"
 #include "gui/MainWindow.h"
@@ -175,6 +176,14 @@ struct App {
 };
 
 using Elements = std::vector<const Element*>;
+
+void expectSamePoints(const Stroke* a, const Stroke* b) {
+    ASSERT_EQ(a->getPointCount(), b->getPointCount());
+    for (size_t i = 0; i < a->getPointCount(); i++) {
+        EXPECT_NEAR(a->getPoint(i).x, b->getPoint(i).x, 1e-6);
+        EXPECT_NEAR(a->getPoint(i).y, b->getPoint(i).y, 1e-6);
+    }
+}
 
 void expectPoint(const Stroke* s, size_t n, double x, double y) {
     EXPECT_NEAR(s->getPoint(n).x, x, 1e-6);
@@ -786,4 +795,43 @@ SELECTION_TEST(undoOfATextEditRestoresTheOrder, 1) {
     EXPECT_EQ(app.elements(0), edited);
     app.undo();
     EXPECT_EQ(app.elements(0), (Elements{t, s}));
+}
+
+SELECTION_TEST(savingWhileAHandleIsDraggedSavesWhatIsShown, 1) {
+    const Stroke* s = app.addRect(0, 200, 200, 100, 40);
+    const auto original = s->cloneStroke();
+    const double zoom = app.xournal()->getZoom();
+    const bool noSnapping = app.control->getSettings()->isSnapGrid();
+    // The autosave job gets these copies
+    const auto saved = [&] {
+        auto elements = app.control->getFloatingElements().elements;
+        EXPECT_EQ(elements.size(), 1U);
+        return static_cast<const Stroke&>(*elements.at(0).e).cloneStroke();
+    };
+
+    // Rotate back to 0 degrees, without releasing the handle
+    app.select(0, s);
+    app.rotateTo(G_PI / 2);
+    const auto r = app.sel()->getSnappedBounds();
+    const P c(r.x + r.width / 2, r.y + r.height / 2);
+    app.sel()->mouseDown(CURSOR_SELECTION_ROTATE, c.x * zoom, (c.y + 100) * zoom);
+    app.sel()->mouseMove((c.x + 100) * zoom, c.y * zoom, noSnapping);
+    pump(50);
+    expectSamePoints(saved().get(), original.get());
+    app.sel()->mouseUp();
+
+    // Scale a rotated selection
+    app.rotateTo(G_PI / 2);
+    const auto frame = app.sel()->getRect();
+    const P center(frame.x + frame.width / 2, frame.y + frame.height / 2);
+    // The bottom right corner of the frame is at the bottom left once rotated
+    const P corner = center + P(-frame.height / 2, frame.width / 2);
+    app.sel()->mouseDown(CURSOR_SELECTION_BOTTOM_RIGHT, corner.x * zoom, corner.y * zoom);
+    app.sel()->mouseMove((corner.x - 40) * zoom, (corner.y + 40) * zoom, noSnapping);
+    pump(50);
+    ASSERT_GT(app.sel()->getWidth(), frame.width + 10);
+    const auto whileDragging = saved();
+    app.sel()->mouseUp();
+    app.deselect();
+    expectSamePoints(whileDragging.get(), s);
 }
