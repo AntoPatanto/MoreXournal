@@ -699,11 +699,14 @@ SAVE_TEST(autosaveHasTheTextThatIsBeingTyped) {
     app.control->autosave();  // nothing was typed yet
     App::pump(200);
     EXPECT_TRUE(autosavesIn(app.dir).empty());
+    auto front = std::make_unique<Text>();
+    front->setText("front");
+    app.layer()->addElement(std::move(front));
     app.type(GDK_KEY_End);
     app.type(GDK_KEY_c);
     ASSERT_TRUE(autosave());
     App::pump(20);
-    EXPECT_EQ(textsIn(autosaveIn(app.dir)), Texts{"abc"});
+    EXPECT_EQ(textsIn(autosaveIn(app.dir)), (Texts{"abc", "front"}));  // in the order of the layer
     EXPECT_EQ(textsIn(app.dir / "a.xopp"), Texts{"ab"});
 
     // An emergency save has it, too
@@ -711,7 +714,7 @@ SAVE_TEST(autosaveHasTheTextThatIsBeingTyped) {
     app.control->documentRecovered(recovery);
     app.control->getUndoRedoHandler()->documentSaved(app.control->getUndoRedoHandler()->currentState());
     emergencySave();
-    EXPECT_EQ(textsIn(recovery), Texts{"abc"});
+    EXPECT_EQ(textsIn(recovery), (Texts{"abc", "front"}));
     app.window->getXournal()->endTextAllPages();
 }
 

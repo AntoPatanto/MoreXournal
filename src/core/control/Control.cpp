@@ -2527,7 +2527,9 @@ auto Control::getFloatingElements() const -> FloatingElements {
     for (const auto& view: xournal->getViewPages()) {
         if (auto input = view->clonePendingInput(); input.element) {
             res.layer = view->getPage()->getSelectedLayer();
-            res.elements.emplace_back(std::move(input.element));  // Finishing it also puts it on top
+            // As in TextEditor::finalizeEdition(), a text that is edited keeps its place
+            const auto pos = input.original ? res.layer->indexOf(input.original) : Element::InvalidIndex;
+            res.elements.emplace_back(std::move(input.element), pos);
             res.replaced = input.original;
             break;
         }
