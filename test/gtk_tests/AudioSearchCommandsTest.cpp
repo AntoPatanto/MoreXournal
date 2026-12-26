@@ -42,6 +42,7 @@
 #include "undo/UndoRedoHandler.h"
 #include "util/Matrix.h"
 #include "util/PathUtil.h"
+#include "util/Util.h"
 #include "util/XojMsgBox.h"
 
 #include "config-features.h"  // for ENABLE_AUDIO
@@ -568,6 +569,12 @@ TEST_F(AudioSearchCommands, playbackButtonsFollowThePlayback) {
         }
     };
     auto endInAudioThread = [&] { std::thread([&] { player.playbackEnded(); }).join(); };
+    // Runs after everything that was sent to the main thread before
+    auto waitForMainThread = [] {
+        bool reached = false;
+        Util::execInUiThread([&] { reached = true; });
+        return pumpUntil([&] { return reached; }, 60);
+    };
 
     play();
     actions()->setActionState(Action::AUDIO_PAUSE_PLAYBACK, true);
@@ -578,14 +585,14 @@ TEST_F(AudioSearchCommands, playbackButtonsFollowThePlayback) {
     play();
     endInAudioThread();
     EXPECT_EQ(enabled(), 4) << "GTK was used from the audio thread";
-    pump();
+    ASSERT_TRUE(waitForMainThread());
     EXPECT_EQ(enabled(), 0);
 
     // The end of the last playback must not disable the buttons of the next one
     play();
     endInAudioThread();
     play();
-    pump();
+    ASSERT_TRUE(waitForMainThread());
     EXPECT_EQ(enabled(), 4);
     player.stop();
 }
