@@ -56,11 +56,11 @@ private:
 protected:
     void configureCairoFontOptions();
     bool endPdf();
-    void exportPage(size_t page, bool exportPdfBackground = true);
+    bool exportPage(size_t page, bool exportPdfBackground = true);
     /**
      * Export as a PDF document where each additional layer creates a
      * new page */
-    void exportPageLayers(size_t page);
+    bool exportPageLayers(size_t page);
 
     /**
      * @brief Select layers to export by parsing str

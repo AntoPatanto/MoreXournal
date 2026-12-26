@@ -42,9 +42,27 @@ auto HybridPdfExport::createPdf(fs::path const& file, const PageRangeVector& ran
         // For progressive mode or without any background, cairo export seems enough.
         return XojCairoPdfExport::createPdf(file, range, progressiveMode);
     }
-    if (range.empty()) {
+    if (range.empty() || doc->getPageCount() == 0) {
         this->lastError = _("No pages to export!");
         return false;
+    }
+
+    bool anyPdfBackgroundInRange = false;
+    for (const auto& e: range) {
+        auto max = std::min(e.last, doc->getPageCount() - 1);
+        for (size_t i = e.first; i <= max; i++) {
+            PageRef p = doc->getPage(i);
+            if (p && p->isLayerVisible(0) && p->getBackgroundType().isPdfPage() && p->getPdfPageNr() != npos) {
+                anyPdfBackgroundInRange = true;
+                break;
+            }
+        }
+        if (anyPdfBackgroundInRange) {
+            break;
+        }
+    }
+    if (!anyPdfBackgroundInRange) {
+        return XojCairoPdfExport::createPdf(file, range, progressiveMode);
     }
 
     // Export the annotations to a PDF stream via cairo
@@ -75,12 +93,18 @@ auto HybridPdfExport::createPdf(fs::path const& file, const PageRangeVector& ran
         for (size_t i = e.first; i <= max; i++) {
 
             PageRef p = doc->getPage(i);
-            if (p->isAnnotated() || p->getPdfPageNr() == npos) {
-                // Pages with only a PDF background and no annotations will be copied directly
-                exportPage(i, false /* omit background if PDF */);
-                overlayToBackgroundIndex.push_back({true, doc->getPage(i)->getPdfPageNr()});
+            const size_t bgPdfPage = p->isLayerVisible(0) ? p->getPdfPageNr() : npos;
+            if (p->isAnnotated() || bgPdfPage == npos) {
+                // Pages with only a visible PDF background and no annotations will be copied directly
+                if (!exportPage(i, false /* omit background if PDF */)) {
+                    std::string err = this->lastError;
+                    endPdf();
+                    this->lastError = std::move(err);
+                    return false;
+                }
+                overlayToBackgroundIndex.push_back({true, bgPdfPage});
             } else {
-                overlayToBackgroundIndex.push_back({false, doc->getPage(i)->getPdfPageNr()});
+                overlayToBackgroundIndex.push_back({false, bgPdfPage});
             }
 
             if (this->progressListener) {
@@ -97,6 +121,10 @@ auto HybridPdfExport::createPdf(fs::path const& file, const PageRangeVector& ran
 }
 
 auto HybridPdfExport::createPdf(fs::path const& file, bool progressiveMode) -> bool {
+    if (doc->getPageCount() < 1) {
+        this->lastError = _("No pages to export!");
+        return false;
+    }
     PageRangeVector range = {{0, doc->getPageCount() - 1}};
     return createPdf(file, range, progressiveMode);
 }
@@ -119,8 +147,13 @@ auto HybridPdfExport::countOccurrences(size_t backgroundPageCount, const std::ve
 auto HybridPdfExport::createPDFDateStringForNow() -> std::string {
     std::time_t now = std::time(nullptr);
     auto* time = std::gmtime(&now);
+    if (!time) {
+        return std::string();
+    }
     std::string buf(30, 0);
-    if (strftime(buf.data(), 30, "D:%Y%m%d%H%M%SZ", time)) {  // See PDF 1.7 specs - section 7.9.4
+    if (size_t n = strftime(buf.data(), buf.size(), "D:%Y%m%d%H%M%SZ", time);
+        n > 0) {  // See PDF 1.7 specs - section 7.9.4
+        buf.resize(n);
         return buf;
     }
     return std::string();

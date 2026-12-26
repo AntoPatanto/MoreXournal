@@ -66,9 +66,11 @@ void PreviewJob::drawPage() {
     view.setPdfCache(pdfCache.get());
 
     auto flags = xoj::view::BACKGROUND_SHOW_ALL;
-    if (renderType == RENDER_TYPE_PAGE_LAYER && layer != 0) {
+    if (renderType == RENDER_TYPE_PAGE_PREVIEW) {
+        flags.showCheckerboard = xoj::view::SHOW_CHECKERBOARD;
+    } else if (renderType == RENDER_TYPE_PAGE_LAYER && layer != 0) {
         flags = xoj::view::BACKGROUND_FORCE_PAINT_BACKGROUND_COLOR_ONLY;
-    } else if (renderType != RENDER_TYPE_PAGE_PREVIEW) {
+    } else {
         flags.forceVisible = xoj::view::FORCE_VISIBLE;
     }
     flags = view.drawPdfBackgroundUnlocked(doc, page, cr.get(), flags);

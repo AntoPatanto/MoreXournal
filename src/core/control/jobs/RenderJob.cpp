@@ -123,8 +123,11 @@ auto RenderJob::renderToBuffer(cairo_t* cr) const -> std::shared_lock<Document> 
                                  TOOL_PLAY_OBJECT);
     localView.setPdfCache(pdfCache.get());
 
+    auto flags = xoj::view::BACKGROUND_SHOW_ALL;
+    flags.showCheckerboard = xoj::view::SHOW_CHECKERBOARD;
+
     Document* doc = this->view->xournal->getDocument();
-    const auto flags = localView.drawPdfBackgroundUnlocked(doc, this->view->page, cr, xoj::view::BACKGROUND_SHOW_ALL);
+    flags = localView.drawPdfBackgroundUnlocked(doc, this->view->page, cr, flags);
 
     std::shared_lock<Document> lock(*doc);
     localView.drawPage(this->view->page, cr, false, flags);

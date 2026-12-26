@@ -12,9 +12,9 @@
 #pragma once
 
 #include <cstddef>  // for size_t
-#include <string>   // for string
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <glib.h>  // for GError, gpointer, gsize
@@ -44,6 +44,7 @@ public:
     bool load(std::unique_ptr<std::string> data, std::string password, GError** error) override;
     bool isLoaded() const override;
     void reset() override;
+    std::optional<std::string_view> getMemoryData() const override;
 
     XojPdfPageSPtr getPage(size_t page) const override;
     size_t getPageCount() const override;

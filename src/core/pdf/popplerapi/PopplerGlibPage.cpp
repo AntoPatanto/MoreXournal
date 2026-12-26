@@ -130,24 +130,29 @@ auto PopplerGlibPage::selectText(const XojPdfRectangle& rect, XojPdfPageSelectio
     PopplerRectangle pRect = {rect.x1, rect.y1, rect.x2, rect.y2};
     const auto pStyle = getPopplerSelectionStyle(style);
     if (style == XojPdfPageSelectionStyle::Area) {
-        PopplerRectangle* rectArray = nullptr;
+        pRect = {std::min(rect.x1, rect.x2), std::min(rect.y1, rect.y2), std::max(rect.x1, rect.x2),
+                 std::max(rect.y1, rect.y2)};
+        PopplerRectangle* rawRectArray = nullptr;
         guint numRects = 0;
-        if (!poppler_page_get_text_layout_for_area(this->page, &pRect, &rectArray, &numRects)) {
+        const gboolean ok = poppler_page_get_text_layout_for_area(this->page, &pRect, &rawRectArray, &numRects);
+        std::unique_ptr<PopplerRectangle, decltype(&g_free)> rectArray(rawRectArray, g_free);
+        if (!ok || numRects == 0) {
             return "";
         }
         char* textBytes = poppler_page_get_text_for_area(page, &pRect);
         xoj_assert(textBytes);
 
-        double y = rectArray[0].y2;
+        bool firstChar = true;
+        double y = 0.0;
         std::ostringstream ss;
         for (guint i = 0; i < numRects; i++) {
-            // do not copy characters whose bounding box has a non-empty intersection with rect
-            const auto& r = rectArray[i];
+            // do not copy characters whose bounding box has an empty intersection with the selection area
+            const auto& r = rectArray.get()[i];
             {
-                auto x1 = std::max(rect.x1, r.x1);
-                auto y1 = std::max(rect.y1, r.y1);
-                auto x2 = std::min(rect.x2, r.x2);
-                auto y2 = std::min(rect.y2, r.y2);
+                auto x1 = std::max(pRect.x1, r.x1);
+                auto y1 = std::max(pRect.y1, r.y1);
+                auto x2 = std::min(pRect.x2, r.x2);
+                auto y2 = std::min(pRect.y2, r.y2);
 
                 bool inBounds = x2 > x1 && y2 > y1;
                 if (!inBounds)
@@ -155,10 +160,13 @@ auto PopplerGlibPage::selectText(const XojPdfRectangle& rect, XojPdfPageSelectio
             }
 
             const auto eps = 1e-5;
-            if (std::abs(y - r.y2) > eps) {
+            if (firstChar) {
+                y = r.y2;
+                firstChar = false;
+            } else if (std::abs(y - r.y2) > eps) {
                 // new line
                 ss << '\n';
-                y = rectArray[i].y2;
+                y = r.y2;
             }
 
             char* const startPos = g_utf8_offset_to_pointer(textBytes, i);
@@ -205,19 +213,21 @@ auto PopplerGlibPage::selectTextLines(const XojPdfRectangle& selectRect, XojPdfP
     PopplerRectangle rect{std::min(selectRect.x1, selectRect.x2), std::min(selectRect.y1, selectRect.y2),
                           std::max(selectRect.x1, selectRect.x2), std::max(selectRect.y1, selectRect.y2)};
 
-    PopplerRectangle* rectArray = nullptr;
+    PopplerRectangle* rawRectArray = nullptr;
     guint numRects = 0;
+    gboolean layoutOk = FALSE;
     if (style == XojPdfPageSelectionStyle::Area) {
         // We always want to select in the "proper" rectangle.
         PopplerRectangle area{rect.x1, rect.y1, rect.x2, rect.y2};
-        if (!poppler_page_get_text_layout_for_area(this->page, &area, &rectArray, &numRects)) {
-            return {xoj::util::CairoRegionSPtr(cairo_region_create(), xoj::util::adopt), textRects};
-        }
+        layoutOk = poppler_page_get_text_layout_for_area(this->page, &area, &rawRectArray, &numRects);
     } else {
-        if (!poppler_page_get_text_layout(this->page, &rectArray, &numRects)) {
-            return {xoj::util::CairoRegionSPtr(cairo_region_create(), xoj::util::adopt), textRects};
-        }
+        layoutOk = poppler_page_get_text_layout(this->page, &rawRectArray, &numRects);
     }
+    std::unique_ptr<PopplerRectangle, decltype(&g_free)> rectArrayOwner(rawRectArray, g_free);
+    if (!layoutOk || numRects == 0) {
+        return {xoj::util::CairoRegionSPtr(cairo_region_create(), xoj::util::adopt), textRects};
+    }
+    const PopplerRectangle* rectArray = rectArrayOwner.get();
 
     // construct the region later for area selection, but use poppler's region
     // for other selection styles

@@ -12,7 +12,9 @@
 #pragma once
 
 #include <cstddef>  // for size_t
-#include <string>   // for string
+#include <optional>
+#include <string>  // for string
+#include <string_view>
 
 #include <glib.h>  // for GError, gpointer, gsize
 
@@ -36,6 +38,7 @@ public:
     virtual bool load(std::unique_ptr<std::string> data, std::string password, GError** error) = 0;
     virtual bool isLoaded() const = 0;
     virtual void reset() = 0;
+    virtual std::optional<std::string_view> getMemoryData() const = 0;
 
     virtual XojPdfPageSPtr getPage(size_t page) const = 0;
     virtual size_t getPageCount() const = 0;

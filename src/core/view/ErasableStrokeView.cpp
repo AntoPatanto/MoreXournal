@@ -1,6 +1,7 @@
 #include "ErasableStrokeView.h"
 
-#include <cmath>     // for ceil
+#include <algorithm>  // for max
+#include <cmath>      // for ceil, hypot
 #include <iosfwd>    // for ptrdiff_t
 #include <iterator>  // for next
 #include <memory>    // for allocator_traits<>::value_type
@@ -129,10 +130,11 @@ void ErasableStrokeView::draw(cairo_t* cr) const {
     if (!this->erasableStroke.debugMask.isInitialized()) {
         cairo_matrix_t matrix;
         cairo_get_matrix(cr, &matrix);
+        const double zoom = std::max(std::hypot(matrix.xx, matrix.yx), std::hypot(matrix.xy, matrix.yy));
 
         Range extents(0, 0, stroke.getElementWidth(), stroke.getElementHeight());
         extents.addPadding(5 * stroke.getWidth());
-        erasableStroke.debugMask = Mask(cairo_get_target(cr), extents, matrix.xx, CAIRO_CONTENT_COLOR_ALPHA);
+        erasableStroke.debugMask = Mask(cairo_get_target(cr), extents, zoom, CAIRO_CONTENT_COLOR_ALPHA);
         cairo_set_line_width(this->erasableStroke.debugMask.get(), 2);
     } else {
         cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
@@ -219,8 +221,7 @@ void ErasableStrokeView::paintFilledHighlighter(cairo_t* cr, cairo_operator_t op
      */
     cairo_matrix_t matrix;
     cairo_get_matrix(cr, &matrix);
-    // We assume the matrix is an homothety
-    xoj_assert(matrix.xx == matrix.yy && matrix.xy == 0 && matrix.yx == 0);
+    const double zoom = std::max(std::hypot(matrix.xx, matrix.yx), std::hypot(matrix.xy, matrix.yy));
 
     // Initialise the cairo context
     cairo_set_operator(cr, op);
@@ -247,7 +248,7 @@ void ErasableStrokeView::paintFilledHighlighter(cairo_t* cr, cairo_operator_t op
          */
         Range box = erasableStroke.getSubSectionBoundingBox(first).unite(erasableStroke.getSubSectionBoundingBox(last));
 
-        Mask mask = createMask(cr, box, matrix.xx);
+        Mask mask = createMask(cr, box, zoom);
         cairo_t* crMask = mask.get();
         cairo_set_line_cap(crMask, linecap);
 
@@ -279,7 +280,7 @@ void ErasableStrokeView::paintFilledHighlighter(cairo_t* cr, cairo_operator_t op
 
     for (; sectionIt != sectionEndIt; ++sectionIt) {
         // Create a mask
-        Mask mask = createMask(cr, erasableStroke.getSubSectionBoundingBox(*sectionIt), matrix.xx);
+        Mask mask = createMask(cr, erasableStroke.getSubSectionBoundingBox(*sectionIt), zoom);
         cairo_t* crMask = mask.get();
         cairo_set_line_cap(crMask, linecap);
 

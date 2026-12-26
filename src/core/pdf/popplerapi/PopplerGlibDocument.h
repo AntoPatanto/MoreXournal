@@ -14,7 +14,9 @@
 #include <cstddef>  // for size_t
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>  // for string
+#include <string_view>
 
 #include <glib.h>     // for GError, gpointer, gsize
 #include <poppler.h>  // for PopplerDocument
@@ -42,6 +44,7 @@ public:
     bool load(std::unique_ptr<std::string> data, std::string password, GError** error) override;
     bool isLoaded() const override;
     void reset() override;
+    std::optional<std::string_view> getMemoryData() const override;
 
     XojPdfPageSPtr getPage(size_t page) const override;
     size_t getPageCount() const override;
@@ -49,5 +52,6 @@ public:
 
 private:
     PopplerDocument* document = nullptr;
+    GBytes* dataBytes = nullptr;
     std::shared_ptr<std::mutex> mutex;
 };

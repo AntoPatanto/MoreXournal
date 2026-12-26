@@ -1,5 +1,8 @@
 #include "PdfBackgroundView.h"
 
+#include <algorithm>  // for max
+#include <cmath>      // for hypot
+
 #include <glib.h>  // for g_warning
 
 #include "control/PdfCache.h"                // for PdfCache
@@ -16,12 +19,12 @@ void PdfBackgroundView::draw(cairo_t* cr) const {
         // get zoom from cairo
         cairo_matrix_t matrix = {0};
         cairo_get_matrix(cr, &matrix);
-        xoj_assert(matrix.xx == matrix.yy && matrix.xy == 0.0 && matrix.yx == 0.0);  // Homothety matrix
+        const double zoom = std::max(std::hypot(matrix.xx, matrix.yx), std::hypot(matrix.xy, matrix.yy));
         double scaleX;
         double scaleY;
         cairo_surface_get_device_scale(cairo_get_target(cr), &scaleX, &scaleY);
         xoj_assert(scaleX == scaleY);
-        double pixelsPerPageUnit = matrix.xx * scaleX;
+        double pixelsPerPageUnit = zoom * scaleX;
         pdfCache->render(cr, pageNo, pixelsPerPageUnit, pageWidth, pageHeight);
     } else {
         g_warning("PdfBackgroundView::draw Missing pdf cache: cannot render the pdf page");
