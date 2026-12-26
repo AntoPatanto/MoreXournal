@@ -28,6 +28,7 @@
 #include "gui/MainWindow.h"
 #include "gui/PageView.h"
 #include "gui/XournalView.h"
+#include "gui/dialog/ButtonConfigGui.h"
 #include "gui/inputdevices/DeviceId.h"
 #include "gui/inputdevices/InputContext.h"
 #include "gui/inputdevices/InputEvents.h"
@@ -1144,3 +1145,135 @@ class TouchImageToolDragTest: public GtkTest {
 };
 TEST_F(TouchImageToolDragTest, dragDoesNotScrollAndGrabBrokenCancelsWithoutDialog) {}
 
+// When changeTool() disallows touch drawing, TouchDrawingInputHandler must not keep deviceClassPressed set
+class TouchDrawingDisallowedTest: public GtkTest {
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.secondDevice, nullptr);
+
+        Settings* settings = h.control.getSettings();
+        settings->setTouchDrawingEnabled(true);
+        ButtonConfig* cfg = settings->getButtonConfig(Button::BUTTON_TOUCH);
+        *cfg = ButtonConfig(TOOL_NONE, std::nullopt, TOOL_SIZE_NONE, DRAWING_TYPE_DONT_CHANGE, ERASER_TYPE_DEFAULT);
+        cfg->device = "test-device";
+        {
+            GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+            g_object_ref_sink(box);
+            ButtonConfigGui gui(&h.gladeSearchPath, GTK_BOX(box), settings, Button::BUTTON_TOUCH, true);
+            std::function<GtkWidget*(GtkWidget*)> findCheck = [&](GtkWidget* w) -> GtkWidget* {
+                if (GTK_IS_CHECK_BUTTON(w)) {
+                    return w;
+                }
+                if (GTK_IS_CONTAINER(w)) {
+                    GList* children = gtk_container_get_children(GTK_CONTAINER(w));
+                    GtkWidget* found = nullptr;
+                    for (GList* l = children; l && !found; l = l->next) {
+                        found = findCheck(GTK_WIDGET(l->data));
+                    }
+                    g_list_free(children);
+                    return found;
+                }
+                return nullptr;
+            };
+            GtkWidget* check = findCheck(box);
+            ASSERT_NE(check, nullptr);
+            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), TRUE);
+            gui.saveSettings();
+            gtk_widget_destroy(box);
+            g_object_unref(box);
+        }
+        ASSERT_TRUE(cfg->getDisableDrawing());
+        ASSERT_EQ(cfg->device, "test-device");
+        h.control.getToolHandler()->loadButtonSettings();
+        h.control.selectTool(TOOL_PEN);
+
+        TouchDrawingInputHandler touch(h.inputContext());
+        XojPageView* pv = h.pageView(0);
+        ASSERT_NE(pv, nullptr);
+
+        auto* seq = reinterpret_cast<GdkEventSequence*>(1);
+        const auto p1 = h.pageToLayout(pv, 100, 100);
+        const auto p2 = h.pageToLayout(pv, 200, 160);
+
+        EXPECT_FALSE(touch.handle(TestHarness::makeEvent(BUTTON_PRESS_EVENT, INPUT_DEVICE_TOUCHSCREEN, h.secondDevice,
+                                                         p1, 1, 1000, static_cast<GdkModifierType>(0), seq)));
+        EXPECT_FALSE(touch.handle(TestHarness::makeEvent(MOTION_EVENT, INPUT_DEVICE_TOUCHSCREEN, h.secondDevice, p2, 1,
+                                                         1050, static_cast<GdkModifierType>(0), seq)));
+        EXPECT_FALSE(touch.handle(TestHarness::makeEvent(BUTTON_RELEASE_EVENT, INPUT_DEVICE_TOUCHSCREEN, h.secondDevice,
+                                                         p2, 1, 1100, static_cast<GdkModifierType>(0), seq)));
+        EXPECT_EQ(pv->getPage()->getSelectedLayer()->getElements().size(), 0U);
+    }
+};
+TEST_F(TouchDrawingDisallowedTest, refusedPressDoesNotClaimSubsequentMotion) {}
+
+// Losing grab during an edge-scrolling drag must stop the edge scroll thread for both mouse and stylus
+class ScrollAtWindowEdgeGrabBrokenTest: public GtkTest {
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.pointerDevice, nullptr);
+
+        for (size_t i = 1; i <= 5; i++) {
+            h.control.insertNewPage(i, false);
+        }
+        h.window.getXournal()->layoutPages();
+        TestHarness::pumpForMs(50);
+        h.control.getSettings()->setInputSystemDrawOutsideWindowEnabled(false);
+        h.control.selectTool(TOOL_VERTICAL_SPACE);
+
+        GtkWidget* widget = h.window.getXournal()->getWidget();
+        GtkAdjustment* adj = GTK_XOURNAL(widget)->vadjustment;
+        const auto start = h.pageToLayout(h.pageView(0), 100, 100);
+        const xoj::util::Point<double> below{start.x, gtk_widget_get_allocated_height(widget) + 20.0};
+
+        // Mouse
+        {
+            h.window.getXournal()->getLayout()->scrollAbs(0, 0);
+            TestHarness::pumpForMs(50);
+            ASSERT_EQ(gtk_adjustment_get_value(adj), 0.0);
+
+            MouseInputHandler mouse(h.inputContext());
+            mouse.handle(
+                    TestHarness::makeEvent(BUTTON_PRESS_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, start, 1, 1000));
+            mouse.handle(TestHarness::makeEvent(LEAVE_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, below, 0, 1010));
+            TestHarness::pumpForMs(700);
+            EXPECT_GT(gtk_adjustment_get_value(adj), 0.0);
+
+            mouse.handle(
+                    TestHarness::makeEvent(GRAB_BROKEN_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, below, 0, 1700));
+            TestHarness::pumpForMs(50);
+            const double stopped = gtk_adjustment_get_value(adj);
+            TestHarness::pumpForMs(1200);
+            EXPECT_EQ(gtk_adjustment_get_value(adj), stopped);
+
+            mouse.handle(TestHarness::makeEvent(ENTER_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, start, 0, 3000));
+            TestHarness::pumpForMs(600);
+        }
+
+        // Stylus
+        {
+            h.window.getXournal()->getLayout()->scrollAbs(0, 0);
+            TestHarness::pumpForMs(50);
+            ASSERT_EQ(gtk_adjustment_get_value(adj), 0.0);
+
+            StylusInputHandler stylus(h.inputContext());
+            const xoj::util::Point<double> nearBottom{start.x, gtk_widget_get_allocated_height(widget) - 20.0};
+            stylus.handle(
+                    TestHarness::makeEvent(BUTTON_PRESS_EVENT, INPUT_DEVICE_PEN, h.pointerDevice, start, 1, 4000));
+            // Stylus discards LEAVE events that jump more than 100 px from the last event
+            stylus.handle(TestHarness::makeEvent(MOTION_EVENT, INPUT_DEVICE_PEN, h.pointerDevice, nearBottom, 1, 4005));
+            stylus.handle(TestHarness::makeEvent(LEAVE_EVENT, INPUT_DEVICE_PEN, h.pointerDevice, below, 0, 4010));
+            TestHarness::pumpForMs(700);
+            EXPECT_GT(gtk_adjustment_get_value(adj), 0.0);
+
+            stylus.handle(TestHarness::makeEvent(GRAB_BROKEN_EVENT, INPUT_DEVICE_PEN, h.pointerDevice, below, 0, 4700));
+            TestHarness::pumpForMs(50);
+            const double stopped = gtk_adjustment_get_value(adj);
+            TestHarness::pumpForMs(1200);
+            EXPECT_EQ(gtk_adjustment_get_value(adj), stopped);
+
+            stylus.handle(TestHarness::makeEvent(ENTER_EVENT, INPUT_DEVICE_PEN, h.pointerDevice, start, 0, 6000));
+            TestHarness::pumpForMs(600);
+        }
+    }
+};
+TEST_F(ScrollAtWindowEdgeGrabBrokenTest, grabBrokenStopsEdgeScrollingForMouseAndStylus) {}

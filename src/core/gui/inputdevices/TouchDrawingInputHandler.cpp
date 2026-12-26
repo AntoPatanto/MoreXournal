@@ -111,7 +111,9 @@ auto TouchDrawingInputHandler::handleImpl(InputEvent const& event) -> bool {
         this->primaryDeviceId = event.deviceId;
         this->deviceClassPressed = true;
 
-        this->actionStart(event);
+        if (!this->actionStart(event)) {
+            this->deviceClassPressed = false;
+        }
 
         return false;
     }
