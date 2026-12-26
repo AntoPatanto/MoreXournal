@@ -80,6 +80,8 @@ public:
     bool onKeyReleaseEvent(const KeyEvent& event) override;
 
     void finalizeSpline();
+    /// The stroke that finalizeSpline() would add to the page now. nullptr if there is none.
+    std::unique_ptr<Stroke> cloneUnfinishedStroke() const;
 
     // ZoomListener interface
     void zoomChanged() override;

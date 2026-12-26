@@ -1276,6 +1276,16 @@ auto XojPageView::getSelectionColor() -> GdkRGBA { return Util::rgb_to_GdkRGBA(s
 
 auto XojPageView::getTextEditor() -> TextEditor* { return textEditor.get(); }
 
+auto XojPageView::clonePendingInput() const -> PendingInput {
+    if (this->textEditor) {
+        return {this->textEditor->cloneEditedText(), this->textEditor->getOriginalTextElement()};
+    }
+    if (const auto* spline = dynamic_cast<const SplineHandler*>(this->inputHandler.get()); spline) {
+        return {spline->cloneUnfinishedStroke(), nullptr};
+    }
+    return {};
+}
+
 auto XojPageView::getPixelPosition() const -> xoj::util::Point<int> {
     return this->xournal->getLayout()->getPixelCoordinatesOfEntry(this->gridCoordinates);
 }

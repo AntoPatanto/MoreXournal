@@ -291,6 +291,16 @@ void SplineHandler::finalizeSpline() {
     control->getCursor()->updateCursor();
 }
 
+auto SplineHandler::cloneUnfinishedStroke() const -> std::unique_ptr<Stroke> {
+    const auto data = getData();
+    if (!this->stroke || !data || data->knots.size() < 2) {
+        return nullptr;
+    }
+    auto res = this->stroke->cloneStroke();
+    res->setPointVector(linearizeSpline(*data));
+    return res;
+}
+
 void SplineHandler::zoomChanged() {
     this->knotsAttractionRadius = KNOTS_ATTRACTION_RADIUS_IN_PIXELS / this->control->getZoomControl()->getZoom();
 }

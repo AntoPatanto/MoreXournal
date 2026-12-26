@@ -72,6 +72,10 @@ public:
     bool bufferEmpty() const;
     /// The text as it is now. The text element gets it only when the edition ends.
     std::string getCurrentText() const;
+    /// A copy of the text element with the text as it is now. nullptr if nothing was typed.
+    std::unique_ptr<Text> cloneEditedText() const;
+    /// The element of the layer that is being edited, if any
+    const Text* getOriginalTextElement() const { return originalTextElement; }
 
     void setFont(XojFont font);
     void setColor(Color color);
