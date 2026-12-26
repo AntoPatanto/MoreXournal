@@ -1,5 +1,6 @@
 #include "LinkView.h"
 
+#include <cstdio>
 #include <string>
 #include <string_view>
 
@@ -11,6 +12,22 @@
 using namespace xoj::view;
 
 namespace {
+/// Cairo stops the whole export if a URI has anything but printable ASCII characters
+std::string percentEncodeNonAscii(std::string_view uri) {
+    std::string encoded;
+    encoded.reserve(uri.size());
+    for (char c: uri) {
+        if (const auto byte = static_cast<unsigned char>(c); byte < 0x20 || byte > 0x7e) {
+            char hex[4];
+            std::snprintf(hex, sizeof(hex), "%%%02X", static_cast<unsigned int>(byte));
+            encoded += hex;
+        } else {
+            encoded.push_back(c);
+        }
+    }
+    return encoded;
+}
+
 std::string escapeCairoTagAttr(std::string_view value) {
     std::string escaped;
     escaped.reserve(value.size());
@@ -40,7 +57,7 @@ void LinkView::draw(const Context& ctx) const {
     cairo_set_operator(ctx.cr, CAIRO_OPERATOR_SOURCE);
     Util::cairo_set_source_rgbi(ctx.cr, link->getColor());
 
-    const std::string attrs = "uri='" + escapeCairoTagAttr(link->getUrl()) + "'";
+    const std::string attrs = "uri='" + escapeCairoTagAttr(percentEncodeNonAscii(link->getUrl())) + "'";
     cairo_tag_begin(ctx.cr, CAIRO_TAG_LINK, attrs.c_str());
 
     link->getTransformation().transformCairo(ctx.cr);
