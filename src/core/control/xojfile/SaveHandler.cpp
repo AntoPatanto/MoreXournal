@@ -3,6 +3,7 @@
 #include <cinttypes>   // for PRIx32
 #include <cstdint>     // for uint32_t
 #include <cstdio>      // for sprintf, size_t
+#include <fstream>     // for ifstream
 #include <system_error>  // for error_code
 
 #include <cairo.h>                  // for cairo_surface_t
@@ -70,6 +71,7 @@ void SaveHandler::prepareSave(const Document* doc, const fs::path& target, const
     this->firstPdfPageVisited = false;
     this->attachBgId = 1;
     this->attachedPdf.reset();
+    this->unloadedPdfPath.clear();
     this->previewNode = nullptr;
 
     root.reset(new XmlNode(TAG_NAMES[TagType::XOURNAL]));
@@ -361,8 +363,13 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
             if (doc->isAttachPdf()) {
                 background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ATTACH]);
                 background->setAttrib(xoj::xml_attrs::FILENAME_STR, ATTACHED_PDF_NAME);
-                if (doc->getPdfDocument().isLoaded() && !doc->hasPdfCopyAt(getAttachedPdfPath(target))) {
-                    this->attachedPdf = doc->getPdfDocument();
+                if (!doc->hasPdfCopyAt(getAttachedPdfPath(target))) {
+                    if (doc->getPdfDocument().isLoaded()) {
+                        this->attachedPdf = doc->getPdfDocument();
+                    } else if (auto path = doc->getPdfFilepath(); path.is_absolute()) {
+                        // A relative path is the name of an attachment within a zip file
+                        this->unloadedPdfPath = std::move(path);
+                    }
                 }
             } else {
                 // "absolute" just means path. For backward compatibility, it is hard to change the word
@@ -509,6 +516,14 @@ void SaveHandler::writeAttachments(const fs::path& document, std::list<xoj::util
     if (this->attachedPdf) {
         this->writtenPdfPath = getAttachedPdfPath(document);
         writeAttachedPdf(files.emplace_back(this->writtenPdfPath).getTempPath());
+    } else if (std::error_code ec; fs::is_regular_file(this->unloadedPdfPath, ec) &&
+                                   std::ifstream(this->unloadedPdfPath, std::ios::binary)) {
+        // If it cannot be read there is nothing to copy, and that must not keep the user from saving the notes
+        this->writtenPdfPath = getAttachedPdfPath(document);
+        const auto& tempPath = files.emplace_back(this->writtenPdfPath).getTempPath();
+        fs::copy_file(this->unloadedPdfPath, tempPath, fs::copy_options::overwrite_existing);
+        // Also copies the permissions, but the new file has to be flushed
+        fs::permissions(tempPath, fs::perms::owner_write, fs::perm_options::add);
     }
 
     for (const auto& info: backgroundImages) {

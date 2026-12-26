@@ -133,6 +133,32 @@ TEST_F(SaveHandlerTest, attachedPdfIsNotRewrittenBySavingAgain) {
     EXPECT_TRUE(fs::exists(pdf));
 }
 
+TEST_F(SaveHandlerTest, unreadablePdfFollowsTheDocument) {
+    const auto original = dir / "notes.xopp";
+    Document doc(&documentHandler);
+    ASSERT_TRUE(doc.readPdf(makePdf("one.pdf", 1), true, true));
+    EXPECT_EQ(save(doc, original), "");
+    // Half synchronized
+    const auto pdf = SaveHandler::getAttachedPdfPath(original);
+    std::ofstream(pdf, std::ios::binary | std::ios::trunc) << "%PDF-1.4 and no more";
+    fs::permissions(pdf, fs::perms::owner_read, fs::perm_options::replace);
+
+    std::vector<std::string> errors;
+    auto loaded = LoadHandler(&errors).loadDocument(original);
+    ASSERT_FALSE(loaded->getPdfDocument().isLoaded());
+    const auto copy = dir / "copy.xopp";
+    EXPECT_EQ(save(*loaded, copy), "");
+    EXPECT_EQ(read(SaveHandler::getAttachedPdfPath(copy)), "%PDF-1.4 and no more");
+    EXPECT_EQ(read(pdf), "%PDF-1.4 and no more");
+    EXPECT_EQ(save(*loaded, copy), "");
+
+    // If the file is gone, the notes can still be saved
+    fs::permissions(pdf, fs::perms::owner_write, fs::perm_options::add);
+    fs::remove(pdf);
+    EXPECT_EQ(save(*loaded, dir / "third.xopp"), "");
+    EXPECT_FALSE(fs::exists(SaveHandler::getAttachedPdfPath(dir / "third.xopp")));
+}
+
 TEST_F(SaveHandlerTest, pagesShareBackgroundImages) {
     const fs::path png = GET_TESTFILE(u8"load/pages.xopp.bg_1.png");
     const auto linked = dir / "linked.png";

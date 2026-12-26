@@ -103,6 +103,8 @@ private:
 
     /// The attached background PDF, unless its file is already in place
     std::optional<XojPdfDocument> attachedPdf;
+    /// The attached background PDF if it could not be loaded: its file is copied as it is
+    fs::path unloadedPdfPath;
     fs::path writtenPdfPath;
     std::optional<xoj::util::FileStamp> savedStamp;
 
