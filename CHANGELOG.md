@@ -1,5 +1,110 @@
 # Changelog
 
+## 0.3.0 (2026-12-26)
+
+This release fixes the problems found in an audit of the whole program, more than two hundred, and takes over 18 fixes from Xournal++. Saving is faster, a failed save no longer damages your notes, and many crashes with selections, pages, PDF export, touch input, AI assistants and plugins are fixed.
+
+### Added
+
+* MoreXournal now asks before overwriting a note or an attached PDF that was changed outside the current window (#55)
+* The `morexournal-mcp` bridge now answers `initialize`, `ping` and `tools/list` on its own while MoreXournal is closed, so AI assistants do not fail at startup when the app is not running (#55)
+
+### Changed
+
+* You can undo the last 1000 changes and no more, so memory use no longer keeps growing during long sessions (#54, #55)
+* Saving notes is roughly three times faster because numbers are formatted and buffered differently and gzip uses compression level 4. The XML is unchanged and saved files are about 4% larger (#55)
+* Saved notes preserve the original format of embedded images instead of re-encoding them, with only BMP images converted to PNG (#54)
+* The highlighter now switches its blend mode between multiply and screen based on the page background brightness (#54)
+* The `morexournal-mcp` bridge and MoreXournal must be the same version because the bridge now verifies the app with a challenge-response check before sending the access token. AI clients that run a copied bridge binary need the 0.3.0 copy (#55)
+* On Windows, if a computer has 0.2.1 or older installed both for all users and for one user, uninstall both copies before installing 0.3.0 so the uninstaller removes the right registry entries (#55)
+
+### Fixed
+
+#### Saving and recovery
+
+* A failed save could replace the backup of a good note with a broken file, and an autosave or recovery file could miss its attached PDF. Notes are now written to temporary files, flushed and renamed into place while keeping symlinks and permissions (#55)
+* Saving disabled the canvas and cut a stroke being drawn, marked strokes drawn during the save as saved, and counted failed saves or unchanged undo states as saved. Closing the window now also waits for a running save to finish (#55)
+* Each window now writes its own recovery file only when it has unsaved changes, keeps it until the restored note is saved or discarded, and preserves recovery files that fail to open (#55)
+* Selected elements, active vertical-space drags and unfinished splines were left out of autosaves, saved files, exports and printouts, and saving or autosaving during a drag could store wrong positions or rotation angles for a selection (#55)
+* Saving a note with a damaged image aborted the app (including during emergency saves), and a single non-UTF-8 text could make every save fail. Damaged images now write their original bytes back, invalid text bytes are replaced, and forbidden XML control characters are dropped (#55)
+* Opening an image or a page template overwrote that file on Save, emergency saves could be lost if printing the crash stacktrace hung, and a crash while `stderr` was locked could leave the process hanging (#55)
+* Opening a damaged file at startup and creating a new page crashed, gzip notes with zip attachment or audio tags crashed, deeply nested unknown XML tags or truncated zip attachments could hang forever, and generating a save filename on Windows could crash in some locale settings (#54, #55)
+* Cloned background images failed to load, shared background images were duplicated per page on save, unreadable background PDFs lost their path on save, symlinked note folders lost background PDFs, and non-UTF-8 background paths produced unreadable notes (#55)
+* Suggested save filenames dropped text after the last dot, page templates crashed on invalid numbers or lost decimals in decimal-comma locales, photos above 33.5 MP swapped width and height when downscaled, and bad zip files or oversized PNG preview headers could cause thumbnailer double-frees, infinite loops or out-of-memory crashes (#55)
+
+#### Pages and layers
+
+* Moving a page with an active selection, deleting or moving the page of an active compass or set square, or choosing a layer from the list of a deleted page could crash MoreXournal (#55)
+* Undoing a page insertion or deleting pages could leave the current page number out of range, delete the wrong page or crash on undo (#55)
+* Drawing pages and previews on background threads could crash or freeze the window, and deleting a page or preview waited for unrelated jobs. PDF backgrounds now also render without holding the document lock (#55)
+* Duplicating a page while editing text or holding a selection left the text invisible and dropped the selected elements from the copy (#54)
+* Undoing a page size change could deadlock if the page was gone, "Append new PDF pages" froze when no new pages existed, and tiny line spacing in page backgrounds froze rendering. Layer actions and undo also fixed wrong ordering and menu selection for "New layer below", deleting the only layer, "Merge layer down" and renaming the background (#55)
+* Changing a page background color is now undoable and marks the document modified, changing a background refreshes PDF links, and copied layers, pages and links keep their properties. Very tall pages (above 32767 px) no longer stay blank, visible pages no longer clear when zoomed out, zooming uses a faster filter, scrolling works after opening large images, and element size cache races are fixed (#55)
+
+#### Selecting and moving
+
+* Undoing a move of a selection to another layer could crash, and holding Shift to select or tap on another page could crash or ignore the action (it now starts a new selection on that page) (#54)
+* Moving a selection to another layer could use the wrong page's layers, stay disabled after scrolling to another page, use the wrong layer after pasting on the background, change the active layer on undo or restore elements to the wrong layer. Undo could move selections to another page or layer, moving a selection to the same coordinates on another page created no undo step, deselecting after arrow-key moves could jump pages, and releasing a drag outside the window caused endless scrolling (#55)
+* Undoing after deleting a moved, resized or rotated selection or undoing an arrange action with multiple elements left elements in the wrong position or order. Undoing a fill opacity change made it almost transparent, undoing a pasted rotation tilted it, undoing a horizontal or vertical line resize failed, picking a pen size for a resized selection scaled it twice, and changing the pen width of a pressure stroke scaled its last point incorrectly (#55)
+* Pasted elements had wrong stacking order, copied PNG and SVG images ignored selection resize and rotation, pasting large, empty or unreadable data was slow or left partial state behind, clipboard formats could be offered without being delivered, and a late clipboard reply after closing could crash (#55)
+* Single-dot strokes could not be selected or erased, fast lasso loops around a page corner missed elements, rotating a selection repainted continuously, shape handles jumped when pressed, selection frames were wrong after changing a text font or for strokes outside the page, and a text dragged off the page stayed off the page after a font size change (#55)
+
+#### Pen, touch and shapes
+
+* Erasing while triggering undo, redo, Select All or layer and page changes could crash or lose strokes, and erasing could read a dangling range reference (#54)
+* Deleting a page during an active drag, using the image tool with one finger while touch drawing is on, or letting a laser pointer trace fade out could crash MoreXournal, and zero or negative dash patterns could freeze or blank drawing (#55)
+* Touch scrolling and zooming stopped working until restart after a finger or palm touched a scrollbar or another widget took a grab (#54)
+* Two-finger gestures, palm rejection, cancelled touch sequences or clicking the page margin before clicking a page could leave the vertical space tool, eraser, selection, touchscreen tool or a temporary tool stuck (blocking AI assistant page changes), and a finger tap could cut a stroke being drawn with the pen (#55)
+* Zooming mid-stroke shifted the stroke, repeated points at a turn could produce NaN coordinates in the deadzone stabilizer, and the arithmetic stabilizer could skip resetting its buffer. Hold-to-shape no longer triggers prematurely after leaving a page or UI stalls, shape recognition no longer creates giant triangles on sparse strokes, and redoing a recognized shape keeps its layer position (#54, #55)
+* The eraser tip dragged a newly drawn shape instead of ending the selection, stylus side buttons were lost when crossing floating overlays, and the image, vertical space, text and LaTeX tools could cross page boundaries (#55)
+
+#### PDF and export
+
+* Exporting a PDF with an unreadable or out-of-range background page, or using the PDF text tool when the background PDF is missing, could crash MoreXournal (#55)
+* Exports could overwrite the annotated background PDF (including through links or names differing only in case), replace a previously exported PDF with a broken file on failure, skip pages or crash when a page was deleted mid-export, briefly show hidden layers on screen during layer-by-layer exports, lose export error messages, write a PNG for an uppercase `.SVG` extension, or be dropped when closing the document while queued (#54, #55)
+* Drawing while printing froze the window, cancelling the print dialog lost saved print settings, closing the window during a failed print hid the error message, and filled highlights were missing when printing rotated landscape pages (#55)
+* QPDF exports kept the content of omitted pages, dropped link annotations, duplicated added links across copies of the same PDF page or used a dangling output filename. Annotations on PDFs with `UserUnit` or an oversized `CropBox` were shifted or scaled, exported page labels and Cairo bookmark hierarchies broke after page edits, exporting after removing a PDF background or with embedded PDFs failed, links with quotes, backslashes, parentheses or accented letters broke export and printing, and exported `ModDate` values had trailing null bytes (#54, #55)
+* Highlighting linear PDF text now uses the current tool color, checkerboards and hidden PDF backgrounds no longer appear in exports, prints or saved file thumbnails, reversed PDF area selections copy properly, and missing-PDF or loading text no longer leaks paths into strokes (#54, #55)
+
+#### Text, links and LaTeX
+
+* Clicking text while an input method had active preedit text could misplace the cursor or crash MoreXournal, and undoing text deletion or copying text while editing left the text invisible (#55)
+* Double-clicking overlapping text boxes now edits the frontmost one (#54)
+* Link popovers broke or showed stale URLs on special characters, and custom links were saved with the translated `<custom>` prefix (#55)
+* LaTeX now runs in a private random temporary directory per process, works when the temporary path has an apostrophe, respects the editor font in decimal-comma locales, preserves the chosen editor theme when none is selected, stops lingering TeX processes (on dialog close, after one minute, or 5 seconds after an edit), no longer deadlocks in Preferences on large output, and no longer leaks Poppler objects (#54, #55)
+
+#### Audio and search
+
+* Audio recording could not be started again after an error or a disconnected microphone, playback started slightly early (44 vs 44.1 samples per millisecond) and dropped seek clicks, and audio buttons could get out of sync or be updated from the audio thread (#55)
+* Search froze after a page was deleted, missed newly typed text, kept marking deleted text, misplaced highlights on resized or rotated text, re-ran on every zoom frame, and missed single-letter final words in contents search (#55)
+
+#### Preferences and window
+
+* A blank line in a `.gpl` color palette crashed MoreXournal at startup or when opening Preferences (#54)
+* Damaged values or missing attributes in `settings.xml` aborted startup, an unreadable `settings.xml` was replaced with defaults, multi-window saves overwrote each other, failed saves at exit showed no message, `settings.xml` could reset on tab width or legacy space amounts, and `0600` permissions are now kept whenever an MCP token is stored (#55)
+* Closing a window right after changing the sidebar or opening Preferences when the palettes folder was a file or unreadable could crash, and crash reports could be empty on non-UTF-8 text or overwritten by a second crash. Moved AppImage or Xournal++ paths no longer lose the chosen palette, palette names work in non-English locales, dialogs escape special characters, and first-start migration no longer modifies symlinked Xournal++ settings or exposes private subfolders (#55)
+* Hiding the menu bar after `Alt` or switching between touch and mouse layouts could bend strokes or drop taps, overflowing shape menus and floating pills now scroll sideways, long layer names no longer cover the zoom controls, `F11` and fullscreen bar visibility work reliably, and dark themes without a `-dark` suffix no longer show a light window (#55)
+* Preferences controls no longer change on accidental wheel scrolling, lose unavailable audio folders, ignore pairs offset, forget unplugged touchscreens or reset Hold-to-shape controls when restoring default thresholds. Back and audio buttons no longer stay disabled after export, reopened notes appear in Recent Files, `-n` works without saved metadata, `Ctrl`+horizontal scroll no longer zooms out, and a broken open/save dialog shortcut is fixed (#55)
+
+#### AI assistants
+
+* Deeply nested JSON messages (over 64 levels) crashed the app without a recovery file, unreadable messages dropped their request ID, silent or half-sent connections could block the app, and evicted connections could still run edits after being dropped (#55)
+* AI assistants missed selected elements, open text edits and links, could add elements to hidden layers, could interrupt active strokes or text edits when switching or adding pages, and could edit the document during the Open dialog without triggering an unsaved-changes prompt (#55)
+* AI assistants stayed disconnected after closing the window that held the port, the port-conflict notice could briefly block the window, blamed another program when nothing answered and stayed stale after changing or freeing the port, the Claude Desktop setup launched the wrong app when run from another AppImage's terminal, and the assistant tabs in Preferences did not highlight the selected tab (#55)
+* AI assistant tools now return an error on unknown argument names, accept whole numbers written as floats (such as `1.0`), handle oversized integers without wrapping to negative numbers or crashing `morexournal-mcp`, and use a wider-compatible point schema for `add_strokes` (#55)
+
+#### Plugins
+
+* Plugin element getters could deadlock on recursive document locks (#54)
+* Non-string plugin errors, invalid argument types, bad image data or format-string errors in the Lua API could crash MoreXournal or corrupt the stack (#55)
+* `app.addStrokes` dropped strokes after a short stroke, `app.addToSelection` broke on empty or cross-page selections, `app.getPageLabel` errored on out-of-range pages, `app.changeBackgroundPdfPageNr` left PDF outlines and links pointing to the old page, `app.setPageSize` leaked the page on invalid arguments, `app.export` ignored `pngHeight` or uppercase extensions, `app.glib_rename` ignored errors, `app.openDialog` broke on plugin names with `&` or `<`, and `BeamerClean` and `QuickScreenshot` had edge-case bugs (#55)
+
+#### Installers
+
+* On Windows, the uninstaller could target the wrong install mode or registry keys, Explorer icons were not refreshed after installation, and the Applications registry keys for `DefaultIcon` and `open` were written in the wrong place (#55)
+* On Linux, Debian packages conflicted with `xournalpp`, missed `librsvg2-2` and `postinst` (which also failed on custom install prefixes), the desktop entry missed trailing semicolons, and the AppImage missed `share/gtksourceview-4` for LaTeX syntax highlighting (#55)
+* On macOS, the default LaTeX template was not found on case-sensitive APFS volumes (#55)
+
 ## 0.2.1 (2026-12-23)
 
 Jumping or scrolling fast through a PDF shows the page you stop on sooner without freezing the window, and MoreXournal has new app and document icons.
