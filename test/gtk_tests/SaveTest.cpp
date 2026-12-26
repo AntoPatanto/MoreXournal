@@ -38,6 +38,7 @@
 #include <unistd.h>
 #endif
 
+#include "control/AutosaveFiles.h"
 #include "control/Control.h"
 #include "control/CrashHandler.h"
 #include "control/RecentManager.h"
@@ -545,6 +546,106 @@ SAVE_TEST(autosaveKeepsTheSelectionAndWritesIt) {
     EXPECT_FALSE(fs::exists(autosave));
 }
 
+SAVE_TEST(windowsWithTheSameNoteHaveTheirOwnAutosave) {
+    const auto path = app.dir / "a.xopp";
+    app.setPath(path);
+    app.draw(10);
+    ASSERT_TRUE(app.save());
+    // Another window has autosaved this note. It is only simulated, since the application has one window per process.
+    std::optional<AutosaveFiles> other(std::in_place);
+    const auto otherFile = other->getPath(path);
+    fs::copy_file(path, otherFile);
+
+    app.draw(20);
+    app.control->autosave();
+    ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
+    EXPECT_EQ(strokesIn(otherFile), Xs{10});
+    EXPECT_EQ(autosavesIn(app.dir).size(), 2U);
+    ASSERT_TRUE(app.save());
+    EXPECT_EQ(autosaveIn(app.dir), otherFile);  // deletes only its own file
+
+    app.control->openFile(path);
+    App::pump(50);
+    EXPECT_EQ(App::findDialog(), nullptr);  // the other window is still open
+    EXPECT_TRUE(fs::exists(otherFile));
+    other.reset();
+    fs::last_write_time(otherFile, fs::file_time_type::clock::now() + std::chrono::hours(1));
+    app.control->openFile(path);
+    ASSERT_NE(App::findDialog(), nullptr);
+    App::respond(GTK_RESPONSE_DELETE_EVENT);
+}
+
+SAVE_TEST(autosaveLeftByAnEarlierVersionIsOffered) {
+    enum { DELETE_FILE = 1, RESTORE = 2 };
+    const auto path = app.dir / "a.xopp";
+    const auto autosave = app.dir / ".a.autosave.xopp";
+    app.setPath(autosave);
+    app.draw(10);
+    app.draw(20);
+    ASSERT_TRUE(app.save());
+    app.control->openFileWithoutSavingTheCurrentDocument({}, false, -1, [](bool) {});
+    app.setPath(path);
+    app.draw(10);
+    ASSERT_TRUE(app.save());
+
+    // The note was saved after it
+    fs::last_write_time(autosave, fs::last_write_time(path) - std::chrono::hours(1));
+    app.control->openFile(path);
+    App::pump(50);
+    EXPECT_EQ(App::findDialog(), nullptr);
+    EXPECT_TRUE(fs::exists(autosave));
+
+    fs::last_write_time(autosave, fs::last_write_time(path) + std::chrono::minutes(3));
+    app.control->openFile(path);
+    App::respond(GTK_RESPONSE_DELETE_EVENT);
+    EXPECT_TRUE(fs::exists(autosave));
+    EXPECT_FALSE(app.changed());
+
+    app.control->openFile(path);
+    App::respond(RESTORE);
+    EXPECT_TRUE(app.changed());
+    EXPECT_EQ(app.doc()->getFilepath(), path);
+    EXPECT_EQ(app.layer()->getElementsView().size(), 2U);
+    EXPECT_EQ(strokesIn(path), Xs{10});
+    EXPECT_TRUE(fs::exists(autosave));
+    EXPECT_TRUE(app.save());
+    EXPECT_EQ(strokesIn(path), (Xs{10, 20}));
+    EXPECT_FALSE(fs::exists(autosave));
+
+    // A copy without changes is not worth a question
+    fs::copy_file(path, autosave);
+    fs::last_write_time(autosave, fs::last_write_time(path) + std::chrono::minutes(3));
+    app.control->openFile(path);
+    App::pump(50);
+    EXPECT_EQ(App::findDialog(), nullptr);
+    EXPECT_FALSE(fs::exists(autosave));
+}
+
+SAVE_TEST(savingOrDiscardingDeletesTheAutosave) {
+    const auto path = app.dir / "a.xopp";
+    app.setPath(path);
+    app.draw(10);
+    auto autosave = [&] {
+        app.control->autosave();
+        ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
+    };
+    autosave();
+    EXPECT_EQ(autosavesIn(app.dir).size(), 1U);
+    EXPECT_TRUE(app.save());
+    EXPECT_TRUE(autosavesIn(app.dir).empty());
+    EXPECT_FALSE(app.control->getUndoRedoHandler()->isChangedAutosave());
+
+    // What was autosaved before is not on disk any more
+    app.control->getUndoRedoHandler()->undo();
+    EXPECT_TRUE(app.control->getUndoRedoHandler()->isChangedAutosave());
+
+    app.draw(20);
+    autosave();
+    EXPECT_EQ(autosavesIn(app.dir).size(), 1U);
+    app.control->openFileWithoutSavingTheCurrentDocument({}, false, -1, [](bool) {});
+    EXPECT_TRUE(autosavesIn(app.dir).empty());
+}
+
 SAVE_TEST(autosaveHasTheTextThatIsBeingTyped) {
     app.setPath(app.dir / "a.xopp");
     ASSERT_TRUE(app.save());
@@ -991,7 +1092,7 @@ fs::path makeRecoveryFile(const fs::path& content) {
 }  // namespace
 
 SAVE_TEST(recoveryFileIsLeftToOtherWindowsUnlessItIsOpen) {
-    enum { RESTORE = 2 };
+    enum { RESTORE = 2, DISCARD = 2 };
     EXPECT_FALSE(claimRecoveryFile(app.dir / "missing.xopp"));
 
     app.setPath(app.dir / "a.xopp");
@@ -1016,6 +1117,7 @@ SAVE_TEST(recoveryFileIsLeftToOtherWindowsUnlessItIsOpen) {
     const auto damaged = makeRecoveryFile(app.dir / "damaged.xopp");
     XournalMain::checkForEmergencySave(app.control.get());
     App::respond(RESTORE);
+    App::respond(DISCARD);          // the document that was restored before
     App::respond(GTK_RESPONSE_OK);  // error message
     EXPECT_TRUE(isUnclaimed(damaged));
     fs::remove(damaged);

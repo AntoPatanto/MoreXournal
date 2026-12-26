@@ -15,11 +15,15 @@
 #include "util/FileLock.h"                // for FileLock
 #include "util/PathUtil.h"
 #include "util/Stacktrace.h"
-#include "util/Util.h"  // for getPid
+#include "util/StringUtils.h"  // for char_cast, startsWith
+#include "util/Util.h"         // for getPid
 #include "util/VersionInfo.h"
 
 #include "Control.h"     // for Control
 #include "filesystem.h"  // for path
+
+/// Name of the recovery files in the configuration folder. Files without a suffix come from older versions.
+static constexpr const char* RECOVERY_FILE_PREFIX = "emergencysave";
 
 static std::atomic<const Control*> control = nullptr;
 static std::atomic<int> alreadyCrashed = 0;
@@ -40,6 +44,10 @@ bool claimRecoveryFile(const fs::path& file) {
     releaseRecoveryFile();
     claimedRecoveryFile = xoj::util::FileLock::tryLock(file);
     return claimedRecoveryFile.has_value();
+}
+
+bool isEmergencySave(const fs::path& file) {
+    return StringUtils::startsWith(char_cast(file.filename().u8string()), RECOVERY_FILE_PREFIX);
 }
 
 /// Every window is a process of its own, and several may be closed at once: they must not share the file
@@ -76,8 +84,10 @@ void emergencySave() {
     std::cerr << "Trying to emergency save the current open document..." << std::endl;
 
     const Document* doc = ctrl->getDocument();
-    // If the document itself comes from a recovery file, that one can be replaced
-    const auto filepath = ctrl->getRecoveryFile().empty() ? makeRecoveryFilePath() : ctrl->getRecoveryFile();
+    // If the document itself comes from such a file, that one can be replaced. An autosave cannot: the next start would
+    // not find it unless the same note is opened.
+    const auto& current = ctrl->getRecoveryFile();
+    const auto filepath = !current.empty() && isEmergencySave(current) ? current : makeRecoveryFilePath();
 
     // The selection may be what crashed. So write the document without it first, and replace that file if all is well.
     bool saved = writeRecoveryFile(doc, filepath, {});

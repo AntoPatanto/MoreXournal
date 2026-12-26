@@ -13,13 +13,12 @@
 
 #include "filesystem.h"  // for path
 
-/// Name of the recovery files in the configuration folder. Files without a suffix come from older versions.
-inline constexpr const char* RECOVERY_FILE_PREFIX = "emergencysave";
-
 class Control;
 /// The control whose document is to be saved if the application crashes
 void setEmergencyControl(const Control* control);
 void installCrashHandlers();
+/// Whether this is the name of a file that emergencySave() wrote, or of an attachment of such a file
+bool isEmergencySave(const fs::path& file);
 /**
  * Reserves a recovery file for this window, so that other windows do not offer it as well. Releases the file that was
  * reserved before.

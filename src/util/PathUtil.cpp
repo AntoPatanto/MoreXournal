@@ -17,7 +17,7 @@
 
 #include "util/PlaceholderString.h"  // for PlaceholderString
 #include "util/StringUtils.h"        // for replace_pair, StringUtils
-#include "util/Util.h"               // for getPid, execInUiThread
+#include "util/Util.h"               // for execInUiThread
 #include "util/XojMsgBox.h"          // for XojMsgBox
 #include "util/i18n.h"               // for FS, _F, FORMAT_STR
 #include "util/raii/CStringWrapper.h"
@@ -321,12 +321,6 @@ auto Util::getGettextFilepath(fs::path const& localeDir) -> fs::path {
     g_debug("TEXTDOMAINDIR = %s, Platform-specific locale dir = %s, chosen directory = %s", gettextEnv,
             localeDir.string().c_str(), dir.value_or(localeDir).string().c_str());
     return dir.value_or(localeDir);
-}
-
-auto Util::getAutosaveFilepath() -> fs::path {
-    fs::path p(getCacheSubfolder("autosaves"));
-    p /= std::to_string(getPid()) + ".xopp";
-    return p;
 }
 
 auto Util::getConfigFolder() -> fs::path {

@@ -23,6 +23,7 @@
 #include "control/SetsquareController.h"                // for Sets...
 #include "control/Tool.h"                               // for Tool
 #include "control/ToolHandler.h"                        // for Tool...
+#include "control/XournalMain.h"                        // for chec...
 #include "control/actions/ActionDatabase.h"             // for Acti...
 #include "control/jobs/AutosaveJob.h"                   // for Auto...
 #include "control/jobs/BaseExportJob.h"                 // for Base...
@@ -237,29 +238,34 @@ struct Control::MissingPdfData {
 };
 
 void Control::setLastAutosaveFile(fs::path newAutosaveFile) {
-    try {
-        if (!this->lastAutosaveFilename.empty() && !fs::equivalent(newAutosaveFile, this->lastAutosaveFilename) &&
-            fs::exists(newAutosaveFile)) {
-            deleteLastAutosaveFile();
-        }
-    } catch (const fs::filesystem_error& e) {
-        auto fmtstr = FS(_F("Filesystem error: {1}") % e.what());
-        Util::execInUiThread([fmtstr, win = getGtkWindow()]() { XojMsgBox::showErrorToUser(win, fmtstr); });
+    std::lock_guard lock(this->autosaveMutex);
+    // If only one of them exists, this is not an error
+    if (std::error_code ec; !fs::equivalent(newAutosaveFile, this->lastAutosaveFilename, ec)) {
+        removeAutosaveFile(this->lastAutosaveFilename);
     }
     this->lastAutosaveFilename = std::move(newAutosaveFile);
 }
 
+fs::path Control::getLastAutosaveFile() const {
+    std::lock_guard lock(this->autosaveMutex);
+    return this->lastAutosaveFilename;
+}
+
 void Control::deleteLastAutosaveFile() {
+    std::lock_guard lock(this->autosaveMutex);
+    removeAutosaveFile(this->lastAutosaveFilename);
+    this->lastAutosaveFilename.clear();
+}
+
+void Control::removeAutosaveFile(const fs::path& file) {
     try {
-        if (fs::exists(this->lastAutosaveFilename)) {
-            SaveHandler::removeWithAttachments(this->lastAutosaveFilename);
+        if (!file.empty() && fs::exists(file)) {
+            SaveHandler::removeWithAttachments(file);
         }
     } catch (const fs::filesystem_error& e) {
-        auto fmtstr = FS(_F("Could not remove old autosave file \"{1}\": {2}") % this->lastAutosaveFilename.u8string() %
-                         e.what());
+        auto fmtstr = FS(_F("Could not remove old autosave file \"{1}\": {2}") % file.u8string() % e.what());
         Util::execInUiThread([fmtstr, win = getGtkWindow()]() { XojMsgBox::showErrorToUser(win, fmtstr); });
     }
-    this->lastAutosaveFilename.clear();
 }
 
 auto Control::checkChangedDocument(Control* control) -> bool {
@@ -1641,7 +1647,11 @@ void Control::askToOpenFile() {
             xoj::OpenDlg::showOpenFileDialog(ctrl->getGtkWindow(), ctrl->settings, [ctrl, state](fs::path path) {
                 g_message("%s", (_F("file: {1}") % path.string()).c_str());
                 ctrl->closeIfChangedSince(state, [ctrl, path = std::move(path)]() {
-                    ctrl->openFileWithoutSavingTheCurrentDocument(path, false, -1, [](bool) {});
+                    ctrl->openFileWithoutSavingTheCurrentDocument(path, false, -1, [ctrl](bool opened) {
+                        if (opened) {
+                            XournalMain::checkForAutosaves(ctrl);
+                        }
+                    });
                 });
             });
         }
@@ -1953,7 +1963,12 @@ void Control::openFile(fs::path filepath, std::function<void(bool)> callback, in
             [ctrl = this, filepath = std::move(filepath), cb = std::move(callback), scrollToPage](bool closed) mutable {
                 if (closed) {
                     ctrl->openFileWithoutSavingTheCurrentDocument(std::move(filepath), false, scrollToPage,
-                                                                  std::move(cb));
+                                                                  [ctrl, cb = std::move(cb)](bool opened) {
+                                                                      cb(opened);
+                                                                      if (opened) {
+                                                                          XournalMain::checkForAutosaves(ctrl);
+                                                                      }
+                                                                  });
                 }
             },
             false, true, forceOpen);
@@ -2442,6 +2457,12 @@ void Control::documentSaved(uint64_t undoState) {
     this->doc->unlock_shared();
 
     this->undoRedo->documentSaved(undoState);
+    this->undoRedo->documentAutosaved(undoState);
+    if (!this->undoRedo->isChanged() && describePendingInput().empty()) {
+        // Otherwise the next window that opens the note would offer it, should this one be killed
+        deleteLastAutosaveFile();
+        this->autosavedInput.clear();
+    }
     if (std::error_code ec; fs::equivalent(filepath, this->recoveryFile, ec)) {
         this->recoveryFile.clear();  // The user chose to keep the document there
     } else if (!this->recoveryFile.empty()) {
@@ -2457,9 +2478,13 @@ void Control::documentSaved(uint64_t undoState) {
     RecentManager::addRecentFileFilename(filepath);
 }
 
-void Control::documentRecovered(fs::path file) {
+void Control::documentRecovered(fs::path file, const fs::path& target) {
     this->doc->lock();
     this->doc->forgetFilepath();
+    if (!target.empty()) {
+        this->doc->setFilepath(target);
+        this->doc->setFileStamp(xoj::util::FileStamp::of(target));
+    }
     this->doc->unlock();
     RecentManager::removeRecentFileFilename(file);
     this->recoveryFile = std::move(file);
@@ -2647,6 +2672,7 @@ void Control::closeDocument() {
 
     this->scheduler->removeAllJobs();
     this->scheduler->finishTask();  // Finish current task. Must be called to finish pending saves.
+    this->deleteLastAutosaveFile();
     this->autosavedInput.clear();
 
     this->doc->lock();

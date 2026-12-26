@@ -11,6 +11,7 @@
 #include <locale>        // for locale
 #include <memory>        // for unique_ptr, allocator
 #include <optional>      // for optional, nullopt
+#include <shared_mutex>  // for shared_lock
 #include <sstream>       // for stringstream
 #include <stdexcept>     // for runtime_error
 #include <string>        // for string, basic_string
@@ -22,6 +23,7 @@
 #include <gio/gio.h>      // for GApplication, G_APPLICATION
 #include <glib-object.h>  // for G_CALLBACK, g_signal_con...
 #include <glib.h>         // for GOptionEntry, gchar, G_O...
+#include <glib/gstdio.h>  // for g_stat
 #include <libintl.h>      // for bindtextdomain, textdomain
 
 #include "control/RecentManager.h"           // for RecentManager
@@ -45,9 +47,11 @@
 #include "util/VersionInfo.h"                // for getVersionInfo
 #include "util/XojMsgBox.h"                  // for XojMsgBox
 #include "util/i18n.h"                       // for _, FS, _F
+#include "util/raii/CStringWrapper.h"        // for OwnedCString
 
+#include "AutosaveFiles.h"  // for AutosaveFiles
 #include "Control.h"       // for Control
-#include "CrashHandler.h"  // for claimRecoveryFile, releaseRecoveryFile, RECOVERY_FILE_PREFIX
+#include "CrashHandler.h"  // for claimRecoveryFile, releaseRecoveryFile, isEmergencySave
 #include "ExportHelper.h"  // for exportImg, exportPdf
 #include "config-dev.h"    // for ERRORLOG_DIR
 #include "config-git.h"    // for GIT_BRANCH, GIT_ORIGIN_O...
@@ -137,16 +141,76 @@ static void deleteRecoveryFile(const fs::path& file, GtkWindow* win) {
     }
 }
 
-static void askAboutRecoveryFiles(Control* control, std::vector<fs::path> files) {
+struct RecoveryFile {
+    fs::path path;
+    bool isAutosave = false;  ///< Otherwise it was written during a crash
+    fs::path document{};      ///< The file that the autosave belongs to, if any
+};
+
+static std::string getRecoveryQuestion(const RecoveryFile& file) {
+    if (!file.isAutosave) {
+        return _("MoreXournal crashed last time. Would you like to restore the last edited file?");
+    }
+    std::string time = "?";
+    if (GStatBuf st{}; g_stat(Util::toGFilename(file.path).c_str(), &st) == 0) {
+        GDateTime* date = g_date_time_new_from_unix_local(st.st_mtime);
+        if (auto str = xoj::util::OwnedCString::assumeOwnership(date ? g_date_time_format(date, "%x %H:%M") : nullptr);
+            str) {
+            time = str.get();
+        }
+        g_clear_pointer(&date, g_date_time_unref);
+    }
+    if (file.document.empty()) {
+        return FS(_F("There is a note that was never saved to a file. Would you like to restore the copy that was "
+                     "saved automatically on {1}?") %
+                  time);
+    }
+    return FS(_F("The last changes to \"{1}\" were not saved. Would you like to restore the copy that was saved "
+                 "automatically on {2}?") %
+              file.document.filename().u8string() % time);
+}
+
+static void stopOffering(Control* control) {
+    // The current document may have a recovery file, too, if there was more than one question
+    if (const auto& current = control->getRecoveryFile(); current.empty() || !claimRecoveryFile(current)) {
+        releaseRecoveryFile();
+    }
+}
+
+static void restoreFile(Control* control, const RecoveryFile& file) {
+    // Something may have been written while the question was open
+    control->close(
+            [control, file](bool closed) {
+                // Another question may have released this file
+                if (!closed || !claimRecoveryFile(file.path)) {
+                    stopOffering(control);
+                    return;
+                }
+                // Opening it makes its folder the one to save to
+                const auto lastSavePath = control->getSettings()->getLastSavePath();
+                control->openFileWithoutSavingTheCurrentDocument(
+                        file.path, false, -1, [control, file, lastSavePath](bool success) {
+                            if (success) {
+                                control->documentRecovered(file.path, file.document);
+                                control->getSettings()->setLastSavePath(lastSavePath);
+                            } else {
+                                stopOffering(control);
+                            }
+                        });
+            },
+            false, true);
+}
+
+static void askAboutRecoveryFiles(Control* control, std::vector<RecoveryFile> files) {
     // Some other window may have opened it since
-    while (!files.empty() && !claimRecoveryFile(files.back())) {
+    while (!files.empty() && !claimRecoveryFile(files.back().path)) {
         files.pop_back();
     }
     if (files.empty()) {
         return;
     }
 
-    std::string msg = _("MoreXournal crashed last time. Would you like to restore the last edited file?");
+    std::string msg = getRecoveryQuestion(files.back());
     if (files.size() > 1) {
         msg += "\n\n" +
                FS(_F("There are {1} recovery files. This is the newest one. If you restore it, the others stay where "
@@ -161,45 +225,69 @@ static void askAboutRecoveryFiles(Control* control, std::vector<fs::path> files)
                                const auto file = std::move(files.back());
                                files.pop_back();
                                if (response == DELETE_FILE) {
-                                   deleteRecoveryFile(file, ctrl->getGtkWindow());
+                                   deleteRecoveryFile(file.path, ctrl->getGtkWindow());
+                                   stopOffering(ctrl);
                                    askAboutRecoveryFiles(ctrl, std::move(files));
                                } else if (response == RESTORE_FILE) {
-                                   // Opening it makes its folder the one to save to
-                                   const auto lastSavePath = ctrl->getSettings()->getLastSavePath();
-                                   ctrl->openFileWithoutSavingTheCurrentDocument(
-                                           file, false, -1, [ctrl, file, lastSavePath](bool success) {
-                                               if (success) {
-                                                   ctrl->documentRecovered(file);
-                                                   ctrl->getSettings()->setLastSavePath(lastSavePath);
-                                               } else {
-                                                   releaseRecoveryFile();
-                                               }
-                                           });
+                                   restoreFile(ctrl, file);
                                } else {
-                                   releaseRecoveryFile();  // Another window may offer it
+                                   stopOffering(ctrl);  // Another window may offer it
                                }
                            });
+}
+
+static fs::path getCurrentFile(Control* control) {
+    std::shared_lock lock(*control->getDocument());
+    return control->getDocument()->getFilepath();
+}
+
+static void addAutosaves(std::vector<RecoveryFile>& files, const fs::path& document) {
+    for (auto& path: AutosaveFiles::findAbandoned(document)) {
+        if (claimRecoveryFile(path)) {
+            files.push_back({std::move(path), true, document});
+        }
+    }
+}
+
+static void askAboutNewestFirst(Control* control, std::vector<RecoveryFile> files) {
+    releaseRecoveryFile();  // Looking for the files claimed them
+    // The newest one comes last
+    std::sort(files.begin(), files.end(), [](const RecoveryFile& a, const RecoveryFile& b) {
+        std::error_code ec;
+        return fs::last_write_time(a.path, ec) < fs::last_write_time(b.path, ec);
+    });
+    askAboutRecoveryFiles(control, std::move(files));
 }
 
 }  // namespace
 
 void XournalMain::checkForEmergencySave(Control* control) {
-    std::vector<fs::path> files;
+    std::vector<RecoveryFile> files;
     std::error_code ec;
     for (const auto& entry: fs::directory_iterator(Util::getConfigFolder(), ec)) {
         const auto& path = entry.path();
-        if (StringUtils::startsWith(char_cast(path.filename().u8string()), RECOVERY_FILE_PREFIX) &&
-            path.extension() == ".xopp" && claimRecoveryFile(path)) {
-            files.emplace_back(path);
+        if (!isEmergencySave(path)) {
+            continue;
+        }
+        if (path.extension() != ".xopp") {
+            AutosaveFiles::removeIfLeftoverPdf(path);
+        } else if (claimRecoveryFile(path)) {
+            files.push_back({path});
         }
     }
+    addAutosaves(files, {});
+    if (const auto document = getCurrentFile(control); !document.empty()) {
+        addAutosaves(files, document);
+    }
+    askAboutNewestFirst(control, std::move(files));
+}
 
-    // The newest one comes last
-    std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) {
-        std::error_code ec;
-        return fs::last_write_time(a, ec) < fs::last_write_time(b, ec);
-    });
-    askAboutRecoveryFiles(control, std::move(files));
+void XournalMain::checkForAutosaves(Control* control) {
+    if (const auto document = getCurrentFile(control); !document.empty()) {
+        std::vector<RecoveryFile> files;
+        addAutosaves(files, document);
+        askAboutNewestFirst(control, std::move(files));
+    }
 }
 
 namespace {

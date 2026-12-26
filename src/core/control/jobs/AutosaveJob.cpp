@@ -10,7 +10,6 @@
 #include "control/jobs/Job.h"      // for JOB_TYPE_AUTOSAVE, JobType
 #include "model/Document.h"        // for Document
 #include "undo/UndoRedoHandler.h"  // for UndoRedoHandler
-#include "util/PathUtil.h"         // for clearExtensions, getAutosav...
 #include "util/i18n.h"             // for FS, _F
 
 AutosaveJob::AutosaveJob(Control* control, std::function<void(const std::string&)> callback):
@@ -22,15 +21,7 @@ AutosaveJob::AutosaveJob(Control* control, std::function<void(const std::string&
     const auto floating = control->getFloatingElements();
 
     std::shared_lock lock(*control->getDocument());
-    this->filepath = doc->getFilepath();
-    if (this->filepath.empty()) {
-        this->filepath = Util::getAutosaveFilepath();
-    } else {
-        this->filepath.replace_filename(fs::path(".") += this->filepath.filename());
-    }
-    Util::clearExtensions(this->filepath);
-    this->filepath += ".autosave.xopp";
-
+    this->filepath = control->getAutosavePath(doc->getFilepath());
     this->handler.prepareSave(doc, this->filepath, floating);
 }
 
