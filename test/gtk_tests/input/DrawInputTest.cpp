@@ -19,6 +19,7 @@
 #include "control/settings/ButtonConfig.h"
 #include "control/settings/Settings.h"
 #include "control/settings/SettingsEnums.h"
+#include "control/tools/EditSelection.h"
 #include "control/tools/StrokeHandler.h"
 #include "control/tools/StrokeStabilizerEnum.h"
 #include "control/zoom/ZoomControl.h"
@@ -241,6 +242,52 @@ class HoldToShapeOutsidePageTest: public GtkTest {
     }
 };
 TEST_F(HoldToShapeOutsidePageTest, movingOutsidePageDoesNotTriggerHoldToShape) {}
+
+// Hold-to-shape must also start when the pen left the page by a pixel and came back within the tolerance
+class HoldToShapeAtPageEdgeTest: public GtkTest {
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.pointerDevice, nullptr);
+
+        Settings* settings = h.control.getSettings();
+        settings->setHoldToShapeEnabled(true);
+        settings->setHoldToShapeDelay(50);
+        h.control.selectTool(TOOL_PEN);
+
+        MouseInputHandler mouse(h.inputContext());
+        XojPageView* pv = h.pageView(0);
+        ASSERT_NE(pv, nullptr);
+
+        guint32 ts = 1000;
+        const double pageW = pv->getWidth();
+        mouse.handle(TestHarness::makeEvent(BUTTON_PRESS_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice,
+                                            h.pageToLayout(pv, pageW - 152, 200), 1, ts));
+        for (int i = 1; i <= 15; i++) {
+            ts += 10;
+            mouse.handle(TestHarness::makeEvent(MOTION_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice,
+                                                h.pageToLayout(pv, pageW - 152 + i * 10, 200), 1, ts));
+        }
+
+        // The hand trembles while it holds the pen: one event falls outside of the page
+        const auto outside = h.pageToLayout(pv, pageW + 2, 200);
+        ASSERT_EQ(h.window.getXournal()->getLayout()->getPageViewAt(static_cast<int>(outside.x),
+                                                                    static_cast<int>(outside.y)),
+                  nullptr);
+        mouse.handle(TestHarness::makeEvent(MOTION_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, outside, 1, ts += 10));
+        const auto inside = h.pageToLayout(pv, pageW - 2, 200);
+        mouse.handle(TestHarness::makeEvent(MOTION_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, inside, 1, ts += 10));
+        TestHarness::pumpForMs(150);
+        mouse.handle(TestHarness::makeEvent(BUTTON_RELEASE_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, inside, 1,
+                                            ts += 200));
+
+        // A stroke that became a shape stays selected until the next stroke
+        const EditSelection* selection = h.window.getXournal()->getSelection();
+        ASSERT_NE(selection, nullptr);
+        EXPECT_TRUE(selection->isTransient());
+        h.window.getXournal()->clearSelection();
+    }
+};
+TEST_F(HoldToShapeAtPageEdgeTest, leavingThePageByAPixelDoesNotStopHoldToShape) {}
 
 // DRAW-3: hold-to-shape timer defers while GDK events are queued after a UI stall
 class HoldToShapePendingEventsTest: public GtkTest {

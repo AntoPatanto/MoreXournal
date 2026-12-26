@@ -75,7 +75,8 @@ auto StrokeHandler::onMotionNotifyEvent(const PositionInputData& pos, double zoo
     if (holdToShapeEnabled) {
         // Use the raw position: stabilizers lag behind the input device
         lastRawPos = Point(pos.x / zoom, pos.y / zoom);
-        if (holdDetector.update({lastRawPos.x, lastRawPos.y}, zoom)) {
+        // The timer is also restarted when the pen comes back to the page, where onPointerOutsidePage() stopped it
+        if (holdDetector.update({lastRawPos.x, lastRawPos.y}, zoom) || (!holdTimer && holdDetector.isArmed())) {
             restartHoldTimer();
         }
     }
