@@ -32,17 +32,6 @@ struct PendingMainCall {
     std::atomic<bool> completed{false};
 };
 
-struct ClientConnection {
-    /// Ends the reads and writes of this connection
-    GCancellable* cancellable = g_cancellable_new();
-    bool authorized = false;
-
-    ClientConnection() = default;
-    ClientConnection(const ClientConnection&) = delete;
-    ClientConnection& operator=(const ClientConnection&) = delete;
-    ~ClientConnection() { g_object_unref(cancellable); }
-};
-
 // Reads up to the end of the headers and parses them within an overall deadline. The body is read separately, after
 // the request has passed the Host, Origin and token checks, so an unauthenticated client can't make the server
 // allocate or wait for a body of up to MAX_HTTP_BODY_BYTES. On entry, raw contains bytes that were already received.
@@ -102,6 +91,47 @@ void writeHttpResponseToStream(GOutputStream* out, GCancellable* cancellable, co
 
 }  // namespace
 
+auto ConnectionPool::admit() -> std::shared_ptr<ConnectionSlot> {
+    std::lock_guard lock(mutex);
+    if (closed) {
+        return nullptr;
+    }
+    const auto isUnauthorized = [](const auto& c) { return !c->authorized; };
+    if (std::count_if(connections.begin(), connections.end(), isUnauthorized) >=
+        static_cast<std::ptrdiff_t>(MAX_UNAUTHORIZED_CONNECTIONS)) {
+        auto oldest = std::find_if(connections.begin(), connections.end(), isUnauthorized);
+        g_cancellable_cancel((*oldest)->cancellable);
+        connections.erase(oldest);
+    }
+    return connections.emplace_back(std::make_shared<ConnectionSlot>());
+}
+
+auto ConnectionPool::authorize(ConnectionSlot& connection) -> bool {
+    std::lock_guard lock(mutex);
+    if (closed || g_cancellable_is_cancelled(connection.cancellable)) {
+        return false;
+    }
+    if (std::count_if(connections.begin(), connections.end(), [](const auto& c) { return c->authorized; }) >=
+        static_cast<std::ptrdiff_t>(MAX_AUTHORIZED_CONNECTIONS)) {
+        return false;
+    }
+    connection.authorized = true;
+    return true;
+}
+
+void ConnectionPool::release(const std::shared_ptr<ConnectionSlot>& connection) {
+    std::lock_guard lock(mutex);
+    connections.remove(connection);
+}
+
+void ConnectionPool::close() {
+    std::lock_guard lock(mutex);
+    closed = true;
+    for (const auto& c: connections) {
+        g_cancellable_cancel(c->cancellable);
+    }
+}
+
 struct McpServer::SharedState {
     Control* control = nullptr;
     ToolCallHandler directToolHandler;
@@ -124,49 +154,7 @@ struct McpServer::SharedState {
     std::mutex pendingMutex;
     std::vector<std::shared_ptr<PendingMainCall>> pendingCalls;
 
-    /// Open connections, the oldest first
-    std::mutex connectionsMutex;
-    std::list<std::shared_ptr<ClientConnection>> connections;
-
-    /// Register a new connection. If too many have not shown the token yet, closes the oldest of them, so that silent
-    /// clients can't keep the others out. Returns nullptr when the server is stopping.
-    auto admitConnection() -> std::shared_ptr<ClientConnection> {
-        std::lock_guard lock(connectionsMutex);
-        if (stopped.load()) {
-            return nullptr;
-        }
-        const auto isUnauthorized = [](const auto& c) { return !c->authorized; };
-        if (std::count_if(connections.begin(), connections.end(), isUnauthorized) >=
-            static_cast<std::ptrdiff_t>(MAX_UNAUTHORIZED_CONNECTIONS)) {
-            auto oldest = std::find_if(connections.begin(), connections.end(), isUnauthorized);
-            g_cancellable_cancel((*oldest)->cancellable);
-            connections.erase(oldest);
-        }
-        return connections.emplace_back(std::make_shared<ClientConnection>());
-    }
-
-    /// Returns false if too many requests are running
-    auto authorizeConnection(ClientConnection& connection) -> bool {
-        std::lock_guard lock(connectionsMutex);
-        if (std::count_if(connections.begin(), connections.end(), [](const auto& c) { return c->authorized; }) >=
-            static_cast<std::ptrdiff_t>(MAX_AUTHORIZED_CONNECTIONS)) {
-            return false;
-        }
-        connection.authorized = true;
-        return true;
-    }
-
-    void releaseConnection(const std::shared_ptr<ClientConnection>& connection) {
-        std::lock_guard lock(connectionsMutex);
-        connections.remove(connection);
-    }
-
-    void cancelAllConnections() {
-        std::lock_guard lock(connectionsMutex);
-        for (const auto& c: connections) {
-            g_cancellable_cancel(c->cancellable);
-        }
-    }
+    ConnectionPool connectionPool;
 
     auto currentToken() const -> std::string {
         std::lock_guard lock(mutex);
@@ -321,7 +309,7 @@ auto McpServer::start(uint16_t port, const std::string& token, bool allowEdits) 
 void McpServer::stop() {
     if (state) {
         state->stopped.store(true);
-        state->cancelAllConnections();
+        state->connectionPool.close();
         state->cancelAllPendingMainCalls();
         std::lock_guard lock(state->mutex);
         state->running = false;
@@ -412,12 +400,12 @@ void McpServer::handleConnection(const std::shared_ptr<SharedState>& state, GSoc
         return;
     }
 
-    const auto client = state->admitConnection();
+    const auto client = state->connectionPool.admit();
     if (!client) {
         return;
     }
-    handleRequest(state, connection, client->cancellable, [&] { return state->authorizeConnection(*client); });
-    state->releaseConnection(client);
+    handleRequest(state, connection, client->cancellable, [&] { return state->connectionPool.authorize(*client); });
+    state->connectionPool.release(client);
 }
 
 void McpServer::handleRequest(const std::shared_ptr<SharedState>& state, GSocketConnection* connection,

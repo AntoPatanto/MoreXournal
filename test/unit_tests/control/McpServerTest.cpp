@@ -929,6 +929,24 @@ TEST(McpToolsValidationTest, hugeNumbersAreRefused) {
             validateAddTextArgs({{"page", 1}, {"x", 1e308}, {"y", 1}, {"text", "a"}}, 1, fixedPageSize())));
 }
 
+TEST(McpServerLiveTest, evictedConnectionCannotBeAuthorized) {
+    ConnectionPool pool;
+    std::vector<std::shared_ptr<ConnectionSlot>> slots;
+    for (size_t i = 0; i <= MAX_UNAUTHORIZED_CONNECTIONS; ++i) {
+        slots.push_back(pool.admit());
+        ASSERT_TRUE(slots.back());
+    }
+    EXPECT_TRUE(g_cancellable_is_cancelled(slots.front()->cancellable));
+    EXPECT_FALSE(pool.authorize(*slots.front()));
+    EXPECT_FALSE(slots.front()->authorized);
+
+    EXPECT_TRUE(pool.authorize(*slots.back()));
+    EXPECT_TRUE(slots.back()->authorized);
+
+    pool.close();
+    EXPECT_FALSE(pool.authorize(*slots[1]));
+}
+
 TEST(McpServerLiveTest, stoppingWithSilentConnectionsLeavesTheMainLoopIdle) {
     McpServer server([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
     ASSERT_TRUE(server.start(0, generateToken(), false)) << server.getLastError();
