@@ -797,7 +797,10 @@ void Control::duplicatePage() {
     if (!page) {
         return;
     }
-    auto pageCopy = std::make_shared<XojPage>(*page);
+    const auto pageCopy = [&] {
+        std::shared_lock lock(*this->doc);
+        return std::make_shared<XojPage>(*page);
+    }();
 
     insertPage(pageCopy, getCurrentPageNo() + 1);
 }

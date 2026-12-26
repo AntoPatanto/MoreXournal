@@ -45,8 +45,8 @@ using ElementPtr = std::unique_ptr<Element>;
 class Element: public Serializable {
 protected:
     Element(ElementType type);
-    Element(const Element&) = default;
-    Element& operator=(const Element&) = default;
+    Element(const Element& o);
+    Element& operator=(const Element& o);
     Element(Element&&) = default;
     Element& operator=(Element&&) = default;
 
@@ -93,6 +93,12 @@ protected:
 
     /// Fill the size cache if needed. The render threads and the main thread may do this at the same time.
     void ensureSizeCalculated() const;
+
+    /**
+     * Copy the size cache if it is filled. Otherwise another thread may be filling it right now, so it must not be
+     * read: this element computes its size itself.
+     */
+    void copySizeFrom(const Element& o);
 
 protected:
     /**
