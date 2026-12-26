@@ -797,7 +797,10 @@ void Control::duplicatePage() {
     if (!page) {
         return;
     }
-    auto pageCopy = std::make_shared<XojPage>(*page);
+    const auto pageCopy = [&] {
+        std::shared_lock lock(*this->doc);
+        return std::make_shared<XojPage>(*page);
+    }();
 
     insertPage(pageCopy, getCurrentPageNo() + 1);
 }
@@ -2805,6 +2808,9 @@ void Control::clipboardPasteXournal(ObjectInputStream& in) {
         // document lock not needed anymore, because we don't change the document, we only change the selection
 
         int count = in.readInt();
+        if (count <= 0) {
+            throw InputStreamException("The clipboard contains no elements", __FILE__, __LINE__);
+        }
         // Nothing must land on the page if one of the elements cannot be read
         std::vector<ElementPtr> elements;
 
@@ -2870,17 +2876,16 @@ void Control::moveSelectionToNextLayer(bool up) {
     }
     // Not the current page: the user may have scrolled away from the selection
     const PageRef page = selection->getSourcePage();
-    const auto oldLayerId = page->getSelectedLayerId();
-    if (up ? oldLayerId >= page->getLayerCount() : oldLayerId < 2) {
+    // Not the selected layer: that is the background if something was pasted while it was selected
+    const auto oldLayerNo = selection->getSourceLayerIndex();
+    if (oldLayerNo == npos || (up ? oldLayerNo + 1 >= page->getLayerCount() : oldLayerNo == 0)) {
         return;
     }
-    // Layer number = layer id - 1
-    const auto layerNo = up ? oldLayerId : oldLayerId - 2;
+    const auto layerNo = up ? oldLayerNo + 1 : oldLayerNo - 1;
 
-    auto* oldLayer = page->getSelectedLayer();
     auto* newLayer = page->getLayers().at(layerNo);
-    auto moveSelUndo = std::make_unique<MoveSelectionToLayerUndoAction>(page, getLayerController(), oldLayer,
-                                                                        oldLayerId - 1, layerNo);
+    auto moveSelUndo = std::make_unique<MoveSelectionToLayerUndoAction>(
+            page, getLayerController(), selection->getSourceLayer(), oldLayerNo, layerNo);
     for (const auto& [e, pos]: selection->getInsertionOrder()) {
         moveSelUndo->addElement(newLayer, e.get(), pos);
     }

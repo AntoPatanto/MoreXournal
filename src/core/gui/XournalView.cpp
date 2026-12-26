@@ -17,6 +17,7 @@
 #include "control/ToolHandler.h"                        // for ToolHandler
 #include "control/actions/ActionDatabase.h"             // for ActionDatabase
 #include "control/jobs/XournalScheduler.h"              // for XournalScheduler
+#include "control/layer/LayerController.h"              // for LayerController
 #include "control/settings/MetadataManager.h"           // for MetadataManager
 #include "control/settings/Settings.h"                  // for Settings
 #include "control/tools/CursorSelectionType.h"          // for CURSOR_SELECTION_NONE
@@ -732,6 +733,7 @@ void XournalView::clearSelection() {
     if (MainWindow* win = control->getWindow()) {
         win->onSelectionChanged();
     }
+    control->getLayerController()->updateSelectionActions();
 }
 
 void XournalView::updateShapeToolbox() {
@@ -810,6 +812,7 @@ void XournalView::setSelection(EditSelection* selection) {
     if (MainWindow* win = control->getWindow()) {
         win->onSelectionChanged();
     }
+    control->getLayerController()->updateSelectionActions();
 }
 
 void XournalView::repaintSelection(bool evenWithoutSelection) {

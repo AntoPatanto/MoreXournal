@@ -1,6 +1,6 @@
 #include "UndoRedoController.h"
 
-#include <algorithm>  // for copy, max
+#include <algorithm>  // for copy, max, sort
 #include <cstddef>    // for size_t
 #include <iterator>   // for back_insert_iterator, back_...
 #include <mutex>      // for unique_lock
@@ -63,6 +63,8 @@ void UndoRedoController::after() {
             remainingElements.emplace_back(e, pos);
         }
     }
+    // They have the order of the selection, which undoing "Send to back" and the like changes
+    std::sort(remainingElements.begin(), remainingElements.end());
     if (!remainingElements.empty()) {
         auto removedElements = layer->removeElementsAt(remainingElements);
         lock.unlock();  // For all other paths, the lock is released via ~unique_lock()

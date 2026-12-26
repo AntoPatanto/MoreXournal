@@ -339,8 +339,7 @@ auto EditSelectionContents::setColor(Color color) -> UndoActionPtr {
 void EditSelectionContents::fillUndoItem(DeleteUndoAction* undo) {
     // The elements must have the coordinates that the undo actions of this selection expect: apply what is on the undo
     // stack, and drop a drag that is still running
-    this->rotation = this->lastRotation;
-    InsertionOrder elts = this->makeMoveEffective(this->lastBounds, this->lastSnappedBounds);
+    InsertionOrder elts = this->makeMoveEffective(this->lastBounds, this->lastSnappedBounds, this->lastRotation);
 
     // DeleteUndoAction puts the elements back starting with the last one added, and the indices are valid if the
     // lowest element is inserted first
@@ -373,12 +372,13 @@ void EditSelectionContents::deleteViewBuffer() {
 }
 
 void EditSelectionContents::applyTransformation(Element* e, const xoj::util::Rectangle<double>& bounds,
-                                                const xoj::util::Rectangle<double>& snappedBounds) const {
+                                                const xoj::util::Rectangle<double>& snappedBounds,
+                                                double rotation) const {
     double fx = bounds.width / this->originalBounds.width;
     double fy = bounds.height / this->originalBounds.height;
 
     bool scale = (bounds.width != this->originalBounds.width || bounds.height != this->originalBounds.height);
-    bool rotate = (std::abs(this->rotation) > std::numeric_limits<double>::epsilon());
+    bool rotate = (std::abs(rotation) > std::numeric_limits<double>::epsilon());
 
     double mx = bounds.x - this->originalBounds.x;
     double my = bounds.y - this->originalBounds.y;
@@ -392,27 +392,27 @@ void EditSelectionContents::applyTransformation(Element* e, const xoj::util::Rec
         e->scale(bounds.x, bounds.y, fx, fy, 0, this->restoreLineWidth);
     }
     if (rotate) {
-        e->rotate(snappedBounds.x + this->lastSnappedBounds.width / 2,
-                  snappedBounds.y + this->lastSnappedBounds.height / 2, this->rotation);
+        e->rotate(snappedBounds.x + snappedBounds.width / 2, snappedBounds.y + snappedBounds.height / 2, rotation);
     }
 }
 
 InsertionOrder EditSelectionContents::makeMoveEffective(const xoj::util::Rectangle<double>& bounds,
-                                                        const xoj::util::Rectangle<double>& snappedBounds) {
+                                                        const xoj::util::Rectangle<double>& snappedBounds,
+                                                        double rotation) {
     for (auto&& [e, _]: this->insertionOrder) {
-        this->applyTransformation(e.get(), bounds, snappedBounds);
+        this->applyTransformation(e.get(), bounds, snappedBounds, rotation);
     }
     this->selected.clear();
     return std::exchange(this->insertionOrder, {});
 }
 
 auto EditSelectionContents::cloneTransformedElements(const xoj::util::Rectangle<double>& bounds,
-                                                     const xoj::util::Rectangle<double>& snappedBounds) const
-        -> std::vector<ElementPtr> {
+                                                     const xoj::util::Rectangle<double>& snappedBounds,
+                                                     double rotation) const -> std::vector<ElementPtr> {
     std::vector<ElementPtr> copies;
     copies.reserve(this->insertionOrder.size());
     for (auto&& [e, _]: this->insertionOrder) {
-        this->applyTransformation(copies.emplace_back(e->clone()).get(), bounds, snappedBounds);
+        this->applyTransformation(copies.emplace_back(e->clone()).get(), bounds, snappedBounds, rotation);
     }
     return copies;
 }
@@ -435,7 +435,8 @@ void EditSelectionContents::updateContent(Rectangle<double> bounds, Rectangle<do
                                           CursorSelectionType type) {
     double mx = snappedBounds.x - this->lastSnappedBounds.x;
     double my = snappedBounds.y - this->lastSnappedBounds.y;
-    bool move = mx != 0 || my != 0;
+    // The elements can land on another page at the coordinates they had before
+    bool move = mx != 0 || my != 0 || targetPage != this->sourcePage;
 
     this->rotation = rotation;
 
@@ -521,9 +522,7 @@ void EditSelectionContents::paint(cairo_t* cr, double x, double y, double rotati
         this->relativeY = y;
     }
 
-    if (std::abs(rotation) > std::numeric_limits<double>::epsilon()) {
-        this->rotation = rotation;
-    }
+    this->rotation = rotation;
 
     if (this->crBuffer == nullptr) {
         this->crBuffer = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, static_cast<int>(std::abs(width) * zoom),

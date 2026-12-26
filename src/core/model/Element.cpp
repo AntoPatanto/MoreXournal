@@ -16,6 +16,23 @@ using xoj::util::Rectangle;
 
 Element::Element(ElementType type): type(type) {}
 
+Element::Element(const Element& o): Serializable(o), type(o.type), color(o.color) { copySizeFrom(o); }
+
+Element& Element::operator=(const Element& o) {
+    this->type = o.type;
+    this->color = o.color;
+    copySizeFrom(o);
+    return *this;
+}
+
+void Element::copySizeFrom(const Element& o) {
+    this->sizeCalculated = o.sizeCalculated;
+    if (this->sizeCalculated) {
+        this->boundingBox = o.boundingBox;
+        this->snappedBounds = o.snappedBounds;
+    }
+}
+
 auto Element::getType() const -> ElementType { return this->type; }
 
 void Element::ensureSizeCalculated() const {

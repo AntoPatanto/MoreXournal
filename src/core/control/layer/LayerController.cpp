@@ -7,6 +7,7 @@
 
 #include "control/Control.h"                 // for Control
 #include "control/actions/ActionDatabase.h"  // for ActionDatabase
+#include "control/tools/EditSelection.h"     // for EditSelection
 #include "gui/MainWindow.h"                  // for MainWindow
 #include "gui/XournalView.h"                 // for XournalView
 #include "model/Document.h"                  // for Document
@@ -127,13 +128,31 @@ void LayerController::updateActions() {
     actionDB->enableAction(Action::LAYER_MERGE_DOWN, layer > 1);
     actionDB->enableAction(Action::LAYER_MOVE_UP, layer < maxLayer);
     actionDB->enableAction(Action::LAYER_MOVE_DOWN, layer > 1);
-    actionDB->enableAction(Action::MOVE_SELECTION_LAYER_UP, layer < maxLayer);
-    actionDB->enableAction(Action::MOVE_SELECTION_LAYER_DOWN, layer > 1);
     actionDB->enableAction(Action::LAYER_GOTO_NEXT, layer < maxLayer);
     actionDB->enableAction(Action::LAYER_GOTO_PREVIOUS, layer > 0);
     actionDB->enableAction(Action::LAYER_GOTO_TOP, layer < maxLayer);
 
     actionDB->setActionState(Action::LAYER_ACTIVE, layer);
+
+    updateSelectionActions();
+}
+
+void LayerController::updateSelectionActions() {
+    bool up = getCurrentLayerId() < getLayerCount();
+    bool down = getCurrentLayerId() > 1;
+
+    const auto* win = control->getWindow();
+    const auto* xournal = win ? win->getXournal() : nullptr;
+    if (const auto* selection = xournal ? xournal->getSelection() : nullptr; selection) {
+        // The selection can be on another page than the current one
+        const auto index = selection->getSourceLayerIndex();
+        up = index != npos && index + 1 < selection->getSourcePage()->getLayerCount();
+        down = index != npos && index > 0;
+    }
+
+    auto* actionDB = control->getActionDatabase();
+    actionDB->enableAction(Action::MOVE_SELECTION_LAYER_UP, up);
+    actionDB->enableAction(Action::MOVE_SELECTION_LAYER_DOWN, down);
 }
 
 void LayerController::fireRebuildLayerMenu() {

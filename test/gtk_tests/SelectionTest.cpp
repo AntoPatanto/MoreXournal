@@ -24,6 +24,8 @@
 #include "control/settings/Settings.h"
 #include "control/tools/CursorSelectionType.h"
 #include "control/tools/EditSelection.h"
+#include "control/xojfile/SaveHandler.h"
+#include "control/zoom/ZoomControl.h"
 #include "dialog/GtkTest.h"
 #include "gui/GladeSearchpath.h"
 #include "gui/MainWindow.h"
@@ -175,6 +177,14 @@ struct App {
 };
 
 using Elements = std::vector<const Element*>;
+
+void expectSamePoints(const Stroke* a, const Stroke* b) {
+    ASSERT_EQ(a->getPointCount(), b->getPointCount());
+    for (size_t i = 0; i < a->getPointCount(); i++) {
+        EXPECT_NEAR(a->getPoint(i).x, b->getPoint(i).x, 1e-6);
+        EXPECT_NEAR(a->getPoint(i).y, b->getPoint(i).y, 1e-6);
+    }
+}
 
 void expectPoint(const Stroke* s, size_t n, double x, double y) {
     EXPECT_NEAR(s->getPoint(n).x, x, 1e-6);
@@ -679,6 +689,12 @@ class Pen {
 public:
     explicit Pen(App& app): app(app), handler(GTK_XOURNAL(app.xournal()->getWidget())->input) {}
 
+    /// Press and release, faster than the longest tap of the stroke filter
+    void tap(size_t pageNo, P p, GdkModifierType modifiers = {}) {
+        send(BUTTON_PRESS_EVENT, INPUT_DEVICE_PEN, pageNo, p, modifiers);
+        send(BUTTON_RELEASE_EVENT, INPUT_DEVICE_PEN, pageNo, p, modifiers);
+    }
+
     void stroke(InputDeviceClass deviceClass, size_t pageNo, P from, P to, GdkModifierType modifiers = {}) {
         send(BUTTON_PRESS_EVENT, deviceClass, pageNo, from, modifiers);
         for (int i = 1; i <= 4; i++) {
@@ -744,6 +760,26 @@ SELECTION_TEST(shiftClickOnAnotherPageStartsANewSelection, 2) {
     EXPECT_EQ(app.elements(1), Elements{second});
 }
 
+SELECTION_TEST(shiftTapWithThePenSelectsWithoutAPreviousSelection, 1) {
+    const Stroke* first = app.addRect(0, 100, 100);
+    const Stroke* second = app.addRect(0, 300, 100);
+    Settings* settings = app.control->getSettings();
+    settings->setStrokeFilterEnabled(true);
+    settings->setStrokeFilter(200, 1, 0);
+    settings->setTrySelectOnStrokeFiltered(true);
+    settings->setDoActionOnStrokeFiltered(false);
+    app.control->selectTool(TOOL_PEN);
+    Pen pen(app);
+    pen.tap(0, {100, 120}, GDK_SHIFT_MASK);
+    ASSERT_TRUE(app.sel());
+    EXPECT_EQ(app.sel()->getElementsView().clone(), Elements{first});
+    pen.tap(0, {300, 120}, GDK_SHIFT_MASK);
+    ASSERT_TRUE(app.sel());
+    EXPECT_EQ(app.sel()->getElementsView().clone(), (Elements{first, second}));
+    app.deselect();
+    EXPECT_EQ(app.elements(0), (Elements{first, second}));
+}
+
 SELECTION_TEST(aDotCanBeSelected, 1) {
     const Stroke* dot = app.addStroke(0, {{200, 200}, {200, 200}});
     app.control->selectTool(TOOL_SELECT_OBJECT);
@@ -786,4 +822,186 @@ SELECTION_TEST(undoOfATextEditRestoresTheOrder, 1) {
     EXPECT_EQ(app.elements(0), edited);
     app.undo();
     EXPECT_EQ(app.elements(0), (Elements{t, s}));
+}
+
+SELECTION_TEST(savingWhileAHandleIsDraggedSavesWhatIsShown, 1) {
+    const Stroke* s = app.addRect(0, 200, 200, 100, 40);
+    const auto original = s->cloneStroke();
+    const double zoom = app.xournal()->getZoom();
+    const bool noSnapping = app.control->getSettings()->isSnapGrid();
+    // The autosave job gets these copies
+    const auto saved = [&] {
+        auto elements = app.control->getFloatingElements().elements;
+        EXPECT_EQ(elements.size(), 1U);
+        return static_cast<const Stroke&>(*elements.at(0).e).cloneStroke();
+    };
+
+    // Rotate back to 0 degrees, without releasing the handle
+    app.select(0, s);
+    app.rotateTo(G_PI / 2);
+    const auto r = app.sel()->getSnappedBounds();
+    const P c(r.x + r.width / 2, r.y + r.height / 2);
+    app.sel()->mouseDown(CURSOR_SELECTION_ROTATE, c.x * zoom, (c.y + 100) * zoom);
+    app.sel()->mouseMove((c.x + 100) * zoom, c.y * zoom, noSnapping);
+    pump(50);
+    expectSamePoints(saved().get(), original.get());
+    app.sel()->mouseUp();
+
+    // Scale a rotated selection
+    app.rotateTo(G_PI / 2);
+    const auto frame = app.sel()->getRect();
+    const P center(frame.x + frame.width / 2, frame.y + frame.height / 2);
+    // The bottom right corner of the frame is at the bottom left once rotated
+    const P corner = center + P(-frame.height / 2, frame.width / 2);
+    app.sel()->mouseDown(CURSOR_SELECTION_BOTTOM_RIGHT, corner.x * zoom, corner.y * zoom);
+    app.sel()->mouseMove((corner.x - 40) * zoom, (corner.y + 40) * zoom, noSnapping);
+    pump(50);
+    ASSERT_GT(app.sel()->getWidth(), frame.width + 10);
+    const auto whileDragging = saved();
+    app.sel()->mouseUp();
+    app.deselect();
+    expectSamePoints(whileDragging.get(), s);
+}
+
+SELECTION_TEST(movingToAnotherLayerDependsOnTheLayersAroundTheSelection, 2) {
+    auto* layers = app.control->getLayerController();
+    const auto enabled = [&](Action a) {
+        GAction* action = g_action_map_lookup_action(G_ACTION_MAP(app.window->getWindow()), Action_toString(a));
+        return g_action_get_enabled(action);
+    };
+    layers->addNewLayer(false);
+    layers->switchToLay(1);
+    const Stroke* s = app.addRect(0, 100, 600);
+    app.select(0, s);
+    app.control->getScrollHandler()->scrollToPage(1);
+    pump(50);
+    ASSERT_EQ(app.control->getCurrentPageNo(), 1U);
+    EXPECT_TRUE(enabled(Action::MOVE_SELECTION_LAYER_UP));
+    EXPECT_FALSE(enabled(Action::MOVE_SELECTION_LAYER_DOWN));
+
+    app.action(Action::MOVE_SELECTION_LAYER_UP);
+    EXPECT_FALSE(enabled(Action::MOVE_SELECTION_LAYER_UP));
+    EXPECT_TRUE(enabled(Action::MOVE_SELECTION_LAYER_DOWN));
+    app.action(Action::MOVE_SELECTION_LAYER_DOWN);
+    EXPECT_TRUE(enabled(Action::MOVE_SELECTION_LAYER_UP));
+
+    // The second page has one layer
+    app.sel()->moveSelection(0, app.page(0)->getHeight() - 400, true);
+    ASSERT_EQ(app.sel()->getSourcePage(), app.page(1));
+    EXPECT_FALSE(enabled(Action::MOVE_SELECTION_LAYER_UP));
+    EXPECT_FALSE(enabled(Action::MOVE_SELECTION_LAYER_DOWN));
+    app.deselect();
+    EXPECT_EQ(app.elements(1), Elements{s});
+}
+
+SELECTION_TEST(anElementPastedOnTheBackgroundCanChangeLayer, 1) {
+    auto* layers = app.control->getLayerController();
+    layers->addNewLayer(false);
+    layers->switchToLay(1);
+    const Stroke* s = app.addRect(0, 100, 100);
+    app.select(0, s);
+    ObjectOutputStream out(new BinObjectEncoding());
+    out.writeString("test");
+    app.sel()->serialize(out);
+    GString* data = out.stealData();
+    layers->switchToLay(0);
+    app.paste(std::string(data->str, data->len));
+    g_string_free(data, true);
+    ASSERT_TRUE(app.sel());
+    const Element* pasted = app.sel()->getElementsView().clone().front();
+
+    app.action(Action::MOVE_SELECTION_LAYER_UP);
+    app.deselect();
+    EXPECT_EQ(app.elements(0, 0), Elements{s});
+    EXPECT_EQ(app.elements(0, 1), Elements{pasted});
+
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0, 0), (Elements{s, pasted}));
+    EXPECT_TRUE(app.elements(0, 1).empty());
+    EXPECT_EQ(app.page(0)->getSelectedLayerId(), 1U);
+}
+
+SELECTION_TEST(aTextOffThePageComesBackAfterAFontChange, 1) {
+    const Text* t = app.addText(0, 100, 100, "Some text");
+    app.select(0, t);
+    app.drag(CURSOR_SELECTION_MOVE, {110, 110}, {-490, 110});
+    XojFont font = t->getFont();
+    font.setSize(24);
+    app.undoStack()->addUndoAction(app.sel()->setFont(font));
+    app.deselect();
+    EXPECT_NEAR(t->getOrigin().x, 0, 1e-6);
+
+    app.undo();
+    app.undo();
+    app.undo();
+    app.deselect();
+    EXPECT_NEAR(t->getFontSize(), 12, 1e-6);
+    EXPECT_NEAR(t->getOrigin().x, 100, 1e-6);
+}
+
+SELECTION_TEST(clipboardDataWithoutElementsIsRefused, 1) {
+    const Range bounds(100, 100, 200, 200);
+    std::string data;
+    {
+        EditSelection empty(app.control.get(), InsertionOrder{}, app.page(0), app.layer(0),
+                            app.xournal()->getViewFor(0), bounds, bounds);
+        ObjectOutputStream out(new BinObjectEncoding());
+        out.writeString("test");
+        empty.serialize(out);
+        GString* gdata = out.stealData();
+        data.assign(gdata->str, gdata->len);
+        g_string_free(gdata, true);
+    }
+    app.paste(data);
+    EXPECT_FALSE(app.sel());
+    EXPECT_FALSE(app.undoStack()->canUndo());
+
+    // The data ends with the number of elements: make it negative
+    data.replace(data.size() - sizeof(int), sizeof(int), sizeof(int), '\xff');
+    app.paste(data);
+    EXPECT_FALSE(app.sel());
+    EXPECT_FALSE(app.undoStack()->canUndo());
+}
+
+SELECTION_TEST(undoingAnArrangementKeepsTheOrderOfTheSelection, 1) {
+    const Stroke* a = app.addRect(0, 100, 100);
+    const Stroke* b = app.addRect(0, 200, 100);
+    const Stroke* c = app.addRect(0, 300, 100);
+    const Stroke* d = app.addRect(0, 400, 100);
+    app.select(0, c);
+    app.control->reorderSelection(EditSelection::OrderChange::SendToBack);
+    app.deselect();
+    ASSERT_EQ(app.elements(0), (Elements{c, a, b, d}));
+
+    InsertionOrderRef elts{InsertionPositionRef{c, 0}, InsertionPositionRef{b, 2}};
+    app.xournal()->setSelection(SelectionFactory::createFromElementsOnActiveLayer(app.control.get(), app.page(0),
+                                                                                  app.xournal()->getViewFor(0), elts)
+                                        .release());
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0), (Elements{a, b, c, d}));
+}
+
+SELECTION_TEST(aMoveToTheSamePlaceOnAnotherPageCanBeUndone, 2) {
+    app.control->getZoomControl()->setZoom(1);  // whole pixels, so that the coordinates are exactly the same
+    pump(50);
+    const Stroke* s = app.addRect(0, 100, 600);
+    app.select(0, s);
+    const auto offset =
+            app.xournal()->getViewFor(1)->getPixelPosition() - app.xournal()->getViewFor(0)->getPixelPosition();
+    app.drag(CURSOR_SELECTION_MOVE, {110, 610}, P(110 + offset.x, 610 + offset.y));
+    ASSERT_EQ(app.sel()->getSourcePage(), app.page(1));
+    ASSERT_EQ(app.sel()->getSnappedBounds().y, 600);
+    app.deselect();
+    ASSERT_EQ(app.elements(1), Elements{s});
+
+    ASSERT_TRUE(app.undoStack()->canUndo());
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0), Elements{s});
+    EXPECT_TRUE(app.elements(1).empty());
+    app.redo();
+    app.deselect();
+    EXPECT_EQ(app.elements(1), Elements{s});
 }

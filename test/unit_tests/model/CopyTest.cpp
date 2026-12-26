@@ -56,6 +56,44 @@ TEST(ModelCopy, copyOfATextBeingEditedIsNotHidden) {
     EXPECT_FALSE(text.cloneText()->isInEditing());
 }
 
+TEST(ModelCopy, aTextIsMeasuredBeforeItsSizeIsUsed) {
+    struct Corner: ShapeContainer {
+        bool contains(double x, double y) const override { return x < 1 && y < 1; }
+    } corner;
+    Text text;
+    text.setText("Some text");
+    // Neither has been drawn yet
+    const auto copy = text.cloneText();
+    EXPECT_FALSE(copy->isInSelection(&corner));
+    EXPECT_FALSE(text.isInSelection(&corner));
+    EXPECT_EQ(copy->getNaturalSize(), text.getNaturalSize());
+    EXPECT_GT(copy->getNaturalSize().width, 1);
+
+    // A copy of a measured text
+    const auto second = text.cloneText();
+    EXPECT_EQ(second->getNaturalSize(), text.getNaturalSize());
+    EXPECT_EQ(second->getBoundingBox(), text.getBoundingBox());
+}
+
+TEST(ModelCopy, aCopiedStrokeHasTheSameBounds) {
+    Stroke s;
+    s.setWidth(2);
+    s.setPointVector({Point(10, 20), Point(40, 60)});
+    const auto notMeasured = s.cloneStroke();
+    const auto expected = s.getBoundingBox();
+    EXPECT_EQ(notMeasured->getBoundingBox(), expected);
+    EXPECT_EQ(s.cloneStroke()->getBoundingBox(), expected);
+}
+
+TEST(StrokePressure, scalingKeepsPointsWithoutPressure) {
+    Stroke s;
+    s.setPointVector({Point(0, 0, 2), Point(10, 0, 3), Point(20, 0, Point::NO_PRESSURE)});
+    s.scalePressure(2);
+    EXPECT_EQ(s.getPoint(0).z, 4);
+    EXPECT_EQ(s.getPoint(1).z, 6);
+    EXPECT_EQ(s.getPoint(2).z, Point::NO_PRESSURE);
+}
+
 TEST(StrokeBounds, strokeOutsideTheTopLeftCornerOfThePage) {
     Stroke s;
     s.setWidth(2);

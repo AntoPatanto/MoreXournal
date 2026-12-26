@@ -114,9 +114,7 @@ auto Stroke::cloneStroke() const -> std::unique_ptr<Stroke> {
     s->applyStyleFrom(this);
     s->points = this->points;
     s->shape = this->shape;
-    s->sizeCalculated = this->sizeCalculated;  // before the boxes, see SizeFlag
-    s->boundingBox = this->boundingBox;
-    s->snappedBounds = this->snappedBounds;
+    s->copySizeFrom(*this);
     return s;
 }
 
@@ -497,7 +495,9 @@ void Stroke::scalePressure(double factor) {
         return;
     }
     for (auto&& p: this->points) {
-        p.z *= factor;
+        if (p.z != Point::NO_PRESSURE) {  // e.g. the last point
+            p.z *= factor;
+        }
     }
     this->sizeCalculated = false;
 }
