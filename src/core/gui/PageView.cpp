@@ -615,6 +615,12 @@ auto XojPageView::onMotionNotifyEvent(const PositionInputData& pos) -> bool {
     return false;
 }
 
+void XojPageView::onPointerOutsidePage() {
+    if (this->inputHandler) {
+        this->inputHandler->onPointerOutsidePage();
+    }
+}
+
 void XojPageView::onSequenceCancelEvent(DeviceId deviceId) {
     if (currentSequenceDeviceId != deviceId) {
         // This motion event is not from the device which started the sequence: reject it
@@ -637,6 +643,42 @@ void XojPageView::onSequenceCancelEvent(DeviceId deviceId) {
         }
     } else if (this->laserPointer) {
         this->laserPointer->onSequenceCancelEvent();
+    }
+
+    if (this->inEraser) {
+        finalizeErasing();
+        this->inEraser = false;
+    }
+    this->inLatex = false;
+    this->inLatexDoubleClick = false;
+    this->startEditingOnButtonRelease = false;
+
+    if (this->verticalSpace) {
+        this->xournal->getControl()->getUndoRedoHandler()->addUndoAction(this->verticalSpace->finalize());
+        xoj_assert(hasNoViewOf(overlayViews, verticalSpace.get()));
+        this->verticalSpace.reset();
+    }
+
+    if (auto* win = this->xournal->getControl()->getWindow()) {
+        if (auto* pdfToolbox = win->getPdfToolbox()) {
+            if (auto* selection = pdfToolbox->getSelection(); selection && !selection->isFinalized()) {
+                pdfToolbox->userCancelSelection();
+            }
+        }
+    }
+
+    if (this->selector) {
+        this->selector->cancel();
+        xoj_assert(hasNoViewOf(overlayViews, selector.get()));
+        this->selector.reset();
+    } else if (this->textEditor) {
+        this->textEditor->mouseReleased();
+    }
+
+    if (this->imageSizeSelection) {
+        this->imageSizeSelection->finalize();
+        xoj_assert(hasNoViewOf(overlayViews, imageSizeSelection.get()));
+        this->imageSizeSelection.reset();
     }
 }
 

@@ -42,6 +42,24 @@ PenInputHandler::PenInputHandler(InputContext* inputContext): AbstractInputHandl
 
 PenInputHandler::~PenInputHandler() = default;
 
+XojPageView* PenInputHandler::getValidSequenceStartPage() {
+    if (!this->sequenceStartPage) {
+        return nullptr;
+    }
+    const XournalView* view = this->inputContext->getView();
+    if (!view) {
+        this->sequenceStartPage = nullptr;
+        return nullptr;
+    }
+    const auto& pages = view->getViewPages();
+    const bool stillExists = std::any_of(pages.begin(), pages.end(),
+                                         [this](const auto& pv) { return pv.get() == this->sequenceStartPage; });
+    if (!stillExists) {
+        this->sequenceStartPage = nullptr;
+    }
+    return this->sequenceStartPage;
+}
+
 void PenInputHandler::updateLastEvent(InputEvent const& event) {
     if (!event) {
         return;
@@ -286,6 +304,9 @@ bool PenInputHandler::isCurrentTapSelection(InputEvent const& event) const {
 }
 
 auto PenInputHandler::actionMotion(InputEvent const& event) -> bool {
+    // A page can be deleted (e.g. via Ctrl+Z) while a drag is in progress; never dereference a freed XojPageView
+    this->getValidSequenceStartPage();
+
     /*
      * Workaround for misbehaving devices where Enter events are not published every time
      * This is required to disable outside scrolling again
@@ -428,11 +449,17 @@ auto PenInputHandler::actionMotion(InputEvent const& event) -> bool {
         return result;
     }
 
+    if (this->sequenceStartPage) {
+        this->sequenceStartPage->onPointerOutsidePage();
+    }
+
     this->updateLastEvent(event);  // Update the last position of the input device
     return false;
 }
 
 auto PenInputHandler::actionEnd(InputEvent const& event) -> bool {
+    this->getValidSequenceStartPage();
+
     GtkXournal* xournal = inputContext->getXournal();
     XournalppCursor* cursor = xournal->view->getCursor();
     ToolHandler* toolHandler = inputContext->getToolHandler();
@@ -474,6 +501,10 @@ auto PenInputHandler::actionEnd(InputEvent const& event) -> bool {
     // Selections and single-page elements will always work on one page so we need to handle them differently
     if (this->sequenceStartPage && toolHandler->isSinglePageTool()) {
         PositionInputData pos = getInputDataRelativeToCurrentPage(this->sequenceStartPage, event);
+        if (!toolHandler->acceptsOutOfPageEvents()) {
+            pos.x = std::clamp(pos.x, 0.0, static_cast<double>(this->sequenceStartPage->getDisplayWidth()));
+            pos.y = std::clamp(pos.y, 0.0, static_cast<double>(this->sequenceStartPage->getDisplayHeight()));
+        }
         pos.pressure = this->filterPressure(pos, this->sequenceStartPage);
 
         this->sequenceStartPage->onButtonReleaseEvent(pos);

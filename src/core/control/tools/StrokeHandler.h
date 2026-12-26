@@ -60,6 +60,7 @@ public:
     ~StrokeHandler() override;
 
     void onSequenceCancelEvent() override;
+    void onPointerOutsidePage() override;
     bool onMotionNotifyEvent(const PositionInputData& pos, double zoom) override;
     void onButtonReleaseEvent(const PositionInputData& pos, double zoom) override;
     void onButtonPressEvent(const PositionInputData& pos, double zoom) override;

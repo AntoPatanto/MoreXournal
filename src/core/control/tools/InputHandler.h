@@ -85,6 +85,11 @@ public:
      */
     virtual void onSequenceCancelEvent() = 0;
 
+    /**
+     * Called when pointer motion happens while no page is under the pointer (e.g. grey margin around pages).
+     */
+    virtual void onPointerOutsidePage() {}
+
     virtual std::unique_ptr<xoj::view::OverlayView> createView(xoj::view::Repaintable* parent) const = 0;
 
     Stroke* getStroke() const;

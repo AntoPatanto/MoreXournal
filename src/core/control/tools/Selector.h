@@ -36,6 +36,7 @@ public:
      * @return layerId of selected objects, 0 if there is nothing in RectSelection
      */
     size_t finalize(PageRef page, bool disableMultilayer, Document* doc);
+    void cancel();
 
     virtual void currentPos(double x, double y) = 0;
     virtual bool userTapped(double zoom) const = 0;

@@ -536,6 +536,8 @@ void TextEditor::toggleBoldFace() {
 }
 
 void TextEditor::selectAtCursor(TextEditor::SelectType ty) {
+    this->resetImContext();
+
     GtkTextIter startPos;
     GtkTextIter endPos;
     gtk_text_buffer_get_selection_bounds(this->buffer.get(), &startPos, &endPos);
@@ -712,6 +714,9 @@ void TextEditor::contentsChanged(bool forceCreateUndoAction) {
 }
 
 void TextEditor::markPos(double x, double y, bool extendSelection) {
+    // Clear any active IM preedit so Pango layout byte offsets match the GtkTextBuffer
+    this->resetImContext();
+
     GtkTextIter newplace = getIteratorAtCursor(this->buffer.get());
 
     findPos(&newplace, x, y);
@@ -1045,9 +1050,15 @@ void TextEditor::bufferInsertTextCallback(GtkTextBuffer*, GtkTextIter*, const gc
 }
 
 void TextEditor::resetImContext() {
-    if (this->needImReset) {
+    if (this->needImReset || (this->preeditString && this->preeditString[0])) {
         this->needImReset = false;
         gtk_im_context_reset(this->imContext.get());
+        if (this->preeditString && this->preeditString[0]) {
+            this->preeditString = {};
+            this->preeditCursor = 0;
+            this->contentsChanged();
+            this->repaintEditor();
+        }
     }
 }
 
