@@ -293,13 +293,28 @@ function runChecks()
     expectError(app.changeActionState, "select-tool", 99999999)
     expectError(app.changeActionState, "tool-eraser-type", 99999999)
     expectError(app.changeActionState, "set-columns-or-rows", 0)
-    expectError(app.changeActionState, "paired-pages-offset", -1)
-    expectError(app.changeActionState, "zoom", -1.0)
     expectError(app.changeActionState, "zoom", 0 / 0)
+    expectError(app.changeActionState, "zoom", math.huge)
     expectError(app.activateAction, "arrange-selection-order", 99999999)
     expectError(app.activateAction, "tool-pen-size", 99999999)
     expectError(app.addLinks, {links = {{text = "hi", url = "https://a", alignment = 99999999, x = 10, y = 10}}})
     expectError(app.addLinks, {links = {{text = "hi", url = "https://a", alignment = -1, x = 10, y = 10}}})
+
+    -- Out-of-range finite zoom values clamp instead of raising an error; negative paired-pages-offset works.
+    app.changeActionState("zoom", 10)
+    assert(app.getActionState("zoom") <= 7.0)
+    app.changeActionState("zoom", -1.0)
+    assert(app.getActionState("zoom") >= 0.3)
+    local curZoom = app.getActionState("zoom")
+    app.changeActionState("zoom", curZoom)
+    app.changeActionState("paired-pages-offset", -1)
+
+    -- Exact integer floats like 1.0 are accepted for link alignment.
+    local floatAlignRefs = app.addLinks({
+        links = {{text = "float", url = "https://a", alignment = 1.0, x = 10, y = 10}},
+    })
+    assert(#floatAlignRefs == 1)
+    app.activateAction("undo")
 
     -- Valid enum values must still work.
     app.changeActionState("tool-pen-size", app.C.ToolSize_medium)
@@ -456,7 +471,68 @@ function testAddToSelection()
     app.addToSelection(r2)
     local selStrokes = app.getStrokes("selection")
     assert(#selStrokes == 1, "expected 1 selected stroke on page 2")
+    assert(selStrokes[1].ref == r2[1], "expected page 2 stroke to be selected")
     app.clearSelection()
+end
+
+function testBatchValidationAndSidebarPageNo()
+    local function expectError(fn, ...)
+        local ok, err = pcall(fn, ...)
+        assert(not ok, "expected Lua error, got success")
+        return err
+    end
+
+    -- Invalid second element or invalid allowUndoRedoAction must leave nothing on the layer.
+    local beforeStrokes = #app.getStrokes("layer")
+    expectError(app.addStrokes, {
+        strokes = {
+            {x = {10, 20}, y = {10, 20}},
+            {x = {10, 20}, y = {10}},
+        },
+    })
+    assert(#app.getStrokes("layer") == beforeStrokes)
+
+    expectError(app.addSplines, {
+        splines = {
+            {coordinates = {0, 0, 10, 0, 20, 10, 30, 10}},
+            {coordinates = {0, 0, 10}},
+        },
+    })
+    assert(#app.getStrokes("layer") == beforeStrokes)
+
+    local beforeTexts = #app.getTexts("layer")
+    expectError(app.addTexts, {
+        texts = {
+            {text = "ok", x = 10, y = 10},
+            {text = "bad", x = 10},
+        },
+    })
+    assert(#app.getTexts("layer") == beforeTexts)
+
+    local beforeLinks = #app.getLinks("layer")
+    expectError(app.addLinks, {
+        links = {
+            {text = "ok", url = "https://a", x = 10, y = 10},
+            {text = "bad", url = "https://b", alignment = 999, x = 10, y = 10},
+        },
+    })
+    assert(#app.getLinks("layer") == beforeLinks)
+
+    expectError(app.addStrokes, {
+        strokes = {{x = {10, 20}, y = {10, 20}}},
+        allowUndoRedoAction = "invalid-mode",
+    })
+    assert(#app.getStrokes("layer") == beforeStrokes)
+
+    -- Out-of-range sidebar page returns (nil, message) with the tab count.
+    local sbRes, sbMsg = app.setSidebarPageNo(999)
+    assert(sbRes == nil and type(sbMsg) == "string" and sbMsg:find("999", 1, true))
+end
+
+function testPageRefErrors()
+    assert(not pcall(app.setCurrentLayer, 999))
+    assert(not pcall(app.changeBackgroundPdfPageNr, 1, true))
+    assert(not pcall(app.changeBackgroundPdfPageNr, 999, false))
 end
 
 function testPageLabelAndExport()
@@ -485,7 +561,39 @@ end
         EXPECT_FALSE(control.getUndoRedoHandler()->canUndo());
 
         EXPECT_TRUE(plugin.callFunction("testAddToSelection"));
+        EXPECT_TRUE(plugin.callFunction("testBatchValidationAndSidebarPageNo"));
+
+        // Errors in setCurrentLayer and changeBackgroundPdfPageNr must not leak PageRef references.
+        const long refCountBefore = control.getCurrentPage().use_count();
+        EXPECT_TRUE(plugin.callFunction("testPageRefErrors"));
+        EXPECT_EQ(control.getCurrentPage().use_count(), refCountBefore);
+
         EXPECT_TRUE(plugin.callFunction("testPageLabelAndExport"));
+
+        // Submenu GMenus created by populateMenuSection must be freed with the plugin.
+        gpointer sub1Weak = nullptr;
+        gpointer sub2Weak = nullptr;
+        {
+            Plugin menuPlugin(&control, "MenuLeakPlugin", tmp.path);
+            menuPlugin.setEnabled(true);
+            menuPlugin.registerMenu("Item", "testAddStrokes", 0, "", "Sub/Nested");
+            menuPlugin.populateMenuSection(GTK_APPLICATION_WINDOW(window.getWindow()), 10000);
+            GMenuModel* root = menuPlugin.getMenuSection();
+            ASSERT_NE(root, nullptr);
+            xoj::util::GObjectSPtr<GMenuModel> sub1(g_menu_model_get_item_link(root, 0, G_MENU_LINK_SUBMENU),
+                                                    xoj::util::adopt);
+            ASSERT_NE(sub1.get(), nullptr);
+            sub1Weak = sub1.get();
+            g_object_add_weak_pointer(G_OBJECT(sub1.get()), &sub1Weak);
+
+            xoj::util::GObjectSPtr<GMenuModel> sub2(g_menu_model_get_item_link(sub1.get(), 0, G_MENU_LINK_SUBMENU),
+                                                    xoj::util::adopt);
+            ASSERT_NE(sub2.get(), nullptr);
+            sub2Weak = sub2.get();
+            g_object_add_weak_pointer(G_OBJECT(sub2.get()), &sub2Weak);
+        }
+        EXPECT_EQ(sub1Weak, nullptr);
+        EXPECT_EQ(sub2Weak, nullptr);
 
         ASSERT_TRUE(fs::exists(pngOut));
         GError* err = nullptr;

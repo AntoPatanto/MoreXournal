@@ -189,6 +189,14 @@ static void pushLuaErrorMessage(lua_State* L, std::string_view message) {
     lua_concat(L, 2);
 }
 
+template <typename Lock>
+static int luaLErrorAfterUnlock(lua_State* L, Lock& lock, std::optional<std::string>& err) {
+    lock.unlock();
+    pushLuaErrorMessage(L, *err);
+    err.reset();
+    return lua_error(L);
+}
+
 
 /*
  * Code conventions:
@@ -650,8 +658,6 @@ static GVariant* lua_to_gvariant(lua_State* L, Action action, int idx, const GVa
             }
             if (action == Action::SET_COLUMNS_OR_ROWS && (value == 0 || value == std::numeric_limits<int32_t>::min())) {
                 luaL_error(L, "Invalid columns/rows value %I for action \"%s\"", value, Action_toString(action));
-            } else if (action == Action::PAIRED_PAGES_OFFSET && value < 0) {
-                luaL_error(L, "Invalid paired pages offset %I for action \"%s\"", value, Action_toString(action));
             }
             return g_variant_new_int32(static_cast<gint32>(value));
         }
@@ -660,41 +666,37 @@ static GVariant* lua_to_gvariant(lua_State* L, Action action, int idx, const GVa
                 luaL_error(L, "Expected: uint64, provided: %s", luaTypeName);
             }
             const lua_Integer value = lua_tointeger(L, idx);
-            if (value < 0) {
-                luaL_error(L, "Value %I must be non-negative for action \"%s\"", value, Action_toString(action));
-            }
+            lua_Integer minVal = 0;
+            lua_Integer maxVal = std::numeric_limits<lua_Integer>::max();
             switch (action) {
                 case Action::TOOL_PEN_SIZE:
                 case Action::TOOL_ERASER_SIZE:
                 case Action::TOOL_HIGHLIGHTER_SIZE:
                 case Action::TOOL_SIZE:
-                    if (value < TOOL_SIZE_VERY_FINE || value >= TOOL_SIZE_NONE) {
-                        luaL_error(L, "Invalid tool size %I for action \"%s\"", value, Action_toString(action));
-                    }
+                    minVal = TOOL_SIZE_VERY_FINE;
+                    maxVal = TOOL_SIZE_NONE - 1;
                     break;
                 case Action::SELECT_TOOL:
-                    if (value < TOOL_NONE || value >= TOOL_END_ENTRY) {
-                        luaL_error(L, "Invalid tool type %I for action \"%s\"", value, Action_toString(action));
-                    }
+                    minVal = TOOL_NONE;
+                    maxVal = TOOL_END_ENTRY - 1;
                     break;
                 case Action::TOOL_ERASER_TYPE:
-                    if (value < ERASER_TYPE_NONE || value > ERASER_TYPE_DELETE_STROKE) {
-                        luaL_error(L, "Invalid eraser type %I for action \"%s\"", value, Action_toString(action));
-                    }
+                    minVal = ERASER_TYPE_NONE;
+                    maxVal = ERASER_TYPE_DELETE_STROKE;
                     break;
                 case Action::TEXT_ALIGNMENT:
-                    if (value < TextAlignment::LEFT || value > TextAlignment::RIGHT) {
-                        luaL_error(L, "Invalid text alignment %I for action \"%s\"", value, Action_toString(action));
-                    }
+                    minVal = TextAlignment::LEFT;
+                    maxVal = TextAlignment::RIGHT;
                     break;
                 case Action::ARRANGE_SELECTION_ORDER:
-                    if (value < static_cast<lua_Integer>(EditSelection::OrderChange::BringToFront) ||
-                        value > static_cast<lua_Integer>(EditSelection::OrderChange::SendToBack)) {
-                        luaL_error(L, "Invalid order change %I for action \"%s\"", value, Action_toString(action));
-                    }
+                    minVal = static_cast<lua_Integer>(EditSelection::OrderChange::BringToFront);
+                    maxVal = static_cast<lua_Integer>(EditSelection::OrderChange::SendToBack);
                     break;
                 default:
                     break;
+            }
+            if (value < minVal || value > maxVal) {
+                luaL_error(L, "Invalid value %I for action \"%s\"", value, Action_toString(action));
             }
             return g_variant_new_uint64(static_cast<guint64>(value));
         }
@@ -712,13 +714,12 @@ static GVariant* lua_to_gvariant(lua_State* L, Action action, int idx, const GVa
             if (!lua_isnumber(L, idx)) {
                 luaL_error(L, "Expected double, provided: %s", luaTypeName);
             }
-            const double value = lua_tonumber(L, idx);
+            double value = lua_tonumber(L, idx);
             if (!std::isfinite(value)) {
                 luaL_error(L, "Expected finite number for action \"%s\"", Action_toString(action));
             }
-            if (action == Action::ZOOM && (value < DEFAULT_ZOOM_MIN || value > DEFAULT_ZOOM_MAX)) {
-                luaL_error(L, "Zoom value %f out of range [%f, %f]", value, static_cast<double>(DEFAULT_ZOOM_MIN),
-                           static_cast<double>(DEFAULT_ZOOM_MAX));
+            if (action == Action::ZOOM) {
+                value = std::clamp(value, static_cast<double>(DEFAULT_ZOOM_MIN), static_cast<double>(DEFAULT_ZOOM_MAX));
             }
             return g_variant_new_double(value);
         }
@@ -1040,7 +1041,8 @@ static int applib_setSidebarPageNo(lua_State* L) {
     }
     if (as_unsigned(page) > sidebar->getNumberOfTabs()) {
         lua_pushnil(L);
-        lua_pushfstring(L, "Invalid pageNo (%d >= %d) provided!", page, sidebar->getNumberOfTabs());
+        lua_pushfstring(L, "Invalid pageNo (%d >= %I) provided!", page,
+                        static_cast<lua_Integer>(sidebar->getNumberOfTabs()));
         return 2;
     }
 
@@ -1099,30 +1101,47 @@ static int applib_showFloatingToolbox(lua_State* L) {
  * If an invalid value is being passed as allowUndoRedoAction this function errors.
  * If there are no elements emits a warning and does not add an UndoAction.
  */
-static int handleUndoRedoActionHelper(lua_State* L, Control* control, const char* allowUndoRedoAction,
-                                      const std::vector<const Element*>& elements) {
+enum class LuaUndoRedoMode { Grouped, Individual, None };
+
+static LuaUndoRedoMode checkUndoRedoAction(lua_State* L, int tableIdx) {
+    lua_getfield(L, tableIdx, "allowUndoRedoAction");
+    const char* mode = luaL_optstring(L, -1, "grouped");
+    if (strcmp("grouped", mode) == 0) {
+        lua_pop(L, 1);
+        return LuaUndoRedoMode::Grouped;
+    }
+    if (strcmp("individual", mode) == 0) {
+        lua_pop(L, 1);
+        return LuaUndoRedoMode::Individual;
+    }
+    if (strcmp("none", mode) == 0) {
+        lua_pop(L, 1);
+        return LuaUndoRedoMode::None;
+    }
+    luaL_error(L, "Unrecognized undo/redo option: %s", mode);
+    return LuaUndoRedoMode::Grouped;  // unreachable
+}
+
+static void handleUndoRedoActionHelper(Control* control, LuaUndoRedoMode mode,
+                                       const std::vector<const Element*>& elements) {
     if (elements.empty()) {
         g_warning("No elements, therefore not adding an undo action");
-        return 0;
+        return;
     }
-    if (strcmp("grouped", allowUndoRedoAction) == 0) {
+    if (mode == LuaUndoRedoMode::Grouped) {
         PageRef const& page = control->getCurrentPage();
         Layer* layer = page->getSelectedLayer();
-        UndoRedoHandler* undo = control->getUndoRedoHandler();
-        undo->addUndoAction(std::make_unique<InsertsUndoAction>(page, layer, elements));
-    } else if (strcmp("individual", allowUndoRedoAction) == 0) {
+        control->getUndoRedoHandler()->addUndoAction(std::make_unique<InsertsUndoAction>(page, layer, elements));
+    } else if (mode == LuaUndoRedoMode::Individual) {
         PageRef const& page = control->getCurrentPage();
         Layer* layer = page->getSelectedLayer();
         UndoRedoHandler* undo = control->getUndoRedoHandler();
         for (const Element* element: elements) {
             undo->addUndoAction(std::make_unique<InsertUndoAction>(page, layer, element));
         }
-    } else if (strcmp("none", allowUndoRedoAction) == 0) {
-        g_warning("Not allowing undo/redo action.");
     } else {
-        return luaL_error(L, "Unrecognized undo/redo option: %s", allowUndoRedoAction);
+        g_warning("Not allowing undo/redo action.");
     }
-    return 0;
 }
 
 
@@ -1159,7 +1178,6 @@ static void addStrokeHelper(lua_State* L, std::unique_ptr<Stroke> stroke) {
     std::string lineStyle;
     ToolHandler* toolHandler;
     const char* tool;
-    std::string allowUndoRedoAction;
 
     // Get attributes.
     lua_getfield(L, -1, "tool");
@@ -1175,7 +1193,7 @@ static void addStrokeHelper(lua_State* L, std::unique_ptr<Stroke> stroke) {
     //   -2 = fill
     //   -1 = lineStyle
 
-    tool = luaL_optstring(L, -5, "");  // We're gonna need the tool type.
+    tool = lua_isstring(L, -5) ? lua_tostring(L, -5) : "";  // We're gonna need the tool type.
 
     toolHandler = ctrl->getToolHandler();
 
@@ -1302,89 +1320,71 @@ static void addStrokeHelper(lua_State* L, std::unique_ptr<Stroke> stroke) {
 static int applib_addSplines(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
     Control* ctrl = plugin->getControl();
-    std::vector<const Element*> strokes;
-    const char* allowUndoRedoAction;
 
     // Discard any extra arguments passed in
     lua_settop(L, 1);
     luaL_checktype(L, 1, LUA_TTABLE);
+    LuaUndoRedoMode undoMode = checkUndoRedoAction(L, 1);
 
     lua_getfield(L, 1, "splines");
     if (!lua_istable(L, -1)) {
         return luaL_error(L, "Missing spline table!");
     }
 
-    // stack now has following:
-    //  1 = table arg
-    // -1 = splines
-
+    // Validate all splines before allocating C++ objects or mutating the layer.
     size_t numSplines = lua_rawlen(L, -1);
     for (size_t a = 1; a <= numSplines; a++) {
-        std::vector<double> coordStream;
-        auto stroke = std::make_unique<Stroke>();
-        // Get coordinates
-        lua_pushinteger(L, as_signed(a));
-        lua_gettable(L, -2);                 // get current spline from splines table
-        lua_getfield(L, -1, "coordinates");  // get coordinates of the current spline
+        lua_rawgeti(L, -1, as_signed(a));
+        luaL_checktype(L, -1, LUA_TTABLE);
+        lua_getfield(L, -1, "coordinates");
         if (!lua_istable(L, -1)) {
             return luaL_error(L, "Missing coordinate table!");
         }
-        size_t numCoords = lua_rawlen(L, -1);
-        for (size_t b = 1; b <= numCoords; b++) {
-            lua_pushinteger(L, as_signed(b));
-            lua_gettable(L, -2);  // get current coordinate from coordinates
-            double point = lua_tonumber(L, -1);
-            coordStream.push_back(point);  // Each segment is going to have multiples of 8 points.
-            lua_pop(L, 1);                 // cleanup fetched coordinate
-        }
-        // pop value + copy of key, leaving original key
-        lua_pop(L, 1);  // cleanup coordinates table
-        // Handle those points
-        // Check if the list is divisible by 8.
-        if (coordStream.size() % 8 != 0) {
+        if (lua_rawlen(L, -1) % 8 != 0) {
             return luaL_error(L, "Point table incomplete!");
         }
+        lua_getfield(L, -2, "tool");
+        luaL_optstring(L, -1, "");
+        lua_pop(L, 3);
+    }
 
-        // Now take that gigantic list of splines and create SplineSegments out of them.
-        long unsigned int i = 0;
-        while (i < coordStream.size()) {
-            // start, ctrl1, ctrl2, end
-            Point start = Point(coordStream.at(i), coordStream.at(i + 1), Point::NO_PRESSURE);
-            Point ctrl1 = Point(coordStream.at(i + 2), coordStream.at(i + 3), Point::NO_PRESSURE);
-            Point ctrl2 = Point(coordStream.at(i + 4), coordStream.at(i + 5), Point::NO_PRESSURE);
-            Point end = Point(coordStream.at(i + 6), coordStream.at(i + 7), Point::NO_PRESSURE);
-            i += 8;
-            SplineSegment segment = SplineSegment(start, ctrl1, ctrl2, end);
-            std::list<Point> raster = segment.toPointSequence();
-            for (Point point: raster) {
+    std::vector<const Element*> strokes;
+    for (size_t a = 1; a <= numSplines; a++) {
+        std::vector<double> coordStream;
+        auto stroke = std::make_unique<Stroke>();
+        lua_rawgeti(L, -1, as_signed(a));
+        lua_getfield(L, -1, "coordinates");
+        size_t numCoords = lua_rawlen(L, -1);
+        coordStream.reserve(numCoords);
+        for (size_t b = 1; b <= numCoords; b++) {
+            lua_rawgeti(L, -1, as_signed(b));
+            coordStream.push_back(lua_tonumber(L, -1));
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);  // cleanup coordinates table
+
+        for (size_t i = 0; i < coordStream.size(); i += 8) {
+            Point start(coordStream[i], coordStream[i + 1], Point::NO_PRESSURE);
+            Point ctrl1(coordStream[i + 2], coordStream[i + 3], Point::NO_PRESSURE);
+            Point ctrl2(coordStream[i + 4], coordStream[i + 5], Point::NO_PRESSURE);
+            Point end(coordStream[i + 6], coordStream[i + 7], Point::NO_PRESSURE);
+            for (Point point: SplineSegment(start, ctrl1, ctrl2, end).toPointSequence()) {
                 stroke->addPoint(point);
             }
             // TODO: (willnilges) Is there a way we can get Pressure with Splines?
         }
 
         if (stroke->getPointCount() >= 2) {
-            // Finish building the Stroke and apply it to the layer.
             strokes.push_back(stroke.get());
             addStrokeHelper(L, std::move(stroke));
         } else {
             g_warning("Stroke shorter than two points. Discarding. (Has %zu)", stroke->getPointCount());
         }
-        // Onto the next stroke
         lua_pop(L, 1);  // cleanup current spline
     }
 
-    // Stack is now the same as it was on entry to this function
     lua_pop(L, 1);  // cleanup splines table
-
-    // stack now has following:
-    //  1 = table arg
-
-    // Check how the user wants to handle undoing
-    lua_getfield(L, 1, "allowUndoRedoAction");
-    allowUndoRedoAction = luaL_optstring(L, -1, "grouped");
-    lua_pop(L, 1);
-    handleUndoRedoActionHelper(L, ctrl, allowUndoRedoAction, strokes);
-
+    handleUndoRedoActionHelper(ctrl, undoMode, strokes);
     refsHelper(L, strokes);
     return 1;
 }
@@ -1452,126 +1452,155 @@ static int applib_addSplines(lua_State* L) {
 static int applib_addStrokes(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
     Control* ctrl = plugin->getControl();
-    std::vector<const Element*> strokes;
-    const char* allowUndoRedoAction;
 
     // Discard any extra arguments passed in
     lua_settop(L, 1);
     luaL_checktype(L, 1, LUA_TTABLE);
+    LuaUndoRedoMode undoMode = checkUndoRedoAction(L, 1);
 
     lua_getfield(L, 1, "strokes");
     if (!lua_istable(L, -1)) {
         return luaL_error(L, "Missing stroke table!");
     }
 
-    // stack now has following:
-    //  1 = table arg
-    // -1 = strokes
-
+    // Validate all strokes before allocating C++ objects or mutating the layer.
     size_t numStrokes = lua_rawlen(L, -1);
     for (size_t a = 1; a <= numStrokes; a++) {
-        std::vector<double> xStream;
-        std::vector<double> yStream;
-        std::vector<double> pressureStream;
-        auto stroke = std::make_unique<Stroke>();
-
-        // Fetch table of X values from the Lua stack
-        lua_pushinteger(L, as_signed(a));
-        lua_gettable(L, -2);  // get current stroke
-
-        lua_getfield(L, -1, "x");  // get x array of current stroke
+        lua_rawgeti(L, -1, as_signed(a));
+        luaL_checktype(L, -1, LUA_TTABLE);
+        lua_getfield(L, -1, "x");
         if (!lua_istable(L, -1)) {
             return luaL_error(L, "Missing X-Coordinate table!");
         }
         size_t xPoints = lua_rawlen(L, -1);
-        for (size_t b = 1; b <= xPoints; b++) {
-            lua_pushinteger(L, as_signed(b));
-            lua_gettable(L, -2);  // get current x-Coordinate
-            double value = lua_tonumber(L, -1);
-            xStream.push_back(value);
-            lua_pop(L, 1);  // cleanup x-Coordinate
-        }
-        lua_pop(L, 1);  // cleanup x array
-
-        // Fetch table of Y values form the Lua stack
-        lua_getfield(L, -1, "y");  // get y array of current stroke
+        lua_getfield(L, -2, "y");
         if (!lua_istable(L, -1)) {
             return luaL_error(L, "Missing Y-Coordinate table!");
         }
-        size_t yPoints = lua_rawlen(L, -1);
-        for (size_t b = 1; b <= yPoints; b++) {
-            lua_pushinteger(L, as_signed(b));
-            lua_gettable(L, -2);  // get current y-Coordinate
-            double value = lua_tonumber(L, -1);
-            yStream.push_back(value);
-            lua_pop(L, 1);  // cleanup y-Coordinate
-        }
-        lua_pop(L, 1);  // cleanup y array
-
-        // Fetch table of pressure values from the Lua stack
-        lua_getfield(L, -1, "pressure");
-        if (lua_istable(L, -1)) {
-            size_t pressurePoints = lua_rawlen(L, -1);
-            for (size_t b = 1; b <= pressurePoints; b++) {
-                lua_pushinteger(L, as_signed(b));
-                lua_gettable(L, -2);  // get current pressure
-                double value = lua_tonumber(L, -1);
-                pressureStream.push_back(value);
-                lua_pop(L, 1);  // cleanup pressure
-            }
-        }
-
-        lua_pop(L, 1);  // cleanup pressure array
-
-        // Handle those points
-        // Make sure all vectors are the same length.
-        if (xStream.size() != yStream.size()) {
+        if (lua_rawlen(L, -1) != xPoints) {
             return luaL_error(L, "X and Y vectors are not equal length!");
         }
-        if (xStream.size() != pressureStream.size() && pressureStream.size() > 0) {
-            return luaL_error(L, "Pressure vector is not equal length!");
+        lua_getfield(L, -3, "pressure");
+        if (lua_istable(L, -1)) {
+            size_t pressurePoints = lua_rawlen(L, -1);
+            if (pressurePoints > 0 && pressurePoints != xPoints) {
+                return luaL_error(L, "Pressure vector is not equal length!");
+            }
         }
+        lua_getfield(L, -4, "tool");
+        luaL_optstring(L, -1, "");
+        lua_pop(L, 5);
+    }
 
-        // Check and make sure there's enough points (need at least 2)
-        if (xStream.size() < 2) {
-            g_warning("Stroke shorter than two points. Discarding. (Has %zu/2)", xStream.size());
-            lua_pop(L, 1);  // cleanup stroke table
+    std::vector<const Element*> strokes;
+    for (size_t a = 1; a <= numStrokes; a++) {
+        lua_rawgeti(L, -1, as_signed(a));
+        lua_getfield(L, -1, "x");
+        size_t xPoints = lua_rawlen(L, -1);
+        if (xPoints < 2) {
+            g_warning("Stroke shorter than two points. Discarding. (Has %zu/2)", xPoints);
+            lua_pop(L, 2);
             continue;
         }
-        // Add points to the stroke. Include pressure, if it exists.
-        if (pressureStream.size() > 0) {
-            for (long unsigned int i = 0; i < xStream.size(); i++) {
-                Point myPoint = Point(xStream.at(i), yStream.at(i), pressureStream.at(i));
-                stroke->addPoint(myPoint);
-            }
-        } else {
-            for (long unsigned int i = 0; i < xStream.size(); i++) {
-                Point myPoint = Point(xStream.at(i), yStream.at(i), Point::NO_PRESSURE);
-                stroke->addPoint(myPoint);
-            }
-        }
+        lua_getfield(L, -2, "y");
+        lua_getfield(L, -3, "pressure");
+        bool hasPressure = lua_istable(L, -1) && lua_rawlen(L, -1) > 0;
 
-        // Finish building the Stroke and apply it to the layer.
+        auto stroke = std::make_unique<Stroke>();
+        for (size_t b = 1; b <= xPoints; b++) {
+            lua_rawgeti(L, -3, as_signed(b));
+            double x = lua_tonumber(L, -1);
+            lua_rawgeti(L, -3, as_signed(b));
+            double y = lua_tonumber(L, -1);
+            double pressure = Point::NO_PRESSURE;
+            if (hasPressure) {
+                lua_rawgeti(L, -3, as_signed(b));
+                pressure = lua_tonumber(L, -1);
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 2);
+            stroke->addPoint(Point(x, y, pressure));
+        }
+        lua_pop(L, 3);  // cleanup x, y, pressure tables
+
         strokes.push_back(stroke.get());
         addStrokeHelper(L, std::move(stroke));
-        // Onto the next stroke
         lua_pop(L, 1);  // cleanup stroke table
     }
 
-    // Stack is now the same as it was on entry to this function
     lua_pop(L, 1);  // cleanup strokes table
-
-    // stack now has following:
-    //  1 = table arg
-
-    // Check how the user wants to handle undoing
-    lua_getfield(L, 1, "allowUndoRedoAction");
-    allowUndoRedoAction = luaL_optstring(L, -1, "grouped");
-    lua_pop(L, 1);
-    handleUndoRedoActionHelper(L, ctrl, allowUndoRedoAction, strokes);
-
+    handleUndoRedoActionHelper(ctrl, undoMode, strokes);
     refsHelper(L, strokes);
     return 1;
+}
+
+static void validateTextLikeEntry(lua_State* L, int idx, bool isLink) {
+    luaL_checktype(L, idx, LUA_TTABLE);
+
+    lua_getfield(L, idx, "text");
+    if (!lua_isstring(L, -1)) {
+        luaL_error(L, "Missing text!/'text' must be a string");
+    }
+    lua_pop(L, 1);
+
+    if (isLink) {
+        lua_getfield(L, idx, "url");
+        if (!lua_isstring(L, -1)) {
+            luaL_error(L, "Missing url!/'url' must be a string");
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, idx, "alignment");
+        const lua_Integer alignment = luaL_optinteger(L, -1, TextAlignment::LEFT);
+        if (alignment < TextAlignment::LEFT || alignment > TextAlignment::RIGHT) {
+            luaL_error(L, "Invalid alignment value: %I", alignment);
+        }
+        lua_pop(L, 1);
+    }
+
+    lua_getfield(L, idx, "font");
+    if (lua_istable(L, -1)) {
+        lua_getfield(L, -1, "name");
+        luaL_optstring(L, -1, "");
+        lua_getfield(L, -2, "size");
+        luaL_optnumber(L, -1, 0);
+        lua_pop(L, 3);
+    } else if (lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+    } else {
+        luaL_error(L, "'font' value must be a table!");
+    }
+
+    lua_getfield(L, idx, "color");
+    if (lua_isinteger(L, -1)) {
+        uint32_t color = static_cast<uint32_t>(as_unsigned(lua_tointeger(L, -1)));
+        if (color > 0xffffff) {
+            char msg[64];
+            std::snprintf(msg, sizeof(msg), "Color 0x%x is no valid RGB color.", color);
+            luaL_error(L, "%s", msg);  // luaL_error does not support %x for hex numbers
+        }
+    } else if (!lua_isnil(L, -1)) {
+        luaL_error(L, "'color' must be an integer/hex-code or unset");
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, idx, "x");
+    if (!lua_isnumber(L, -1)) {
+        luaL_error(L, "Missing X-Coordinate!/must be a number");
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, idx, "y");
+    if (!lua_isnumber(L, -1)) {
+        luaL_error(L, "Missing Y-Coordinate!/must be a number");
+    }
+    lua_pop(L, 1);
+
+    if (!isLink) {
+        lua_getfield(L, idx, "wrap");
+        luaL_optnumber(L, -1, Text::NO_WRAP);
+        lua_pop(L, 1);
+    }
 }
 
 /**
@@ -1617,130 +1646,73 @@ static int applib_addStrokes(lua_State* L) {
 static int applib_addTexts(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
     Control* control = plugin->getControl();
-    PageRef const& page = control->getCurrentPage();
-    Layer* layer = page->getSelectedLayer();
     Settings* settings = control->getSettings();
-
-    std::vector<const Element*> texts;
 
     // Discard any extra arguments passed in
     lua_settop(L, 1);
     luaL_checktype(L, 1, LUA_TTABLE);
+    LuaUndoRedoMode undoMode = checkUndoRedoAction(L, 1);
 
     lua_getfield(L, 1, "texts");
     if (!lua_istable(L, -1)) {
         return luaL_error(L, "Missing text table!");
     }
 
-    // stack now has following:
-    //  1 = table arg
-    // -1 = texts array
-
-    // get default color
-    ToolHandler* toolHandler = control->getToolHandler();
-    Tool& tool = toolHandler->getTool(TOOL_TEXT);
-    Color default_color = tool.getColor();
-    // default font
-    XojFont& default_font = settings->getFont();
-
+    // Validate all entries before allocating C++ objects or mutating the layer.
     size_t numTexts = lua_rawlen(L, -1);
     for (size_t a = 1; a <= numTexts; a++) {
-        // Fetch table of X values from the Lua stack
-        lua_pushinteger(L, as_signed(a));
-        lua_gettable(L, -2);  // get current text
-        luaL_checktype(L, -1, LUA_TTABLE);
+        lua_rawgeti(L, -1, as_signed(a));
+        validateTextLikeEntry(L, lua_gettop(L), false);
+        lua_pop(L, 1);
+    }
 
+    PageRef const& page = control->getCurrentPage();
+    Layer* layer = page->getSelectedLayer();
+    Color default_color = control->getToolHandler()->getTool(TOOL_TEXT).getColor();
+    XojFont& default_font = settings->getFont();
+    std::vector<const Element*> texts;
+
+    for (size_t a = 1; a <= numTexts; a++) {
+        lua_rawgeti(L, -1, as_signed(a));
         lua_getfield(L, -1, "text");
-
-        // handle font table
-        lua_getfield(L, -2, "font");  // {name="", size=0}
+        lua_getfield(L, -2, "font");
         if (lua_istable(L, -1)) {
             lua_getfield(L, -1, "name");
             lua_getfield(L, -2, "size");
-        } else if (lua_isnil(L, -1)) {
-            // push two dummy values if font is unset/no table
-            lua_pushnil(L);
-            lua_pushnil(L);
         } else {
-            return luaL_error(L, "'font' value must be a table!");
+            lua_pushnil(L);
+            lua_pushnil(L);
         }
-
         lua_getfield(L, -5, "color");
         lua_getfield(L, -6, "x");
         lua_getfield(L, -7, "y");
         lua_getfield(L, -8, "wrap");
 
-        // stack now has following:
-        //    1 = global params table
-        //   -10 = texts array
-        //   -9 = current text-params table
-        //   -8 = text
-        //   -7 = font-table
-        //   -6 = fontname
-        //   -5 = fontsize
-        //   -4 = color
-        //   -3 = x
-        //   -2 = y
-        //   -1 = wrap
-
-        if (!lua_isstring(L, -8)) {
-            return luaL_error(L, "Missing text!/'text' must be a string");
-        }
-
-        Color textColor = default_color;
-        if (lua_isinteger(L, -4)) {  // Check if the color was provided
-            uint32_t color = static_cast<uint32_t>(as_unsigned(lua_tointeger(L, -4)));
-            if (color > 0xffffff) {
-                char msg[64];
-                std::snprintf(msg, sizeof(msg), "Color 0x%x is no valid RGB color.", color);
-                return luaL_error(L, "%s", msg);  // luaL_error does not support %x for hex numbers
-            }
-            textColor = Color(color | 0xff000000U);
-        } else if (!lua_isnil(L, -4)) {
-            return luaL_error(L, "'color' must be an integer/hex-code or unset");
-        }
-
-        if (!lua_isnumber(L, -3)) {  // Check if x was provided
-            return luaL_error(L, "Missing X-Coordinate!/must be a number");
-        }
-        if (!lua_isnumber(L, -2)) {  // Check if y was provided
-            return luaL_error(L, "Missing Y-Coordinate!/must be a number");
-        }
-
-        const char* fontName = luaL_optstring(L, -6, default_font.getName().c_str());
-        const double fontSize = luaL_optnumber(L, -5, default_font.getSize());
+        Color textColor = lua_isinteger(L, -4) ?
+                                  Color(static_cast<uint32_t>(as_unsigned(lua_tointeger(L, -4))) | 0xff000000U) :
+                                  default_color;
+        const char* fontName = lua_isstring(L, -6) ? lua_tostring(L, -6) : default_font.getName().c_str();
+        const double fontSize = lua_isnumber(L, -5) ? lua_tonumber(L, -5) : default_font.getSize();
         const double x = lua_tonumber(L, -3);
         const double y = lua_tonumber(L, -2);
-        const double wrap = luaL_optnumber(L, -1, Text::NO_WRAP);
+        const double wrap = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : Text::NO_WRAP;
         std::string textContent = lua_tostring(L, -8);
 
         XojFont font{};
         font.setName(fontName);
         font.setSize(fontSize);
 
-        lua_pop(L, 9);  // remove values read out from the text table + text-table itself
+        lua_pop(L, 9);
 
         auto text = xoj::control::createTextElement(std::move(textContent), font, textColor, x, y, wrap);
-
-        // Finish building the Text and apply it to the layer.
         texts.push_back(text.get());
         {
             std::lock_guard lock(*control->getDocument());
             layer->addElement(std::move(text));
         }
-        // Onto the next text
     }
 
-    // stack now has following:
-    //  1 = table arg
-    // -1 = texts array
-
-
-    lua_getfield(L, 1, "allowUndoRedoAction");
-    const char* allowUndoRedoAction = luaL_optstring(L, -1, "grouped");
-    lua_pop(L, 1);
-    handleUndoRedoActionHelper(L, control, allowUndoRedoAction, texts);
-
+    handleUndoRedoActionHelper(control, undoMode, texts);
     refsHelper(L, texts);
     return 1;
 }
@@ -1808,11 +1780,8 @@ static int applib_getTexts(lua_State* L) {
 
     auto lock = std::shared_lock(*control->getDocument());
     auto [err, elements] = getElementsFromHelper(control, type, ELEMENT_TEXT);
-    if (err.has_value()) {
-        lock.unlock();
-        pushLuaErrorMessage(L, err.value());
-        err.reset();
-        return lua_error(L);
+    if (err) {
+        return luaLErrorAfterUnlock(L, lock, err);
     }
 
     lua_newtable(L);  // create table of the elements
@@ -1932,114 +1901,54 @@ static int applib_getTexts(lua_State* L) {
 static int applib_addLinks(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
     Control* control = plugin->getControl();
-    PageRef const& page = control->getCurrentPage();
     Settings* settings = control->getSettings();
-
-    std::vector<const Element*> links;
 
     // Discard any extra arguments passed in
     lua_settop(L, 1);
     luaL_checktype(L, 1, LUA_TTABLE);
+    LuaUndoRedoMode undoMode = checkUndoRedoAction(L, 1);
 
     lua_getfield(L, 1, "links");
     if (!lua_istable(L, -1)) {
         return luaL_error(L, "Missing link table!");
     }
 
-    // stack now has following:
-    //  1 = table arg
-    // -1 = links array
-
-    // get default color
-    ToolHandler* toolHandler = control->getToolHandler();
-    Tool& tool = toolHandler->getTool(TOOL_LINK);
-    Color default_color = tool.getColor();
-    // default font
-    XojFont& default_font = settings->getFont();
-
+    // Validate all entries before allocating C++ objects or mutating the layer.
     size_t numLinks = lua_rawlen(L, -1);
     for (size_t a = 1; a <= numLinks; a++) {
-        // Fetch table of X values from the Lua stack
-        lua_pushinteger(L, as_signed(a));
-        lua_gettable(L, -2);  // get current link
-        luaL_checktype(L, -1, LUA_TTABLE);
+        lua_rawgeti(L, -1, as_signed(a));
+        validateTextLikeEntry(L, lua_gettop(L), true);
+        lua_pop(L, 1);
+    }
 
+    PageRef const& page = control->getCurrentPage();
+    Color default_color = control->getToolHandler()->getTool(TOOL_LINK).getColor();
+    XojFont& default_font = settings->getFont();
+    std::vector<const Element*> links;
+
+    for (size_t a = 1; a <= numLinks; a++) {
+        lua_rawgeti(L, -1, as_signed(a));
         lua_getfield(L, -1, "text");
         lua_getfield(L, -2, "url");
         lua_getfield(L, -3, "alignment");
-
-        // handle font table
-        lua_getfield(L, -4, "font");  // {name="", size=0}
+        lua_getfield(L, -4, "font");
         if (lua_istable(L, -1)) {
             lua_getfield(L, -1, "name");
             lua_getfield(L, -2, "size");
-        } else if (lua_isnil(L, -1)) {
-            // push two dummy values if font is unset/no table
-            lua_pushnil(L);
-            lua_pushnil(L);
         } else {
-            return luaL_error(L, "'font' value must be a table!");
+            lua_pushnil(L);
+            lua_pushnil(L);
         }
-
         lua_getfield(L, -7, "color");
         lua_getfield(L, -8, "x");
         lua_getfield(L, -9, "y");
 
-        // stack now has following:
-        //    1 = global params table
-        //   -11 = links array
-        //   -10 = current link-params table
-        //   -9 = text
-        //   -8 = url
-        //   -7 = alignment
-        //   -6 = font-table
-        //   -5 = fontname
-        //   -4 = fontsize
-        //   -3 = color
-        //   -2 = x
-        //   -1 = y
-
-        if (!lua_isstring(L, -9)) {
-            return luaL_error(L, "Missing text!/'text' must be a string");
-        }
-
-        if (!lua_isstring(L, -8)) {
-            return luaL_error(L, "Missing url!/'url' must be a string");
-        }
-
-        lua_Integer alignment = TextAlignment::LEFT;
-        if (!lua_isnil(L, -7)) {
-            if (!lua_isinteger(L, -7)) {
-                return luaL_error(L, "'alignment' must be an integer or unset");
-            }
-            alignment = lua_tointeger(L, -7);
-            if (alignment < TextAlignment::LEFT || alignment > TextAlignment::RIGHT) {
-                return luaL_error(L, "Invalid alignment value: %I", alignment);
-            }
-        }
-
-        Color linkColor = default_color;
-        if (lua_isinteger(L, -3)) {  // Check if the color was provided
-            uint32_t color = static_cast<uint32_t>(as_unsigned(lua_tointeger(L, -3)));
-            if (color > 0xffffff) {
-                char msg[64];
-                std::snprintf(msg, sizeof(msg), "Color 0x%x is no valid RGB color.", color);
-                return luaL_error(L, "%s", msg);  // luaL_error does not support %x for hex numbers
-            }
-            linkColor = Color(color | 0xff000000U);
-        } else if (!lua_isnil(L, -3)) {
-            return luaL_error(L, "'color' must be an integer/hex-code or unset");
-        }
-
-        if (!lua_isnumber(L, -2)) {  // Check if x was provided
-            return luaL_error(L, "Missing X-Coordinate!/must be a number");
-        }
-        if (!lua_isnumber(L, -1)) {  // Check if y was provided
-            return luaL_error(L, "Missing Y-Coordinate!/must be a number");
-        }
-
-        const char* fontName = luaL_optstring(L, -5, default_font.getName().c_str());
-        const double fontSize = luaL_optnumber(L, -4, default_font.getSize());
+        const lua_Integer alignment = lua_isnil(L, -7) ? TextAlignment::LEFT : lua_tointeger(L, -7);
+        Color linkColor = lua_isinteger(L, -3) ?
+                                  Color(static_cast<uint32_t>(as_unsigned(lua_tointeger(L, -3))) | 0xff000000U) :
+                                  default_color;
+        const char* fontName = lua_isstring(L, -5) ? lua_tostring(L, -5) : default_font.getName().c_str();
+        const double fontSize = lua_isnumber(L, -4) ? lua_tonumber(L, -4) : default_font.getSize();
         const double x = lua_tonumber(L, -2);
         const double y = lua_tonumber(L, -1);
 
@@ -2054,28 +1963,17 @@ static int applib_addLinks(lua_State* L) {
         link->setColor(linkColor);
         link->setTransformation(xoj::util::Matrix::TRANSLATION(x, y));
 
-        lua_pop(L, 10);  // remove values read out from the link table + link-table itself
+        lua_pop(L, 10);
 
-        // Finish building the Link and apply it to the layer.
         links.push_back(link.get());
         {
             std::lock_guard lock(*control->getDocument());
             Layer* layer = page->getSelectedLayer();
             layer->addElement(std::move(link));
         }
-        // Onto the next link
     }
 
-    // stack now has following:
-    //  1 = table arg
-    // -1 = links array
-
-
-    lua_getfield(L, 1, "allowUndoRedoAction");
-    const char* allowUndoRedoAction = luaL_optstring(L, -1, "grouped");
-    lua_pop(L, 1);
-    handleUndoRedoActionHelper(L, control, allowUndoRedoAction, links);
-
+    handleUndoRedoActionHelper(control, undoMode, links);
     refsHelper(L, links);
     return 1;
 }
@@ -2146,11 +2044,8 @@ static int applib_getLinks(lua_State* L) {
 
     auto lock = std::shared_lock(*control->getDocument());
     auto [err, elements] = getElementsFromHelper(control, type, ELEMENT_LINK);
-    if (err.has_value()) {
-        lock.unlock();
-        pushLuaErrorMessage(L, err.value());
-        err.reset();
-        return lua_error(L);
+    if (err) {
+        return luaLErrorAfterUnlock(L, lock, err);
     }
 
     lua_newtable(L);  // create table of the elements
@@ -2293,11 +2188,8 @@ static int applib_getStrokes(lua_State* L) {
 
     auto lock = std::shared_lock(*control->getDocument());
     auto [err, elements] = getElementsFromHelper(control, type, ELEMENT_STROKE);
-    if (err.has_value()) {
-        lock.unlock();
-        pushLuaErrorMessage(L, err.value());
-        err.reset();
-        return lua_error(L);
+    if (err) {
+        return luaLErrorAfterUnlock(L, lock, err);
     }
 
     lua_newtable(L);  // create table of the elements
@@ -2591,34 +2483,32 @@ static int applib_changeBackgroundPdfPageNr(lua_State* L) {
 
     Control* control = plugin->getControl();
     Document* doc = control->getDocument();
-    PageRef const& page = control->getCurrentPage();
-
-    if (!page) {
-        return luaL_error(L, "No page!");
-    }
 
     size_t selected = nr - 1;
-    if (relative) {
-        bool isPdf = page->getBackgroundType().isPdfPage();
-        if (isPdf) {
+    {
+        PageRef page = control->getCurrentPage();
+        if (!page) {
+            return luaL_error(L, "No page!");
+        }
+        if (relative) {
+            if (!page->getBackgroundType().isPdfPage()) {
+                page.reset();
+                return luaL_error(L, "Current page has no pdf background, cannot use relative mode!");
+            }
             selected = page->getPdfPageNr() + nr;
-        } else {
-            return luaL_error(L, "Current page has no pdf background, cannot use relative mode!");
+        }
+        if (selected < doc->getPdfPageCount()) {
+            std::lock_guard lock(*doc);
+
+            // no need to set a type, if we set the page number the type is also set
+            page->setBackgroundPdfPageNr(selected);
+
+            XojPdfPageSPtr p = doc->getPdfPage(selected);
+            page->setSize(p->getWidth(), p->getHeight());
+            return 0;
         }
     }
-    if (selected < doc->getPdfPageCount()) {
-        std::lock_guard lock(*doc);
-
-        // no need to set a type, if we set the page number the type is also set
-        page->setBackgroundPdfPageNr(selected);
-
-        XojPdfPageSPtr p = doc->getPdfPage(selected);
-        page->setSize(p->getWidth(), p->getHeight());
-    } else {
-        return luaL_error(L, "Pdf page number %I does not exist!", static_cast<lua_Integer>(selected + 1));
-    }
-
-    return 0;
+    return luaL_error(L, "Pdf page number %I does not exist!", static_cast<lua_Integer>(selected + 1));
 }
 
 /*
@@ -3317,22 +3207,20 @@ static int applib_setPageSize(lua_State* L) {
 static int applib_setCurrentLayer(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
     Control* control = plugin->getControl();
-    PageRef const& page = control->getCurrentPage();
-
-    if (!page) {
-        return luaL_error(L, "No page!");
-    }
-
-    size_t layerCount = page->getLayerCount();
     size_t layerId = as_unsigned(luaL_checkinteger(L, 1));
+    bool update = lua_isboolean(L, 2) && lua_toboolean(L, 2);
+
+    size_t layerCount = 0;
+    {
+        PageRef page = control->getCurrentPage();
+        if (!page) {
+            return luaL_error(L, "No page!");
+        }
+        layerCount = page->getLayerCount();
+    }
 
     if (layerId > layerCount) {
         return luaL_error(L, "No layer with layer ID %I", static_cast<lua_Integer>(layerId));
-    }
-
-    bool update = false;
-    if (lua_isboolean(L, 2)) {
-        update = lua_toboolean(L, 2);
     }
 
     control->getLayerController()->switchToLay(layerId, update);
@@ -3622,41 +3510,6 @@ static int applib_openFile(lua_State* L) {
     return 1;
 }
 
-/*
- * Validate raw image bytes with GdkPixbufLoader before constructing an Image so invalid or empty
- * buffers are rejected cleanly without asserting in Image::setImage or leaving format == nullptr.
- */
-static std::optional<std::string> validateImageData(const char* data, size_t dataLen) {
-    if (dataLen == 0) {
-        return "image data is empty";
-    }
-    xoj::util::GObjectSPtr<GdkPixbufLoader> loader(gdk_pixbuf_loader_new(), xoj::util::adopt);
-    GError* err = nullptr;
-    if (!gdk_pixbuf_loader_write(loader.get(), reinterpret_cast<const guchar*>(data), dataLen, &err)) {
-        std::string msg = err ? err->message : "invalid image data";
-        if (err) {
-            g_error_free(err);
-        }
-        gdk_pixbuf_loader_close(loader.get(), nullptr);
-        return msg;
-    }
-    if (!gdk_pixbuf_loader_close(loader.get(), &err)) {
-        std::string msg = err ? err->message : "invalid image data";
-        if (err) {
-            g_error_free(err);
-        }
-        return msg;
-    }
-    GdkPixbuf* pixbuf = gdk_pixbuf_loader_get_pixbuf(loader.get());
-    if (!gdk_pixbuf_loader_get_format(loader.get()) || !pixbuf) {
-        return "unrecognized image format";
-    }
-    if (gdk_pixbuf_get_width(pixbuf) <= 0 || gdk_pixbuf_get_height(pixbuf) <= 0) {
-        return "invalid image dimensions";
-    }
-    return std::nullopt;
-}
-
 /**
  * Adds images from the provided paths or the provided image data on the current page on the current layer.
  *
@@ -3710,6 +3563,7 @@ static int applib_addImages(lua_State* L) {
     lua_settop(L, 1);
 
     luaL_checktype(L, 1, LUA_TTABLE);
+    LuaUndoRedoMode undoMode = checkUndoRedoAction(L, 1);
     lua_newtable(L);  // table for return values
 
     lua_getfield(L, 1, "images");
@@ -3813,9 +3667,9 @@ static int applib_addImages(lua_State* L) {
                 continue;
             }
         } else {  // data was provided instead
-            if (auto err = validateImageData(data, dataLen); err.has_value()) {
-                lua_pushfstring(L, "Error: creating the image from data failed: %s", err->c_str());  // soft error
-                lua_settable(L, -4);                                                                 // insert
+            if (dataLen == 0) {
+                lua_pushliteral(L, "Error: creating the image from data failed: image data is empty");  // soft error
+                lua_settable(L, -4);                                                                    // insert
                 continue;
             }
             img = std::make_unique<Image>();
@@ -3887,11 +3741,8 @@ static int applib_addImages(lua_State* L) {
         lua_pushlightuserdata(L, static_cast<void*>(imgPtr));  // value
         lua_settable(L, -4);                                   // insert
     }
-    // Check how the user wants to handle undoing
-    lua_getfield(L, 1, "allowUndoRedoAction");
-    const char* allowUndoRedoAction = luaL_optstring(L, -1, "grouped");
-    lua_pop(L, 2);
-    handleUndoRedoActionHelper(L, control, allowUndoRedoAction, images);
+    lua_pop(L, 1);  // pop images table, leaving return table on top
+    handleUndoRedoActionHelper(control, undoMode, images);
 
     return 1;
 }
@@ -3943,11 +3794,8 @@ static int applib_getImages(lua_State* L) {
 
     auto lock = std::shared_lock(*control->getDocument());
     auto [err, elements] = getElementsFromHelper(control, type, ELEMENT_IMAGE);
-    if (err.has_value()) {
-        lock.unlock();
-        pushLuaErrorMessage(L, err.value());
-        err.reset();
-        return lua_error(L);
+    if (err) {
+        return luaLErrorAfterUnlock(L, lock, err);
     }
 
     lua_newtable(L);  // create table of all images
