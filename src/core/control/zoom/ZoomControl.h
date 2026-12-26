@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <atomic>  // for atomic
 #include <cstddef>  // for size_t
 #include <vector>   // for vector
 
@@ -203,8 +204,9 @@ private:
     /**
      * current Zoom value
      * depends dpi (REAL_PERCENTAGE_VALUE * zoom100Value)
+     * Only changed by the UI thread, but the render jobs read it from theirs
      */
-    double zoom = 1.0;
+    std::atomic<double> zoom = 1.0;
     bool zoomFitMode = false;
     bool zoomPresentationMode = false;
 

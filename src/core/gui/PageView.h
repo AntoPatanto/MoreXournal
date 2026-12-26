@@ -23,6 +23,7 @@
 
 #include "gui/inputdevices/DeviceId.h"
 #include "gui/inputdevices/InputEvents.h"
+#include "model/Element.h"            // for ElementPtr
 #include "model/PageListener.h"       // for PageListener
 #include "model/PageRef.h"            // for PageRef
 #include "util/Rectangle.h"           // for Rectangle
@@ -150,6 +151,14 @@ public:
     bool hasPendingRender() const;
 
     TextEditor* getTextEditor();
+
+    /// Something the user has not finished yet
+    struct PendingInput {
+        ElementPtr element;                 ///< As it would be added to the layer now. nullptr if there is nothing.
+        const Element* original = nullptr;  ///< The element of the layer that it replaces, if any
+    };
+    /// Copies the text that is being typed or the spline that is being drawn
+    PendingInput clonePendingInput() const;
 
     /**
      * Returns a reference to the XojPage belonging to

@@ -37,6 +37,7 @@
 #include "gui/MainWindow.h"
 #include "gui/PageView.h"
 #include "gui/XournalView.h"
+#include "gui/inputdevices/PositionInputData.h"
 #include "gui/sidebar/previews/layer/SidebarPreviewLayerEntry.h"
 #include "gui/sidebar/previews/layer/SidebarPreviewLayers.h"
 #include "model/Document.h"
@@ -443,4 +444,39 @@ JOBS_TEST(deleteAnOverlayViewWhichOwnsTheRange) {
     auto* ptr = view.get();
     app.view(0)->addOverlayView(std::move(view));
     ptr->remove();  // Reads freed memory if the range is not copied: seen by the address sanitizer
+}
+
+JOBS_TEST(closingTheWindowFreesThePageWidget) {
+    const auto pdf = makePdf("closing.pdf", 3, 2000);
+    for (bool whileRendering: {false, true}) {
+        std::thread::id freedBy;
+        {
+            App app(gtkApp);
+            app.openPdf(pdf);
+            if (whileRendering) {
+                app.startRendering(0);  // The job leaves a callback behind, which refers to the widget
+            } else {
+                ASSERT_TRUE(pumpUntil([&] { return app.view(0)->hasBuffer(); }, 20000));
+            }
+            // Not a weak pointer: those are cleared when the widget is destroyed, before it is freed
+            g_object_set_data_full(G_OBJECT(app.view()->getWidget()), "freed-by", &freedBy, [](gpointer id) {
+                *static_cast<std::thread::id*>(id) = std::this_thread::get_id();
+            });
+        }
+        pump(100);
+        EXPECT_EQ(freedBy, std::this_thread::get_id()) << "while rendering: " << whileRendering;
+    }
+}
+
+JOBS_TEST(closingTheWindowWithAnOpenText) {
+    App app(gtkApp);
+    ASSERT_TRUE(pumpUntil([&] { return app.view(0)->hasBuffer(); }, 20000));
+    app.control->selectTool(TOOL_TEXT);
+    PositionInputData pos{};
+    pos.x = pos.y = 100;
+    pos.pressure = -1;
+    app.view(0)->onButtonPressEvent(pos);
+    pump(100);
+    ASSERT_NE(app.view()->getTextEditor(), nullptr);
+    // The pages, and so the text editor, go after the widget: a use of freed memory is seen by the address sanitizer
 }

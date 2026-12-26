@@ -175,3 +175,21 @@ TEST(UndoRedoHandler, recoveredDocumentIsUnsavedUntilItIsSaved) {
     handler.clearContents();
     EXPECT_FALSE(handler.isChanged());
 }
+
+TEST(UndoRedoHandler, mergedActionsAreOneStep) {
+    UndoRedoHandler handler(nullptr);
+    add(handler);
+    handler.mergeLastTwoActions();  // nothing to merge with
+    EXPECT_TRUE(handler.canUndo());
+    handler.documentSaved(handler.currentState());
+
+    add(handler);
+    handler.mergeLastTwoActions();
+    EXPECT_FALSE(handler.canRedo());
+    EXPECT_TRUE(handler.isChanged());
+    EXPECT_EQ(undoAll(handler), 1U);
+    EXPECT_TRUE(handler.isChanged()) << "the state that was saved can't be reached any more";
+    handler.redo();
+    EXPECT_FALSE(handler.canRedo());
+    EXPECT_TRUE(handler.isChanged());
+}

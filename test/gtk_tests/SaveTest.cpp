@@ -6,8 +6,11 @@
  * @license GNU GPLv2 or later
  */
 
+#include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <memory>
@@ -30,9 +33,12 @@
 #ifndef _WIN32
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
+#include "control/AutosaveFiles.h"
 #include "control/Control.h"
 #include "control/CrashHandler.h"
 #include "control/RecentManager.h"
@@ -52,9 +58,12 @@
 #include "gui/XournalView.h"
 #include "gui/inputdevices/InputEvents.h"
 #include "gui/inputdevices/PositionInputData.h"
+#include "model/BackgroundImage.h"
 #include "model/Document.h"
 #include "model/Layer.h"
+#include "model/PageType.h"
 #include "model/Stroke.h"
+#include "model/Text.h"
 #include "model/XojPage.h"
 #include "pdf/base/XojPdfExport.h"
 #include "pdf/base/XojPdfExportFactory.h"
@@ -227,6 +236,16 @@ struct App {
         fs::remove(pdf);
     }
 
+    /// Sends a key to the text editor
+    void type(guint key) {
+        ASSERT_NE(window->getXournal()->getTextEditor(), nullptr);
+        GdkEvent* event = gdk_event_new(GDK_KEY_PRESS);
+        event->key.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(window->getXournal()->getWidget())));
+        event->key.keyval = key;
+        view()->onKeyPressEvent(KeyEvent{key, GdkModifierType{}, event});
+        gdk_event_free(event);
+    }
+
     /// @return nullptr if there is none
     static GtkDialog* findDialog() {
         GList* windows = gtk_window_list_toplevels();
@@ -256,6 +275,24 @@ struct App {
         pump(20);
     }
 };
+
+/// The autosave files of a note called "a.xopp" in this folder
+std::vector<fs::path> autosavesIn(const fs::path& dir) {
+    std::vector<fs::path> res;
+    for (const auto& entry: fs::directory_iterator(dir)) {
+        const auto name = entry.path().filename().string();
+        if (name.starts_with(".a.autosave") && name.ends_with(".xopp")) {
+            res.push_back(entry.path());
+        }
+    }
+    return res;
+}
+/// The one autosave file in this folder
+fs::path autosaveIn(const fs::path& dir) {
+    const auto files = autosavesIn(dir);
+    EXPECT_EQ(files.size(), 1U);
+    return files.empty() ? fs::path{} : files.front();
+}
 
 /// The x coordinates of the strokes on the first page of the file
 std::vector<double> strokesIn(const fs::path& path) {
@@ -373,12 +410,7 @@ SAVE_TEST(savingAgainIncludesWhatIsNotFinishedYet) {
     saveTwice([&] {
         app.view()->onButtonPressEvent(app.position(200, 200));
         app.view()->onButtonReleaseEvent(app.position(200, 200));
-        ASSERT_NE(app.window->getXournal()->getTextEditor(), nullptr);
-        GdkEvent* event = gdk_event_new(GDK_KEY_PRESS);
-        event->key.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(app.window->getXournal()->getWidget())));
-        event->key.keyval = GDK_KEY_a;
-        app.view()->onKeyPressEvent(KeyEvent{GDK_KEY_a, GdkModifierType{}, event});
-        gdk_event_free(event);
+        app.type(GDK_KEY_a);
         ASSERT_FALSE(app.window->getXournal()->getTextEditor()->bufferEmpty());
     });
     EXPECT_EQ(elementsInFile(), 3U);
@@ -472,8 +504,8 @@ SAVE_TEST(asksBeforeOverwritingTheChangesOfAnotherWindow) {
 
     // The autosave neither asks nor touches the file
     app.control->autosave();
-    const auto autosave = app.dir / ".a.autosave.xopp";
-    ASSERT_TRUE(App::pumpUntil([&] { return fs::exists(autosave); }));
+    ASSERT_TRUE(App::pumpUntil([&] { return !autosavesIn(app.dir).empty(); }));
+    const auto autosave = autosaveIn(app.dir);
     App::pump(20);
     EXPECT_EQ(App::findDialog(), nullptr);
     EXPECT_EQ(read(path), "written by another window");
@@ -501,8 +533,8 @@ SAVE_TEST(autosaveKeepsTheSelectionAndWritesIt) {
     app.window->getXournal()->getSelection()->moveSelection(5, 0);
 
     app.control->autosave();
-    const auto autosave = app.dir / ".a.autosave.xopp";
     ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
+    const auto autosave = autosaveIn(app.dir);
     EXPECT_EQ(app.window->getXournal()->getSelection(), before);
     EXPECT_EQ(strokesIn(autosave), (Xs{10, 25, 30}));
     EXPECT_TRUE(app.changed());
@@ -512,6 +544,203 @@ SAVE_TEST(autosaveKeepsTheSelectionAndWritesIt) {
     app.window->getXournal()->clearSelection();
     app.control->deleteLastAutosaveFile();
     EXPECT_FALSE(fs::exists(autosave));
+}
+
+SAVE_TEST(windowsWithTheSameNoteHaveTheirOwnAutosave) {
+    const auto path = app.dir / "a.xopp";
+    app.setPath(path);
+    app.draw(10);
+    ASSERT_TRUE(app.save());
+    // Another window has autosaved this note. It is only simulated, since the application has one window per process.
+    std::optional<AutosaveFiles> other(std::in_place);
+    const auto otherFile = other->getPath(path);
+    fs::copy_file(path, otherFile);
+
+    app.draw(20);
+    app.control->autosave();
+    ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
+    EXPECT_EQ(strokesIn(otherFile), Xs{10});
+    EXPECT_EQ(autosavesIn(app.dir).size(), 2U);
+    ASSERT_TRUE(app.save());
+    EXPECT_EQ(autosaveIn(app.dir), otherFile);  // deletes only its own file
+
+    app.control->openFile(path);
+    App::pump(50);
+    EXPECT_EQ(App::findDialog(), nullptr);  // the other window is still open
+    EXPECT_TRUE(fs::exists(otherFile));
+    other.reset();
+    fs::last_write_time(otherFile, fs::file_time_type::clock::now() + std::chrono::hours(1));
+    app.control->openFile(path);
+    ASSERT_NE(App::findDialog(), nullptr);
+    App::respond(GTK_RESPONSE_DELETE_EVENT);
+}
+
+SAVE_TEST(autosaveLeftByAnEarlierVersionIsOffered) {
+    enum { DELETE_FILE = 1, RESTORE = 2 };
+    const auto path = app.dir / "a.xopp";
+    const auto autosave = app.dir / ".a.autosave.xopp";
+    app.setPath(autosave);
+    app.draw(10);
+    app.draw(20);
+    ASSERT_TRUE(app.save());
+    app.control->openFileWithoutSavingTheCurrentDocument({}, false, -1, [](bool) {});
+    app.setPath(path);
+    app.draw(10);
+    ASSERT_TRUE(app.save());
+
+    // The note was saved after it
+    fs::last_write_time(autosave, fs::last_write_time(path) - std::chrono::hours(1));
+    app.control->openFile(path);
+    App::pump(50);
+    EXPECT_EQ(App::findDialog(), nullptr);
+    EXPECT_TRUE(fs::exists(autosave));
+
+    fs::last_write_time(autosave, fs::last_write_time(path) + std::chrono::minutes(3));
+    app.control->openFile(path);
+    App::respond(GTK_RESPONSE_DELETE_EVENT);
+    EXPECT_TRUE(fs::exists(autosave));
+    EXPECT_FALSE(app.changed());
+
+    app.control->openFile(path);
+    App::respond(RESTORE);
+    EXPECT_TRUE(app.changed());
+    EXPECT_EQ(app.doc()->getFilepath(), path);
+    EXPECT_EQ(app.layer()->getElementsView().size(), 2U);
+    EXPECT_EQ(strokesIn(path), Xs{10});
+    EXPECT_TRUE(fs::exists(autosave));
+    EXPECT_TRUE(app.save());
+    EXPECT_EQ(strokesIn(path), (Xs{10, 20}));
+    EXPECT_FALSE(fs::exists(autosave));
+
+    // A copy without changes is not worth a question
+    fs::copy_file(path, autosave);
+    fs::last_write_time(autosave, fs::last_write_time(path) + std::chrono::minutes(3));
+    app.control->openFile(path);
+    App::pump(50);
+    EXPECT_EQ(App::findDialog(), nullptr);
+    EXPECT_FALSE(fs::exists(autosave));
+}
+
+SAVE_TEST(savingOrDiscardingDeletesTheAutosave) {
+    const auto path = app.dir / "a.xopp";
+    app.setPath(path);
+    app.draw(10);
+    auto autosave = [&] {
+        app.control->autosave();
+        ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
+    };
+    autosave();
+    EXPECT_EQ(autosavesIn(app.dir).size(), 1U);
+    EXPECT_TRUE(app.save());
+    EXPECT_TRUE(autosavesIn(app.dir).empty());
+    EXPECT_FALSE(app.control->getUndoRedoHandler()->isChangedAutosave());
+
+    // What was autosaved before is not on disk any more
+    app.control->getUndoRedoHandler()->undo();
+    EXPECT_TRUE(app.control->getUndoRedoHandler()->isChangedAutosave());
+
+    app.draw(20);
+    autosave();
+    EXPECT_EQ(autosavesIn(app.dir).size(), 1U);
+    app.control->openFileWithoutSavingTheCurrentDocument({}, false, -1, [](bool) {});
+    EXPECT_TRUE(autosavesIn(app.dir).empty());
+}
+
+SAVE_TEST(autosaveHasTheTextThatIsBeingTyped) {
+    app.setPath(app.dir / "a.xopp");
+    ASSERT_TRUE(app.save());
+    app.control->getToolHandler()->selectTool(TOOL_TEXT);
+    auto click = [&](double x, double y) {
+        app.view()->onButtonPressEvent(app.position(x, y));
+        app.view()->onButtonReleaseEvent(app.position(x, y));
+    };
+    auto textsIn = [&](const fs::path& file) {
+        std::vector<std::string> res;
+        const auto doc = LoadHandler{}.loadDocument(file);
+        for (const Element* e: doc->getPage(0)->getSelectedLayer()->getElementsView()) {
+            res.push_back(static_cast<const Text*>(e)->getText());
+        }
+        return res;
+    };
+    auto autosave = [&] {
+        app.control->autosave();
+        return App::pumpUntil([&] { return !autosavesIn(app.dir).empty(); });
+    };
+    using Texts = std::vector<std::string>;
+
+    click(200, 200);
+    app.type(GDK_KEY_a);
+    const TextEditor* editor = app.window->getXournal()->getTextEditor();
+    const auto state = app.control->getUndoRedoHandler()->currentState();
+    ASSERT_TRUE(autosave());
+    App::pump(20);
+    EXPECT_EQ(textsIn(autosaveIn(app.dir)), Texts{"a"});
+    EXPECT_EQ(app.window->getXournal()->getTextEditor(), editor);
+    EXPECT_EQ(app.control->getUndoRedoHandler()->currentState(), state);
+    EXPECT_EQ(app.layer()->getElementsView().size(), 0U);
+
+    // Not again if nothing new was typed
+    fs::remove(autosaveIn(app.dir));
+    app.control->autosave();
+    App::pump(200);
+    EXPECT_TRUE(autosavesIn(app.dir).empty());
+    app.type(GDK_KEY_b);
+    ASSERT_TRUE(autosave());
+    App::pump(20);
+    EXPECT_EQ(textsIn(autosaveIn(app.dir)), Texts{"ab"});  // the cursor did not move
+
+    // A text that was already there is not written twice
+    ASSERT_TRUE(app.save());
+    ASSERT_EQ(app.layer()->getElementsView().size(), 1U);
+    const auto box = app.layer()->getElementsView()[0]->getBoundingBox();
+    click(box.x + box.width / 2, box.y + box.height / 2);
+    ASSERT_NE(app.window->getXournal()->getTextEditor(), nullptr);
+    ASSERT_NE(app.window->getXournal()->getTextEditor()->getCurrentText(), "");
+    app.control->autosave();  // nothing was typed yet
+    App::pump(200);
+    EXPECT_TRUE(autosavesIn(app.dir).empty());
+    auto front = std::make_unique<Text>();
+    front->setText("front");
+    app.layer()->addElement(std::move(front));
+    app.type(GDK_KEY_End);
+    app.type(GDK_KEY_c);
+    ASSERT_TRUE(autosave());
+    App::pump(20);
+    EXPECT_EQ(textsIn(autosaveIn(app.dir)), (Texts{"abc", "front"}));  // in the order of the layer
+    EXPECT_EQ(textsIn(app.dir / "a.xopp"), Texts{"ab"});
+
+    // An emergency save has it, too
+    const auto recovery = app.dir / "emergencysave-1-2.xopp";
+    app.control->documentRecovered(recovery);
+    app.control->getUndoRedoHandler()->documentSaved(app.control->getUndoRedoHandler()->currentState());
+    emergencySave();
+    EXPECT_EQ(textsIn(recovery), (Texts{"abc", "front"}));
+    app.window->getXournal()->endTextAllPages();
+}
+
+SAVE_TEST(autosaveHasTheUnfinishedSpline) {
+    app.setPath(app.dir / "a.xopp");
+    ASSERT_TRUE(app.save());
+    app.control->getToolHandler()->selectTool(TOOL_PEN);
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_SPLINE);
+    for (double x: {50., 100., 150.}) {
+        app.view()->onButtonPressEvent(app.position(x, 100 + x));
+        app.view()->onButtonReleaseEvent(app.position(x, 100 + x));
+    }
+    app.control->autosave();
+    ASSERT_TRUE(App::pumpUntil([&] { return !autosavesIn(app.dir).empty(); }));
+    App::pump(20);
+    ASSERT_EQ(strokesIn(autosaveIn(app.dir)).size(), 1U);
+    EXPECT_NEAR(strokesIn(autosaveIn(app.dir))[0], 50, 1);
+    EXPECT_FALSE(app.changed());
+
+    // The spline goes on
+    app.view()->onButtonPressEvent(app.position(200, 400));
+    app.view()->onButtonReleaseEvent(app.position(200, 400));
+    EXPECT_TRUE(app.save());
+    ASSERT_EQ(app.layer()->getElementsView().size(), 1U);
+    EXPECT_NEAR(app.layer()->getElementsView()[0]->getBoundingBox().width, 150, 5);
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_DEFAULT);
 }
 
 SAVE_TEST(failedAutosaveIsTriedAgain) {
@@ -529,7 +758,7 @@ SAVE_TEST(failedAutosaveIsTriedAgain) {
     fs::create_directories(app.dir / "missing");
     app.control->autosave();
     ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
-    EXPECT_EQ(strokesIn(app.dir / "missing" / ".a.autosave.xopp"), Xs{10});
+    EXPECT_EQ(strokesIn(autosaveIn(app.dir / "missing")), Xs{10});
 }
 
 SAVE_TEST(recoveredDocumentIsUnsavedAndItsFileIsKept) {
@@ -603,7 +832,7 @@ SAVE_TEST(elementsMovedByTheVerticalSpaceToolAreSaved) {
     app.control->autosave();
     ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
     EXPECT_FALSE(app.layer()->isAnnotated());  // the drag goes on
-    EXPECT_EQ(strokesIn(app.dir / ".a.autosave.xopp"), Xs{10});
+    EXPECT_EQ(strokesIn(autosaveIn(app.dir)), Xs{10});
 
     EXPECT_TRUE(app.save());
     EXPECT_EQ(strokesIn(path), Xs{10});
@@ -799,6 +1028,130 @@ SAVE_TEST(asksAboutWhatWasDrawnWhileChoosingAFile) {
 }
 
 #ifndef _WIN32
+SAVE_TEST(doesNotAskAboutThePdfThatItReplacedItself) {
+    enum { OVERWRITE = 1 };
+    const auto path = app.dir / "a.xopp";
+    app.saveDocumentWithAttachedPdf(path);
+    BackgroundImage image;
+    image.loadFile(GET_TESTFILE(u8"load/pages.xopp.bg_1.png"), nullptr);
+    image.setAttach(true);
+    auto page = std::make_shared<XojPage>(100, 100);
+    page->setBackgroundImage(image);
+    page->setBackgroundType(PageType(PageTypeFormat::Image));
+    app.control->insertPage(page, 1);
+
+    const auto pdf = SaveHandler::getAttachedPdfPath(path);
+    // As if it was saved some time ago, since stamps that are only seconds apart count as the same
+    fs::last_write_time(pdf, fs::file_time_type::clock::now() - std::chrono::hours(1));
+    app.doc()->addPdfCopy(pdf, xoj::util::FileStamp::of(pdf));
+    fs::remove(pdf);
+    std::ofstream(pdf, std::ios::binary) << "changed by a PDF editor";
+
+    // The job waits until somebody reads the image. In the meantime the note becomes a folder, which cannot be
+    // replaced.
+    const auto pipe = fs::path(path) += ".bg_1.png";
+    ASSERT_EQ(mkfifo(pipe.c_str(), 0600), 0);
+    std::optional<bool> result;
+    app.control->save([&](bool ok) { result = ok; });
+    App::respond(OVERWRITE);
+    std::ifstream reader(pipe, std::ios::binary);  // waits for the writer
+    const auto original = app.dir / "original";
+    fs::rename(path, original);
+    fs::create_directories(path / "child");
+    EXPECT_FALSE((std::string{std::istreambuf_iterator<char>(reader), {}}).empty());
+    ASSERT_TRUE(App::pumpUntil([&] { return result.has_value(); }));
+    EXPECT_FALSE(*result);
+    App::respond(GTK_RESPONSE_OK);  // error message
+    EXPECT_NE(read(pdf), "changed by a PDF editor");
+
+    fs::remove_all(path);
+    fs::rename(original, path);
+    fs::remove(pipe);
+    result.reset();
+    app.control->save([&](bool ok) { result = ok; });
+    EXPECT_EQ(App::findDialog(), nullptr);
+    ASSERT_TRUE(App::pumpUntil([&] { return result.has_value(); }));
+    EXPECT_TRUE(*result);
+}
+#endif
+
+#ifdef __linux__
+namespace {
+constexpr int CALLED_EXIT = 55;
+
+/// Runs the function in a copy of this process that has the crash handlers. Returns how it ended, as waitpid() does.
+int runWithCrashHandlers(const fs::path& output, const std::function<void()>& crash) {
+    const pid_t pid = fork();
+    if (pid == 0) {
+        const int fd = open(output.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        dup2(fd, STDERR_FILENO);
+        std::atexit([] { _exit(CALLED_EXIT); });  // The other functions would delete the files of this process
+        installCrashHandlers();
+        crash();
+        _exit(77);
+    }
+    int status = -1;
+    bool ended = false;
+    EXPECT_TRUE(App::pumpUntil([&] { return ended = ended || waitpid(pid, &status, WNOHANG) == pid; }));
+    return status;
+}
+
+__attribute__((noinline)) int overflowTheStack(volatile char* previous) {
+    volatile char buffer[4096];
+    buffer[0] = previous ? previous[0] : 'x';
+    return overflowTheStack(buffer) + buffer[0];
+}
+}  // namespace
+
+SAVE_TEST(crashesSaveTheDocument) {
+    const auto recovery = app.dir / "emergencysave-1-2.xopp";
+    const auto output = app.dir / "output.txt";
+    app.draw(10);
+    app.control->documentRecovered(recovery);
+
+    auto check = [&](const char* name, int signal, const std::function<void()>& crash) {
+        SCOPED_TRACE(name);
+        fs::remove(recovery);
+        const int status = runWithCrashHandlers(output, crash);
+        ASSERT_TRUE(WIFSIGNALED(status)) << status;
+        EXPECT_EQ(WTERMSIG(status), signal);
+        const auto log = read(output);
+        ASSERT_TRUE(fs::exists(recovery)) << log;
+        EXPECT_EQ(strokesIn(recovery), Xs{10});
+        EXPECT_NE(log.find("Successfully saved document to \"" + recovery.string() + "\""), std::string::npos) << log;
+        EXPECT_LT(log.find("Successfully saved"), log.find("Try to get a stacktrace")) << log;
+    };
+    check("SIGSEGV", SIGSEGV, [] { raise(SIGSEGV); });
+    check("SIGABRT", SIGABRT, [] { std::abort(); });
+    check("SIGABRT on a worker", SIGABRT, [] { std::thread([] { std::abort(); }).join(); });
+    check("SIGSEGV on a worker", SIGSEGV, [] { std::thread([] { raise(SIGSEGV); }).join(); });
+    check("Stack overflow", SIGSEGV, [] { overflowTheStack(nullptr); });
+
+    fs::remove(recovery);
+    for (int signal: {SIGTERM, SIGINT}) {
+        const int status = runWithCrashHandlers(output, [signal] { raise(signal); });
+        ASSERT_TRUE(WIFEXITED(status)) << status;
+        EXPECT_EQ(WEXITSTATUS(status), CALLED_EXIT);
+        EXPECT_EQ(strokesIn(recovery), Xs{10}) << read(output);
+        fs::remove(recovery);
+    }
+}
+
+SAVE_TEST(crashWhileSavingStillShowsWhereItHappened) {
+    app.draw(10);
+    app.control->documentRecovered(app.dir / "emergencysave-1-2.xopp");
+    const auto output = app.dir / "output.txt";
+    const int status = runWithCrashHandlers(output, [&] {
+        setEmergencyControl(reinterpret_cast<const Control*>(alignof(Control)));  // the save crashes because of it
+        std::abort();
+    });
+    ASSERT_TRUE(WIFSIGNALED(status)) << status;
+    EXPECT_NE(read(output).find("Try to get a stacktrace"), std::string::npos) << read(output);
+    EXPECT_EQ(WTERMSIG(status), SIGABRT) << read(output);
+}
+#endif
+
+#ifndef _WIN32
 namespace {
 /// Whether another window could offer this recovery file
 bool isUnclaimed(const fs::path& file) {
@@ -818,7 +1171,7 @@ fs::path makeRecoveryFile(const fs::path& content) {
 }  // namespace
 
 SAVE_TEST(recoveryFileIsLeftToOtherWindowsUnlessItIsOpen) {
-    enum { RESTORE = 2 };
+    enum { RESTORE = 2, DISCARD = 2 };
     EXPECT_FALSE(claimRecoveryFile(app.dir / "missing.xopp"));
 
     app.setPath(app.dir / "a.xopp");
@@ -843,6 +1196,7 @@ SAVE_TEST(recoveryFileIsLeftToOtherWindowsUnlessItIsOpen) {
     const auto damaged = makeRecoveryFile(app.dir / "damaged.xopp");
     XournalMain::checkForEmergencySave(app.control.get());
     App::respond(RESTORE);
+    App::respond(DISCARD);          // the document that was restored before
     App::respond(GTK_RESPONSE_OK);  // error message
     EXPECT_TRUE(isUnclaimed(damaged));
     fs::remove(damaged);

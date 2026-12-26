@@ -94,8 +94,14 @@ public:
     /// Whether another program or window has written the file since this document was loaded or saved
     bool isFileChangedOnDisk() const;
 
+    struct PdfCopy {
+        xoj::util::FileStamp stamp;
+        bool isOriginal;  ///< Otherwise another program had changed the PDF before it was copied
+    };
     /// Remember that a copy of the background PDF was written to this path
-    void addPdfCopy(fs::path path, std::optional<xoj::util::FileStamp> stamp);
+    void addPdfCopy(fs::path path, std::optional<xoj::util::FileStamp> stamp, bool isOriginal = true);
+    /// Everything that addPdfCopy() was told, also if the files have changed since
+    const std::map<fs::path, PdfCopy>& getPdfCopies() const { return pdfCopies; }
     /// Whether this file is known to hold the background PDF
     bool hasPdfCopyAt(const fs::path& path) const;
     /// Whether another program or window has written the copy of the background PDF at this path
@@ -191,7 +197,7 @@ private:
     std::optional<xoj::util::FileStamp> fileStamp;
 
     /// Files that hold the background PDF, unless somebody else has written them since
-    std::map<fs::path, xoj::util::FileStamp> pdfCopies;
+    std::map<fs::path, PdfCopy> pdfCopies;
 
     /**
      * The preview for the file

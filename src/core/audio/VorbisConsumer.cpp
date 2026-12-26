@@ -40,24 +40,47 @@ auto VorbisConsumer::start(fs::path const& file) -> bool {
         return false;
     }
 
-    this->consumerThread = std::thread([this, sfFile = std::move(sfFile), channels = channels] {
+    this->writeError = false;
+    this->consumerThread = std::thread([this, sfFile = std::move(sfFile), channels = channels]() mutable {
         auto lock{audioQueue.acquire_lock()};
         auto buffer_size{size_t(64 * channels)};
         std::vector<float> buffer;
         buffer.reserve(buffer_size);  // efficiency
         float audioGain = static_cast<float>(this->settings.getAudioGain());
+        bool failed = false;
+        std::string errorMsg;
 
-        while (!(this->stopConsumer || (audioQueue.hasStreamEnded() && audioQueue.empty()))) {
+        while (!failed && !(this->stopConsumer || (audioQueue.hasStreamEnded() && audioQueue.empty()))) {
             audioQueue.waitForProducer(lock);
-            while (audioQueue.size() > buffer_size || (audioQueue.hasStreamEnded() && !audioQueue.empty())) {
+            while (!failed &&
+                   (audioQueue.size() > buffer_size || (audioQueue.hasStreamEnded() && !audioQueue.empty()))) {
                 buffer.resize(0);
                 this->audioQueue.pop(std::back_inserter(buffer), buffer_size);
                 // apply gain
                 if (audioGain != 1.0f) {
                     std::for_each(begin(buffer), end(buffer), [audioGain](auto& val) { val *= audioGain; });
                 }
-                sf_writef_float(sfFile.get(), buffer.data(),
-                                std::min<sf_count_t>(sf_count_t(buffer.size()) / channels, 64));
+                const sf_count_t frames = std::min<sf_count_t>(sf_count_t(buffer.size()) / channels, 64);
+                const sf_count_t written = sf_writef_float(sfFile.get(), buffer.data(), frames);
+                if (written != frames || sf_error(sfFile.get()) != SF_ERR_NO_ERROR) {
+                    failed = true;
+                    errorMsg = sf_strerror(sfFile.get());
+                }
+            }
+        }
+
+        // Close explicitly so flush errors on final Ogg pages are not ignored
+        const int closeErr = sf_close(sfFile.release());
+        if (!failed && closeErr != 0) {
+            failed = true;
+            errorMsg = sf_error_number(closeErr);
+        }
+
+        if (failed) {
+            this->writeError = true;
+            g_warning("VorbisConsumer: failed to write audio file: %s", errorMsg.c_str());
+            if (this->onError) {
+                this->onError(errorMsg);
             }
         }
     });

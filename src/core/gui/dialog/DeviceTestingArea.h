@@ -28,16 +28,18 @@ class GladeSearchpath;
 
 class DeviceTestingArea {
 public:
-    DeviceTestingArea(GladeSearchpath* path, GtkBox* parent, Settings* settings);
+    DeviceTestingArea(GladeSearchpath* path, GtkBox* parent, Settings* settings,
+                      std::shared_ptr<Settings> shownSettings);
     ~DeviceTestingArea();
 
     enum HandlerType { MOUSE = 0, STYLUS = 1, TOUCH = 2 };
     bool handle(const InputEvent& e, HandlerType t);
 
-    void saveSettings() const;
+    void saveSettings(Settings& target) const;
 
 private:
     Settings* settings;
+    std::shared_ptr<Settings> shownSettings;
     GladeSearchpath* gladeSearchPath;
 
     bool emulateTipContactOnButtonPress;

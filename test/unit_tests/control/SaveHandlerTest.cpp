@@ -10,7 +10,9 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -19,6 +21,7 @@
 #include <glib.h>
 #include <gtest/gtest.h>
 
+#include "control/jobs/ProgressListener.h"
 #include "control/xojfile/LoadHandler.h"
 #include "control/xojfile/SaveHandler.h"
 #include "control/xojfile/XojExportHandler.h"
@@ -33,6 +36,7 @@
 #include "util/Matrix.h"
 #include "util/OutputStream.h"
 #include "util/PathUtil.h"
+#include "util/StringUtils.h"
 
 #include "config-test.h"
 #include "filesystem.h"
@@ -66,10 +70,14 @@ protected:
     /// Like Control does it. Returns the error message.
     static std::string save(Document& doc, const fs::path& path, const FloatingElements& floating = {}) {
         SaveHandler handler;
+        return save(handler, doc, path, floating);
+    }
+    static std::string save(SaveHandler& handler, Document& doc, const fs::path& path,
+                            const FloatingElements& floating = {}) {
         handler.prepareSave(&doc, path, floating);
         handler.saveTo(path);
+        handler.updateDocumentInfo(&doc);
         if (handler.getErrorMessage().empty()) {
-            handler.updateDocumentInfo(&doc);
             doc.setFilepath(path);
             doc.setFileStamp(handler.getSavedStamp());
         }
@@ -227,10 +235,10 @@ TEST_F(SaveHandlerTest, attachedPdfWrittenByAnotherWindowIsReplaced) {
     Document second(&documentHandler);
     ASSERT_TRUE(second.readPdf(makePdf("three.pdf", 3), true, true));
 #ifdef _WIN32
-    // Windows does not replace the PDF that the first document reads, so neither file may change
-    const auto notes = read(target);
-    EXPECT_NE(save(second, target), "");
-    EXPECT_EQ(read(target), notes);
+    // Windows does not replace the PDF that the first document reads, so the second one gets another file
+    EXPECT_EQ(save(second, target), "");
+    EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 3U);
+    EXPECT_EQ(save(*loaded, target), "");
     EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 1U);
     loaded.reset();
     EXPECT_EQ(save(second, target), "");
@@ -279,6 +287,157 @@ TEST_F(SaveHandlerTest, attachedPdfChangedInPlaceDoesNotStopSaving) {
         EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPageCount(), 2U);
         EXPECT_EQ(read(pdf), content);
     }
+}
+
+TEST_F(SaveHandlerTest, attachedPdfChangedInPlaceDoesNotStopSavingSomewhereElse) {
+    const auto original = dir / "lecture.xopp";
+    Document doc(&documentHandler);
+    ASSERT_TRUE(doc.readPdf(makePdf("one.pdf", 1), true, true));
+    EXPECT_EQ(save(doc, original), "");
+    auto loaded = LoadHandler{}.loadDocument(original);
+    const auto pdf = SaveHandler::getAttachedPdfPath(original);
+    const auto oldPdf = read(pdf);
+    const auto backup = dir / "backup.xopp";
+    EXPECT_EQ(save(*loaded, backup), "");
+
+    // Written into the same file, unlike a program that replaces it
+    std::ofstream(pdf, std::ios::binary | std::ios::trunc) << read(makePdf("three.pdf", 3));
+    fs::last_write_time(pdf, fs::last_write_time(pdf) + std::chrono::hours(1));
+
+    // The backup still has the PDF that belongs to the notes
+    const auto first = dir / "first.xopp";
+    SaveHandler restoring;
+    EXPECT_EQ(save(restoring, *loaded, first), "");
+    EXPECT_EQ(restoring.getWarningMessage(), "");
+    EXPECT_EQ(read(SaveHandler::getAttachedPdfPath(first)), oldPdf);
+    EXPECT_EQ(LoadHandler{}.loadDocument(first)->getPageCount(), 1U);
+
+    // Without any copy, the changed PDF is better than none, but the user has to know. Also when it is copied again.
+    fs::remove(SaveHandler::getAttachedPdfPath(first));
+    fs::remove(SaveHandler::getAttachedPdfPath(backup));
+    for (const char* name: {"second.xopp", "third.xopp"}) {
+        const auto path = dir / name;
+        SaveHandler handler;
+        EXPECT_EQ(save(handler, *loaded, path), "");
+        EXPECT_NE(handler.getWarningMessage(), "");
+        EXPECT_EQ(LoadHandler{}.loadDocument(path)->getPageCount(), 1U);
+        EXPECT_EQ(LoadHandler{}.loadDocument(path)->getPdfPageCount(), 3U);
+
+        SaveHandler again;  // To the same file: nothing new to say
+        EXPECT_EQ(save(again, *loaded, path), "");
+        EXPECT_EQ(again.getWarningMessage(), "");
+    }
+}
+
+namespace {
+/// Fails to replace the attached PDF, like on Windows while another window has it open
+class SaveHandlerWithOpenPdf: public SaveHandler {
+protected:
+    std::optional<xoj::util::FileStamp> commitPdfFile(xoj::util::AtomicFile& file, const fs::path& path) override {
+        if (StringUtils::endsWith(char_cast(path.u8string()), ".xopp.bg.pdf")) {
+            throw fs::filesystem_error("in use", path, std::make_error_code(std::errc::permission_denied));
+        }
+        return SaveHandler::commitPdfFile(file, path);
+    }
+};
+}  // namespace
+
+TEST_F(SaveHandlerTest, attachedPdfGetsAnotherNameIfItsFileIsInUse) {
+    const auto target = dir / "lecture.xopp";
+    Document first(&documentHandler);
+    ASSERT_TRUE(first.readPdf(makePdf("one.pdf", 1), true, true));
+    EXPECT_EQ(save(first, target), "");
+    const auto pdf = SaveHandler::getAttachedPdfPath(target);
+    const auto content = read(pdf);
+
+    Document second(&documentHandler);
+    ASSERT_TRUE(second.readPdf(makePdf("three.pdf", 3), true, true));
+    for (int i = 0; i < 2; ++i) {
+        SaveHandlerWithOpenPdf handler;
+        EXPECT_EQ(save(handler, second, target), "");
+        EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPageCount(), 3U);
+        EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 3U);
+        EXPECT_EQ(read(pdf), content);
+        EXPECT_FALSE(second.isPdfCopyChangedOnDisk(SaveHandler::getAttachedPdfPath(target, &second)));
+    }
+    const auto other = dir / "lecture.xopp.bg_2.pdf";
+    EXPECT_TRUE(fs::exists(other));
+    EXPECT_FALSE(fs::exists(dir / "lecture.xopp.bg_3.pdf"));
+
+    // The other window still names its own PDF
+    EXPECT_EQ(save(first, target), "");
+    EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 1U);
+
+    // After loading the note, its PDF stays where it is
+    EXPECT_EQ(save(second, target), "");
+    auto loaded = LoadHandler{}.loadDocument(target);
+    EXPECT_EQ(save(*loaded, target), "");
+    EXPECT_EQ(read(pdf), content);
+    EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 3U);
+
+    // A file that is already as it should be is not touched, so it does not matter whether it is in use
+    Document third(&documentHandler);
+    ASSERT_TRUE(third.readPdf(dir / "one.pdf", true, true));
+    SaveHandlerWithOpenPdf handler;
+    EXPECT_EQ(save(handler, third, target), "");
+    EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 1U);
+    EXPECT_FALSE(fs::exists(dir / "lecture.xopp.bg_3.pdf"));
+
+    loaded.reset();  // It reads the file that is about to be deleted, which Windows would refuse
+    SaveHandler::removeWithAttachments(target);
+    EXPECT_FALSE(fs::exists(other));
+}
+
+TEST_F(SaveHandlerTest, remembersThePdfThatWasReplacedBeforeTheSaveFailed) {
+    /// Puts a folder in place of the document, once the document has been written to its temporary file
+    struct Saboteur: ProgressListener {
+        fs::path target;
+        void setMaximumState(size_t) override {}
+        void setCurrentState(size_t) override {
+            if (!fs::is_directory(target)) {
+                fs::remove(target);
+                fs::create_directories(target / "child");
+            }
+        }
+    };
+    const auto target = dir / "lecture.xopp";
+    const auto pdf = SaveHandler::getAttachedPdfPath(target);
+    Document doc(&documentHandler);
+    ASSERT_TRUE(doc.readPdf(makePdf("one.pdf", 1), true, true));
+    EXPECT_EQ(save(doc, target), "");
+    // As if it was saved some time ago, since stamps that are only seconds apart count as the same
+    fs::last_write_time(pdf, fs::file_time_type::clock::now() - std::chrono::hours(1));
+    doc.addPdfCopy(pdf, xoj::util::FileStamp::of(pdf));
+    fs::remove(pdf);
+    std::ofstream(pdf, std::ios::binary) << "changed by a PDF editor";
+    ASSERT_TRUE(doc.isPdfCopyChangedOnDisk(pdf));
+
+    Saboteur saboteur;
+    saboteur.target = target;
+    SaveHandler handler;
+    handler.prepareSave(&doc, target);
+    handler.saveTo(target, &saboteur);
+    EXPECT_NE(handler.getErrorMessage(), "");
+    handler.updateDocumentInfo(&doc);
+    EXPECT_NE(read(pdf), "changed by a PDF editor");
+    EXPECT_FALSE(doc.isPdfCopyChangedOnDisk(pdf));
+}
+
+TEST_F(SaveHandlerTest, attachedPdfWithTheSameContentIsLeftAlone) {
+    const auto target = dir / "lecture.xopp";
+    Document first(&documentHandler);
+    ASSERT_TRUE(first.readPdf(makePdf("one.pdf", 1), true, true));
+    EXPECT_EQ(save(first, target), "");
+    const auto pdf = SaveHandler::getAttachedPdfPath(target);
+    const auto link = dir / "link.pdf";
+    fs::create_hard_link(pdf, link);
+
+    // Another window that got the same PDF from somewhere else
+    Document second(&documentHandler);
+    ASSERT_TRUE(second.readPdf(dir / "one.pdf", true, true));
+    EXPECT_EQ(save(second, target), "");
+    EXPECT_TRUE(fs::equivalent(pdf, link));
+    EXPECT_TRUE(second.hasPdfCopyAt(pdf));
 }
 
 TEST_F(SaveHandlerTest, removesTemporaryCopiesWithTheirAttachments) {

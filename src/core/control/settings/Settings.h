@@ -129,6 +129,12 @@ public:
     void save();
     /// Writes settings.xml immediately if a debounced save is pending (e.g. on shutdown).
     void flushPendingSave();
+    /// The settings as they are in the file now, where another window may have saved. Changes neither this object nor
+    /// the file. @return null if the file can't be used
+    std::unique_ptr<Settings> readFile() const;
+    /// Applies `change` to the file and to this object, and saves. A value that this object already has is written too
+    /// if the file has another one. `change` may be called twice, with different objects.
+    void changePreferences(const std::function<void(Settings&)>& change);
     /// Whether a debounced save is currently scheduled.
     bool hasPendingSave() const;
 
@@ -144,6 +150,9 @@ private:
     void scheduleSave();
     void loadDefault();
     void parseItem(xmlDocPtr doc, xmlNodePtr cur);
+    void parseDocument(xmlDocPtr doc);
+    /// Later saves write what changed since this file content
+    void rememberFile(std::string bytes);
     xmlDocPtr buildXmlDoc();
     /// Moves a file that was read, but does not hold valid settings, out of the way
     void handleDamagedSettingsFile(const char* reason);

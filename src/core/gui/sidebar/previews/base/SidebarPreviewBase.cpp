@@ -98,7 +98,7 @@ auto SidebarPreviewBase::hasData() -> bool { return true; }
 auto SidebarPreviewBase::getWidget() -> GtkWidget* { return this->mainBox.get(); }
 
 void SidebarPreviewBase::documentChanged(DocumentChangeType type) {
-    if (type == DOCUMENT_CHANGE_COMPLETE || type == DOCUMENT_CHANGE_CLEARED) {
+    if (type == DOCUMENT_CHANGE_COMPLETE || type == DOCUMENT_CHANGE_CLEARED || type == DOCUMENT_CHANGE_PDF_FILE) {
         std::shared_ptr<PdfCache> newCache;
 
         Document* doc = control->getDocument();
@@ -111,7 +111,9 @@ void SidebarPreviewBase::documentChanged(DocumentChangeType type) {
             std::lock_guard lock(this->cacheMutex);
             this->cache.swap(newCache);
         }
-        updatePreviews();
+        if (type != DOCUMENT_CHANGE_PDF_FILE) {
+            updatePreviews();
+        }
     }
 }
 

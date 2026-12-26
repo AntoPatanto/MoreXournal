@@ -10,7 +10,6 @@
 #include "control/jobs/Job.h"      // for JOB_TYPE_AUTOSAVE, JobType
 #include "model/Document.h"        // for Document
 #include "undo/UndoRedoHandler.h"  // for UndoRedoHandler
-#include "util/PathUtil.h"         // for clearExtensions, getAutosav...
 #include "util/i18n.h"             // for FS, _F
 
 AutosaveJob::AutosaveJob(Control* control, std::function<void(const std::string&)> callback):
@@ -22,15 +21,7 @@ AutosaveJob::AutosaveJob(Control* control, std::function<void(const std::string&
     const auto floating = control->getFloatingElements();
 
     std::shared_lock lock(*control->getDocument());
-    this->filepath = doc->getFilepath();
-    if (this->filepath.empty()) {
-        this->filepath = Util::getAutosaveFilepath();
-    } else {
-        this->filepath.replace_filename(fs::path(".") += this->filepath.filename());
-    }
-    Util::clearExtensions(this->filepath);
-    this->filepath += ".autosave.xopp";
-
+    this->filepath = control->getAutosavePath(doc->getFilepath());
     this->handler.prepareSave(doc, this->filepath, floating);
 }
 
@@ -49,13 +40,18 @@ void AutosaveJob::run() {
 
 void AutosaveJob::afterRun() {
     // Otherwise another document was opened meanwhile
-    if (this->handler.getErrorMessage().empty() && this->documentSession == this->control->getDocumentSession()) {
+    if (this->documentSession == this->control->getDocumentSession()) {
         Document* doc = this->control->getDocument();
         {
             std::lock_guard lock(*doc);
             this->handler.updateDocumentInfo(doc);
         }
-        this->control->getUndoRedoHandler()->documentAutosaved(this->undoState);
+        if (this->handler.getErrorMessage().empty()) {
+            this->control->getUndoRedoHandler()->documentAutosaved(this->undoState);
+        }
+    }
+    if (const auto& warning = this->handler.getWarningMessage(); !warning.empty()) {
+        g_warning("%s", warning.c_str());  // The next real save says it to the user
     }
     this->callback(this->handler.getErrorMessage());
 }

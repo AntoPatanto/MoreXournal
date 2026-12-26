@@ -60,8 +60,12 @@ auto VorbisProducer::start(fs::path const& file, unsigned int timestamp) -> bool
                 // sf_seek() ignores a position outside of the file
                 const sf_count_t target =
                         sf_seek(sfFile.get(), 0, SEEK_CUR) + sf_count_t(tmpSeekSeconds) * sfInfo.samplerate;
-                sf_seek(sfFile.get(), std::clamp<sf_count_t>(target, 0, sfInfo.frames), SEEK_SET);
+                const sf_count_t clamped = std::clamp<sf_count_t>(target, 0, sfInfo.frames);
+                sf_seek(sfFile.get(), clamped, SEEK_SET);
                 this->seekSeconds -= tmpSeekSeconds;
+                if (clamped < sfInfo.frames) {
+                    numFrames = 1;
+                }
             }
 
             this->audioQueue.emplace(begin(sampleBuffer), end(sampleBuffer));

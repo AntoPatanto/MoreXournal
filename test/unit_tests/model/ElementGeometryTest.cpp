@@ -103,3 +103,82 @@ TEST(ElementGeometry, searchMarksFollowTheTransformationOfTheText) {
     EXPECT_NEAR(turned[0].y1, 100, 1);
     EXPECT_NEAR(turned[0].y2, 100 + width, 1);
 }
+
+TEST(ElementGeometry, searchMarksStayAlignedWhenLowerCaseChangesLength) {
+    auto expectedRect = [](const Text& t, size_t startByte, size_t lastCharByte) {
+        auto layout = t.createPangoLayout();
+        pango_layout_set_text(layout.get(), t.getText().c_str(), static_cast<int>(t.getText().size()));
+        PangoRectangle r1 = {0};
+        pango_layout_index_to_pos(layout.get(), static_cast<int>(startByte), &r1);
+        PangoRectangle r2 = {0};
+        pango_layout_index_to_pos(layout.get(), static_cast<int>(lastCharByte), &r2);
+        return XojPdfRectangle(static_cast<double>(r1.x) / PANGO_SCALE, static_cast<double>(r1.y) / PANGO_SCALE,
+                               (static_cast<double>(r2.x) + r2.width) / PANGO_SCALE,
+                               (static_cast<double>(r2.y) + r2.height) / PANGO_SCALE);
+    };
+    auto expectRectNear = [](const XojPdfRectangle& actual, const XojPdfRectangle& expected, const char* label) {
+        EXPECT_NEAR(actual.x1, expected.x1, 0.5) << label;
+        EXPECT_NEAR(actual.y1, expected.y1, 0.5) << label;
+        EXPECT_NEAR(actual.x2, expected.x2, 0.5) << label;
+        EXPECT_NEAR(actual.y2, expected.y2, 0.5) << label;
+    };
+
+    // Characters whose UTF-8 byte length changes in lower case:
+    // U+0130 'İ' (2 -> 3 bytes), U+1E9E 'ẞ' (3 -> 2 bytes), U+212A 'K' Kelvin sign (3 -> 1 byte)
+    for (const std::string& prefix: {"\u0130 ", "\u1E9E ", "\u212A "}) {
+        Text t;
+        t.setText(prefix + "abc");
+        const auto marks = t.findText("abc");
+        ASSERT_EQ(marks.size(), 1U) << prefix;
+        expectRectNear(marks[0], expectedRect(t, prefix.size(), prefix.size() + 2), prefix.c_str());
+    }
+
+    // Match containing such a character
+    {
+        Text t;
+        t.setText("a\u0130b");
+        const auto marks = t.findText("a\u0130b");
+        ASSERT_EQ(marks.size(), 1U);
+        expectRectNear(marks[0], expectedRect(t, 0, t.getText().size() - 1), "contains I-dot");
+    }
+    {
+        Text t;
+        t.setText("a\u1E9Eb");
+        const auto marks = t.findText("a\u00DFb");
+        ASSERT_EQ(marks.size(), 1U);
+        expectRectNear(marks[0], expectedRect(t, 0, t.getText().size() - 1), "contains sharp-S");
+    }
+    {
+        Text t;
+        t.setText("a\u212Ab");
+        const auto marks = t.findText("akb");
+        ASSERT_EQ(marks.size(), 1U);
+        expectRectNear(marks[0], expectedRect(t, 0, t.getText().size() - 1), "contains Kelvin");
+    }
+
+    // Several matches in one text separated by length-changing characters
+    {
+        Text t;
+        const std::string s = "\u0130 x \u1E9E x \u212A x";
+        t.setText(s);
+        const auto marks = t.findText("x");
+        ASSERT_EQ(marks.size(), 3U);
+        size_t pos = 0;
+        for (size_t i = 0; i < 3; ++i) {
+            pos = s.find('x', pos);
+            ASSERT_NE(pos, std::string::npos);
+            expectRectNear(marks[i], expectedRect(t, pos, pos), "multiple matches");
+            ++pos;
+        }
+    }
+}
+
+TEST(ElementGeometry, searchFindsEveryFormOfTheGreekSigma) {
+    Text t;
+    t.setText("ΟΔΟΣ ΣΑΣ οδός σας");
+    EXPECT_EQ(t.findText("οδος").size(), 1U);
+    EXPECT_EQ(t.findText("ΟΔΟΣ").size(), 1U);
+    EXPECT_EQ(t.findText("σας").size(), 2U);
+    EXPECT_EQ(t.findText("ΣΑ").size(), 2U);
+    EXPECT_EQ(t.findText("Σ").size(), 6U);
+}

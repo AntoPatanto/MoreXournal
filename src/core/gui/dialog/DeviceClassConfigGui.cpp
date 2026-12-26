@@ -1,6 +1,7 @@
 #include "DeviceClassConfigGui.h"
 
-#include <string>  // for allocator, char_traits
+#include <string>   // for allocator, char_traits
+#include <utility>  // for move
 
 #include <glib.h>  // for g_ascii_strtoll, g_strdu...
 
@@ -17,8 +18,8 @@ constexpr auto UI_FILE = "settingsDeviceClassConfig.glade";
 constexpr auto UI_WIDGET_NAME = "deviceClassBox";
 
 DeviceClassConfigGui::DeviceClassConfigGui(GladeSearchpath* gladeSearchPath, GtkBox* box, Settings* settings,
-                                           bool showApplyBtn):
-        settings(settings) {
+                                           bool showApplyBtn, std::shared_ptr<Settings> shownSettings):
+        settings(settings), shownSettings(std::move(shownSettings)) {
     Builder builder(gladeSearchPath, UI_FILE);
     gtk_box_append(box, builder.get(UI_WIDGET_NAME));  // box takes ownership of it all!
 
@@ -49,19 +50,27 @@ void DeviceClassConfigGui::setDevice(const InputDevice& d) {
 
 void DeviceClassConfigGui::loadSettings() {
     // Get device class of device if available or
+    const Settings* source = this->shownSettings ? this->shownSettings.get() : this->settings;
     InputDeviceTypeOption deviceType =
-            this->settings->getDeviceClassForDevice(this->device.getName(), this->device.getSource());
+            source->getDeviceClassForDevice(this->device.getName(), this->device.getSource());
     // Use the ID of each option in case the combo box options get rearranged in the future
     gtk_combo_box_set_active_id(GTK_COMBO_BOX(this->cbDeviceClass),
                                 std::to_string(static_cast<int>(deviceType)).c_str());
 }
 
 void DeviceClassConfigGui::saveSettings() {
+    if (this->shownSettings) {
+        writeTo(*this->shownSettings);
+    }
+    this->settings->changePreferences([this](Settings& target) { writeTo(target); });
+}
+
+void DeviceClassConfigGui::writeTo(Settings& target) const {
     if (this->device.getName().empty()) {
         return;
     }
     const gchar* deviceClassId = gtk_combo_box_get_active_id(GTK_COMBO_BOX(this->cbDeviceClass));
     xoj_assert(deviceClassId != nullptr);
     auto deviceClass = static_cast<InputDeviceTypeOption>(g_ascii_strtoll(deviceClassId, nullptr, 10));
-    this->settings->setDeviceClassForDevice(this->device.getName(), this->device.getSource(), deviceClass);
+    target.setDeviceClassForDevice(this->device.getName(), this->device.getSource(), deviceClass);
 }

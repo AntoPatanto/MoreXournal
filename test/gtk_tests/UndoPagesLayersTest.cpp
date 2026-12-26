@@ -7,6 +7,7 @@
  */
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <memory>
@@ -29,14 +30,18 @@
 #include "control/jobs/XournalScheduler.h"
 #include "control/layer/LayerController.h"
 #include "control/layer/LayerCtrlListener.h"
+#include "control/settings/Settings.h"
 #include "control/tools/EditSelection.h"
 #include "control/tools/TextEditor.h"
+#include "control/zoom/ZoomControl.h"
 #include "gui/GladeSearchpath.h"
 #include "gui/Layout.h"
 #include "gui/MainWindow.h"
 #include "gui/PageView.h"
 #include "gui/XournalView.h"
 #include "gui/inputdevices/PositionInputData.h"
+#include "gui/sidebar/previews/base/SidebarPreviewBaseEntry.h"
+#include "gui/sidebar/previews/page/SidebarPreviewPages.h"
 #include "model/Document.h"
 #include "model/Layer.h"
 #include "model/Point.h"
@@ -48,6 +53,7 @@
 #include "util/Color.h"
 #include "util/PathUtil.h"
 #include "util/XojMsgBox.h"
+#include "util/raii/CairoWrappers.h"
 
 #include "config-test.h"
 #include "filesystem.h"
@@ -469,6 +475,7 @@ TEST_F(UndoPagesLayers, renamingTheBackgroundAndALayer) {
     EXPECT_EQ(page()->getBackgroundName(), "Paper");
     fire(Action::UNDO);
     EXPECT_EQ(page()->getBackgroundName(), background);
+    EXPECT_FALSE(page()->backgroundHasName());  // the default name must not be saved as a custom one
     EXPECT_EQ(layers()->getLayerNameById(1), layerName);
     fire(Action::REDO);
     EXPECT_EQ(page()->getBackgroundName(), "Paper");
@@ -478,6 +485,15 @@ TEST_F(UndoPagesLayers, renamingTheBackgroundAndALayer) {
     fire(Action::UNDO);
     EXPECT_EQ(layers()->getLayerNameById(1), layerName);
     EXPECT_EQ(page()->getBackgroundName(), "Paper");
+    const Layer* layer = page()->getLayers()[0];
+    EXPECT_FALSE(layer->hasName());
+
+    fire(Action::REDO);
+    rename("Exercises");
+    fire(Action::UNDO);
+    EXPECT_EQ(layer->getName(), "Notes");
+    fire(Action::UNDO);
+    EXPECT_FALSE(layer->hasName());
 }
 
 TEST_F(UndoPagesLayers, backgroundColorIsAChangeThatCanBeUndone) {
@@ -564,6 +580,51 @@ TEST_F(UndoPagesLayers, appendingPdfPagesOfAMissingPdf) {
     pump();
 }
 
+namespace {
+struct PagePreviews: SidebarPreviewPages {
+    using SidebarPreviewPages::SidebarPreviewPages;
+
+    /// The colour in the middle of the preview, as the user sees it
+    uint32_t colorOfPage(size_t n) {
+        auto& entry = this->previews.at(n);
+        xoj::util::CairoSurfaceSPtr surface(cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1), xoj::util::adopt);
+        xoj::util::CairoSPtr cr(cairo_create(surface.get()), xoj::util::adopt);
+        cairo_translate(cr.get(), -entry->getWidth() / 2, -entry->getHeight() / 2);
+        gboolean handled = FALSE;
+        g_signal_emit_by_name(entry->getWidget(), "draw", cr.get(), &handled);
+        cairo_surface_flush(surface.get());
+        return *reinterpret_cast<const uint32_t*>(cairo_image_surface_get_data(surface.get())) & 0xffffff;
+    }
+};
+}  // namespace
+
+TEST_F(UndoPagesLayers, thePreviewsFollowTheReplacementOfAMissingPdf) {
+    const fs::path pdf = profile.dir / "red.pdf";
+    cairo_surface_t* surface = cairo_pdf_surface_create(Util::toGFilename(pdf).c_str(), 595, 842);
+    cairo_t* cr = cairo_create(surface);
+    cairo_set_source_rgb(cr, 1, 0, 0);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_destroy(surface);
+
+    page()->setBackgroundPdfPageNr(0);  // Of a PDF which is not there
+    PagePreviews previews(control);
+    previews.updatePreviews();
+    auto isRed = [&](bool expected) {
+        for (int i = 0; i < 100 && (previews.colorOfPage(0) == 0xff0000) != expected; i++) {
+            pump(20);
+        }
+        return previews.colorOfPage(0) == 0xff0000;
+    };
+
+    control->getPageBackgroundChangeController()->changePdfPagesBackground(pdf, false);
+    EXPECT_TRUE(isRed(true));
+    fire(Action::UNDO);
+    EXPECT_FALSE(isRed(false));
+    fire(Action::REDO);
+    EXPECT_TRUE(isRed(true));
+}
+
 TEST_F(UndoPagesLayers, appendingPdfPagesToReorderedPages) {
     loadPdf();
     page()->setBackgroundPdfPageNr(1);
@@ -603,4 +664,54 @@ TEST_F(UndoPagesLayers, openingAnImageLaysOutItsSize) {
     ASSERT_EQ(page()->getWidth(), 3000);
     EXPECT_GE(view()->getLayout()->getTotalPixelWidth(), 3000 * view()->getZoom());
     EXPECT_GE(view()->getLayout()->getTotalPixelHeight(), 2000 * view()->getZoom());
+}
+
+TEST_F(UndoPagesLayers, undoAndRedoDoNotAddPages) {
+    fire(Action::NEW_PAGE_AFTER);
+    fire(Action::NEW_PAGE_AFTER);
+    fire(Action::MOVE_PAGE_TOWARDS_BEGINNING);
+    ASSERT_EQ(pageNo(), 1);
+    // A whole page fits in the window, so scrolling to the last one reaches the end of the document
+    struct AppendOnScroll {
+        explicit AppendOnScroll(Control* c): control(c), zoom(c->getZoomControl()->getZoom()) {
+            const double height = control->getWindow()->getXournal()->getLayout()->getVisibleRect().height;
+            control->getZoomControl()->setZoom(0.9 * height / control->getCurrentPage()->getHeight());
+            // The new size is allocated later, and that selects the page in view
+            pump(300);
+            for (int i = 0; i < 50 && control->getCurrentPageNo() != 1; i++) {
+                control->getScrollHandler()->scrollToPage(1);
+                pump(100);
+            }
+            control->getSettings()->setEmptyLastPageAppend(EmptyLastPageAppendType::OnScrollToEndOfLastPage);
+        }
+        ~AppendOnScroll() {
+            control->getSettings()->setEmptyLastPageAppend(EmptyLastPageAppendType::Disabled);
+            control->getZoomControl()->setZoom(zoom);
+        }
+        Control* control;
+        double zoom;
+    } appendOnScroll(control);
+    ASSERT_EQ(pageNo(), 1);
+
+    const PageRef moved = page();
+    const std::string undoText = undo()->undoDescription();
+    fire(Action::UNDO);
+    EXPECT_EQ(doc()->getPageCount(), 3);
+    EXPECT_EQ(doc()->getPage(2), moved);
+    ASSERT_TRUE(undo()->canRedo());
+    fire(Action::REDO);
+    EXPECT_EQ(doc()->getPageCount(), 3);
+    EXPECT_EQ(doc()->getPage(1), moved);
+    EXPECT_EQ(undo()->undoDescription(), undoText);
+
+    // Scrolling there by hand still adds one
+    goTo(2);
+    ASSERT_EQ(doc()->getPageCount(), 3);
+    for (int i = 0; i < 50 && doc()->getPageCount() == 3; i++) {
+        view()->getLayout()->scrollRelative(0, -20);
+        pump();
+        view()->getLayout()->scrollRelative(0, 10000);
+        pump();
+    }
+    EXPECT_EQ(doc()->getPageCount(), 4);
 }

@@ -123,12 +123,8 @@ auto PenInputHandler::actionStart(InputEvent const& event) -> bool {
 
     ToolType toolType = toolHandler->getToolType();
 
-    if (toolType != TOOL_IMAGE) {
-        // Flag running input
-        this->inputRunning = true;
-    } else {
-        this->deviceClassPressed = false;
-    }
+    // Flag running input
+    this->inputRunning = true;
 
     this->penInWidget = true;
     this->sequenceStartPage = currentPage;
@@ -503,14 +499,18 @@ auto PenInputHandler::actionEnd(InputEvent const& event) -> bool {
 
     // Selections and single-page elements will always work on one page so we need to handle them differently
     if (this->sequenceStartPage && toolHandler->isSinglePageTool()) {
-        PositionInputData pos = getInputDataRelativeToCurrentPage(this->sequenceStartPage, event);
-        if (!toolHandler->acceptsOutOfPageEvents()) {
-            pos.x = std::clamp(pos.x, 0.0, static_cast<double>(this->sequenceStartPage->getDisplayWidth()));
-            pos.y = std::clamp(pos.y, 0.0, static_cast<double>(this->sequenceStartPage->getDisplayHeight()));
-        }
-        pos.pressure = this->filterPressure(pos, this->sequenceStartPage);
+        if (event.type == GRAB_BROKEN_EVENT && toolHandler->getToolType() == TOOL_IMAGE) {
+            this->sequenceStartPage->onSequenceCancelEvent(event.deviceId);
+        } else {
+            PositionInputData pos = getInputDataRelativeToCurrentPage(this->sequenceStartPage, event);
+            if (!toolHandler->acceptsOutOfPageEvents()) {
+                pos.x = std::clamp(pos.x, 0.0, static_cast<double>(this->sequenceStartPage->getDisplayWidth()));
+                pos.y = std::clamp(pos.y, 0.0, static_cast<double>(this->sequenceStartPage->getDisplayHeight()));
+            }
+            pos.pressure = this->filterPressure(pos, this->sequenceStartPage);
 
-        this->sequenceStartPage->onButtonReleaseEvent(pos);
+            this->sequenceStartPage->onButtonReleaseEvent(pos);
+        }
     } else {
         // Relay the event to the page
         XojPageView* currentPage = getPageAtCurrentPosition(event);

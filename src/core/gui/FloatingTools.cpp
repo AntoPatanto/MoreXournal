@@ -94,7 +94,9 @@ GtkWidget* FloatingTools::createZoom() {
     gtk_widget_set_halign(box, GTK_ALIGN_START);
     gtk_widget_set_valign(box, GTK_ALIGN_START);
 
-    gtk_box_pack_start(GTK_BOX(box),
+    GtkWidget* inner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+
+    gtk_box_pack_start(GTK_BOX(inner),
                        prepareButton(gtk_button_new(), Action::ZOOM_OUT, "mx-minus-symbolic", _("Zoom out")), false,
                        false, 0);
 
@@ -137,14 +139,19 @@ GtkWidget* FloatingTools::createZoom() {
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(value), popover);
     gtk_menu_button_set_direction(GTK_MENU_BUTTON(value), GTK_ARROW_UP);
     xoj::chrome::hideTooltipWhilePopupOpen(value, popover);
-    gtk_box_pack_start(GTK_BOX(box), value, false, false, 0);
+    gtk_box_pack_start(GTK_BOX(inner), value, false, false, 0);
 
-    gtk_box_pack_start(GTK_BOX(box), prepareButton(gtk_button_new(), Action::ZOOM_IN, "mx-plus-symbolic", _("Zoom in")),
-                       false, false, 0);
+    gtk_box_pack_start(GTK_BOX(inner),
+                       prepareButton(gtk_button_new(), Action::ZOOM_IN, "mx-plus-symbolic", _("Zoom in")), false, false,
+                       0);
     gtk_box_pack_start(
-            GTK_BOX(box),
+            GTK_BOX(inner),
             prepareButton(gtk_toggle_button_new(), Action::ZOOM_FIT, "mx-fit-symbolic", _("Zoom fit to screen")), false,
             false, 0);
+    // GTK shows no tooltips in a child of an overlay without a window of its own
+    GtkWidget* eventBox = gtk_event_box_new();
+    gtk_container_add(GTK_CONTAINER(eventBox), inner);
+    gtk_box_pack_start(GTK_BOX(box), eventBox, true, true, 0);
     gtk_widget_show_all(box);
     return box;
 }
@@ -245,7 +252,8 @@ auto FloatingTools::getChildPosition(GtkOverlay* overlay, GtkWidget* widget, Gdk
         allocation->x = std::clamp(centred, areaX + SIDE_GAP, std::max(areaX + SIDE_GAP, areaX + areaW - w - SIDE_GAP));
         allocation->y = areaY + TOP_GAP;
     } else {
-        allocation->x = isZoom ? areaX + areaW - w - CORNER_GAP : areaX + CORNER_GAP;
+        const bool onRight = isZoom != (gtk_widget_get_direction(GTK_WIDGET(overlay)) == GTK_TEXT_DIR_RTL);
+        allocation->x = onRight ? areaX + areaW - w - CORNER_GAP : areaX + CORNER_GAP;
         allocation->y = areaY + areaH - h - CORNER_GAP;
     }
     return true;

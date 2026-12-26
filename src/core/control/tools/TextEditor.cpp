@@ -705,6 +705,15 @@ void TextEditor::findPos(GtkTextIter* iter, double xPos, double yPos) const {
 
 auto TextEditor::getCurrentText() const -> std::string { return cloneToStdString(this->buffer.get()); }
 
+auto TextEditor::cloneEditedText() const -> std::unique_ptr<Text> {
+    if (bufferEmpty()) {
+        return nullptr;
+    }
+    auto text = this->textElement->cloneText();
+    text->setText(getCurrentText());
+    return text;
+}
+
 void TextEditor::updateTextElementContent() { this->textElement->setText(cloneToStdString(this->buffer.get())); }
 
 void TextEditor::contentsChanged(bool forceCreateUndoAction) {
@@ -1228,7 +1237,11 @@ void TextEditor::finalizeEdition() {
         Layer* layer = this->page->getSelectedLayer();
         auto [orig, origPos] = layer->removeElement(this->originalTextElement);
         auto ptr = this->textElement.get();
-        layer->addElement(std::move(this->textElement));
+        if (orig) [[likely]] {
+            layer->insertElement(std::move(this->textElement), origPos);
+        } else {
+            layer->addElement(std::move(this->textElement));
+        }
         doc->unlock();
 
         this->page->fireElementChanged(ptr);

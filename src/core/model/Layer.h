@@ -113,9 +113,9 @@ public:
     auto getName() const -> std::string;
 
     /**
-     * Sets custom name for the layer
+     * Sets custom name for the layer. Without a value, the layer gets the default name again.
      */
-    void setName(const std::string& newName);
+    void setName(std::optional<std::string> newName);
 
 private:
     std::vector<ElementPtr> elements;

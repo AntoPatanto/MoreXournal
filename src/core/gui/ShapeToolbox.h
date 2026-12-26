@@ -52,6 +52,8 @@ public:
     /// Commits any in-progress fill opacity slider drag before the selection is cleared or deleted
     void commitPendingEdits();
 
+    GtkWidget* getWidget() const { return this->box.get(); }
+
     /// Tracks an in-progress fill opacity drag so it always commits as a single undo step
     struct OpacityDrag {
         PageRef page;

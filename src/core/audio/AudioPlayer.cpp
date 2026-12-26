@@ -21,6 +21,7 @@ AudioPlayer::AudioPlayer(Control& control, const Settings& settings):
 AudioPlayer::~AudioPlayer() { this->abortPlayback(); }
 
 auto AudioPlayer::start(fs::path const& file, unsigned int timestamp) -> bool {
+    this->abortPlayback();
     this->currentPlayback = std::make_shared<char>();
 
     // Start the producer for reading the data
@@ -28,7 +29,11 @@ auto AudioPlayer::start(fs::path const& file, unsigned int timestamp) -> bool {
 
     // Start playing
     if (status) {
-        status = status && this->play();
+        status = this->play();
+    }
+
+    if (!status) {
+        this->stop();
     }
 
     return status;
@@ -48,6 +53,10 @@ void AudioPlayer::pause() {
 auto AudioPlayer::play() -> bool {
     if (this->portAudioConsumer->isPlaying()) {
         return false;
+    }
+
+    if (this->startOutputHook) {
+        return this->startOutputHook();
     }
 
     return this->portAudioConsumer->startPlaying();
