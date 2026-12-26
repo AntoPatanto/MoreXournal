@@ -38,10 +38,11 @@ class Image;
 class Layer;
 class Stroke;
 
-/// Elements of a layer that are not in the layer at the moment, because they are selected
+/// Elements of a layer that are not in the layer at the moment, because they are selected or not finished yet
 struct FloatingElements {
     const Layer* layer = nullptr;
     InsertionOrder elements;
+    const Element* replaced = nullptr;  ///< An element of the layer that one of the others is a newer version of
 };
 
 class SaveHandler {

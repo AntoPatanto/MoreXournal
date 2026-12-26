@@ -545,6 +545,100 @@ SAVE_TEST(autosaveKeepsTheSelectionAndWritesIt) {
     EXPECT_FALSE(fs::exists(autosave));
 }
 
+SAVE_TEST(autosaveHasTheTextThatIsBeingTyped) {
+    app.setPath(app.dir / "a.xopp");
+    ASSERT_TRUE(app.save());
+    app.control->getToolHandler()->selectTool(TOOL_TEXT);
+    auto click = [&](double x, double y) {
+        app.view()->onButtonPressEvent(app.position(x, y));
+        app.view()->onButtonReleaseEvent(app.position(x, y));
+    };
+    auto textsIn = [&](const fs::path& file) {
+        std::vector<std::string> res;
+        const auto doc = LoadHandler{}.loadDocument(file);
+        for (const Element* e: doc->getPage(0)->getSelectedLayer()->getElementsView()) {
+            res.push_back(static_cast<const Text*>(e)->getText());
+        }
+        return res;
+    };
+    auto autosave = [&] {
+        app.control->autosave();
+        return App::pumpUntil([&] { return !autosavesIn(app.dir).empty(); });
+    };
+    using Texts = std::vector<std::string>;
+
+    click(200, 200);
+    app.type(GDK_KEY_a);
+    const TextEditor* editor = app.window->getXournal()->getTextEditor();
+    const auto state = app.control->getUndoRedoHandler()->currentState();
+    ASSERT_TRUE(autosave());
+    App::pump(20);
+    EXPECT_EQ(textsIn(autosaveIn(app.dir)), Texts{"a"});
+    EXPECT_EQ(app.window->getXournal()->getTextEditor(), editor);
+    EXPECT_EQ(app.control->getUndoRedoHandler()->currentState(), state);
+    EXPECT_EQ(app.layer()->getElementsView().size(), 0U);
+
+    // Not again if nothing new was typed
+    fs::remove(autosaveIn(app.dir));
+    app.control->autosave();
+    App::pump(200);
+    EXPECT_TRUE(autosavesIn(app.dir).empty());
+    app.type(GDK_KEY_b);
+    ASSERT_TRUE(autosave());
+    App::pump(20);
+    EXPECT_EQ(textsIn(autosaveIn(app.dir)), Texts{"ab"});  // the cursor did not move
+
+    // A text that was already there is not written twice
+    ASSERT_TRUE(app.save());
+    ASSERT_EQ(app.layer()->getElementsView().size(), 1U);
+    const auto box = app.layer()->getElementsView()[0]->getBoundingBox();
+    click(box.x + box.width / 2, box.y + box.height / 2);
+    ASSERT_NE(app.window->getXournal()->getTextEditor(), nullptr);
+    ASSERT_NE(app.window->getXournal()->getTextEditor()->getCurrentText(), "");
+    app.control->autosave();  // nothing was typed yet
+    App::pump(200);
+    EXPECT_TRUE(autosavesIn(app.dir).empty());
+    app.type(GDK_KEY_End);
+    app.type(GDK_KEY_c);
+    ASSERT_TRUE(autosave());
+    App::pump(20);
+    EXPECT_EQ(textsIn(autosaveIn(app.dir)), Texts{"abc"});
+    EXPECT_EQ(textsIn(app.dir / "a.xopp"), Texts{"ab"});
+
+    // An emergency save has it, too
+    const auto recovery = app.dir / "emergencysave-1-2.xopp";
+    app.control->documentRecovered(recovery);
+    app.control->getUndoRedoHandler()->documentSaved(app.control->getUndoRedoHandler()->currentState());
+    emergencySave();
+    EXPECT_EQ(textsIn(recovery), Texts{"abc"});
+    app.window->getXournal()->endTextAllPages();
+}
+
+SAVE_TEST(autosaveHasTheUnfinishedSpline) {
+    app.setPath(app.dir / "a.xopp");
+    ASSERT_TRUE(app.save());
+    app.control->getToolHandler()->selectTool(TOOL_PEN);
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_SPLINE);
+    for (double x: {50., 100., 150.}) {
+        app.view()->onButtonPressEvent(app.position(x, 100 + x));
+        app.view()->onButtonReleaseEvent(app.position(x, 100 + x));
+    }
+    app.control->autosave();
+    ASSERT_TRUE(App::pumpUntil([&] { return !autosavesIn(app.dir).empty(); }));
+    App::pump(20);
+    ASSERT_EQ(strokesIn(autosaveIn(app.dir)).size(), 1U);
+    EXPECT_NEAR(strokesIn(autosaveIn(app.dir))[0], 50, 1);
+    EXPECT_FALSE(app.changed());
+
+    // The spline goes on
+    app.view()->onButtonPressEvent(app.position(200, 400));
+    app.view()->onButtonReleaseEvent(app.position(200, 400));
+    EXPECT_TRUE(app.save());
+    ASSERT_EQ(app.layer()->getElementsView().size(), 1U);
+    EXPECT_NEAR(app.layer()->getElementsView()[0]->getBoundingBox().width, 150, 5);
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_DEFAULT);
+}
+
 SAVE_TEST(failedAutosaveIsTriedAgain) {
     app.setPath(app.dir / "missing" / "a.xopp");
     app.draw(10);

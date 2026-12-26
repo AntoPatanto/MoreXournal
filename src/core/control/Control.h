@@ -157,6 +157,9 @@ public:
 
     /// Copies of the elements that are not on their layer at the moment, as they would be put back
     FloatingElements getFloatingElements() const;
+    /// What the user is typing or drawing and has not finished yet, in a form that is only good to compare it with a
+    /// later state. Empty if there is nothing. It does not count as a change for the UndoRedoHandler.
+    std::string describePendingInput() const;
 
     /**
      * Close the current document, prompting to save unsaved changes.
@@ -588,6 +591,7 @@ private:
      */
     guint autosaveTimeout = 0;
     fs::path lastAutosaveFilename;
+    std::string autosavedInput;  ///< describePendingInput() at the last autosave
     bool isAutosaving = false;
     bool autosaveFailed = false;
 

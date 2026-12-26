@@ -68,7 +68,7 @@ void emergencySave() {
         return;
     }
 
-    if (!ctrl->getUndoRedoHandler()->isChanged()) {
+    if (!ctrl->getUndoRedoHandler()->isChanged() && ctrl->describePendingInput().empty()) {
         std::cerr << "There are no unsaved changes to recover" << std::endl;
         return;
     }

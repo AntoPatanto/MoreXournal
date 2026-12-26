@@ -115,8 +115,10 @@
 #include "util/i18n.h"                                  // for _, FS
 #include "util/raii/GVariantSPtr.h"                     // for GVariantSPtr
 #include "util/safe_casts.h"                            // for as_unsigned
+#include "util/serializing/BinObjectEncoding.h"         // for BinO...
 #include "util/serializing/InputStreamException.h"      // for Inpu...
 #include "util/serializing/ObjectInputStream.h"         // for Obje...
+#include "util/serializing/ObjectOutputStream.h"        // for Obje...
 #include "view/CompassView.h"                           // for Comp...
 #include "view/SetsquareView.h"                         // for Sets...
 #include "view/overlays/OverlayView.h"                  // for Over...
@@ -369,21 +371,26 @@ void Control::initWindow(MainWindow* win, bool disableAudio) {
 }
 
 auto Control::autosaveCallback(Control* control) -> bool {
-    if (control->isAutosaving || !control->undoRedo->isChangedAutosave()) {
+    auto input = control->describePendingInput();
+    if (control->isAutosaving || (!control->undoRedo->isChangedAutosave() && input == control->autosavedInput)) {
         // do nothing, nothing changed
         return true;
     }
 
     // This must not disturb what the user is doing: selections stay open, and are written along
     control->isAutosaving = true;
-    auto* job = new AutosaveJob(control, [control](const std::string& error) {
-        control->isAutosaving = false;
-        // The next autosave tries again. If it keeps failing, saying so once is enough.
-        if (!error.empty() && !control->autosaveFailed) {
-            XojMsgBox::showErrorToUser(control->getGtkWindow(), FS(_F("Error while autosaving: {1}") % error));
-        }
-        control->autosaveFailed = !error.empty();
-    });
+    auto* job = new AutosaveJob(
+            control, [control, input = std::move(input), session = control->documentSession](const std::string& error) {
+                control->isAutosaving = false;
+                if (error.empty() && session == control->documentSession) {
+                    control->autosavedInput = input;
+                }
+                // The next autosave tries again. If it keeps failing, saying so once is enough.
+                if (!error.empty() && !control->autosaveFailed) {
+                    XojMsgBox::showErrorToUser(control->getGtkWindow(), FS(_F("Error while autosaving: {1}") % error));
+                }
+                control->autosaveFailed = !error.empty();
+            });
     control->scheduler->addJob(job, JOB_PRIORITY_NONE);
     job->unref();
 
@@ -2482,17 +2489,46 @@ auto Control::getFloatingElements() const -> FloatingElements {
             return {handler->getLayer(), handler->cloneMovedElements()};
         }
     }
-    const EditSelection* selection = xournal->getSelection();
-    if (!selection) {
-        return {};
+    FloatingElements res;
+    if (const EditSelection* selection = xournal->getSelection(); selection) {
+        res.layer = selection->getView()->getPage()->getSelectedLayer();
+        auto elements = selection->cloneTransformedElements();
+        const auto& order = selection->getInsertionOrder();
+        for (size_t i = 0; i < elements.size(); ++i) {
+            res.elements.emplace_back(std::move(elements[i]), order[i].pos);
+        }
+        return res;
     }
-    FloatingElements res{selection->getView()->getPage()->getSelectedLayer(), {}};
-    auto elements = selection->cloneTransformedElements();
-    const auto& order = selection->getInsertionOrder();
-    for (size_t i = 0; i < elements.size(); ++i) {
-        res.elements.emplace_back(std::move(elements[i]), order[i].pos);
+    for (const auto& view: xournal->getViewPages()) {
+        if (auto input = view->clonePendingInput(); input.element) {
+            res.layer = view->getPage()->getSelectedLayer();
+            res.elements.emplace_back(std::move(input.element));  // Finishing it also puts it on top
+            res.replaced = input.original;
+            break;
+        }
     }
     return res;
+}
+
+auto Control::describePendingInput() const -> std::string {
+    if (!this->win) {
+        return {};
+    }
+    auto serialize = [](const Element& e) {
+        ObjectOutputStream out(new BinObjectEncoding());
+        e.serialize(out);
+        GString* data = out.stealData();
+        std::string res(data->str, data->len);
+        g_string_free(data, true);
+        return res;
+    };
+    for (const auto& view: this->win->getXournal()->getViewPages()) {
+        if (const auto input = view->clonePendingInput(); input.element) {
+            auto res = serialize(*input.element);
+            return input.original && serialize(*input.original) == res ? std::string() : res;
+        }
+    }
+    return {};
 }
 
 void Control::quit(bool allowCancel) {
@@ -2611,6 +2647,7 @@ void Control::closeDocument() {
 
     this->scheduler->removeAllJobs();
     this->scheduler->finishTask();  // Finish current task. Must be called to finish pending saves.
+    this->autosavedInput.clear();
 
     this->doc->lock();
     this->doc->clearDocument(true);

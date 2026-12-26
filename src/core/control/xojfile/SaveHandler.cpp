@@ -238,6 +238,9 @@ void SaveHandler::visitLayer(XmlNode* page, const Layer* l) {
     static const InsertionOrder NONE;
     const auto& selected = this->floating && this->floating->layer == l ? this->floating->elements : NONE;
     for (const Element* e: xoj::plugin::layerElementsWithSelection(l, selected)) {
+        if (this->floating && e == this->floating->replaced) {
+            continue;
+        }
         if (e->getType() == ELEMENT_STROKE) {
             auto* s = dynamic_cast<const Stroke*>(e);
             auto* stroke = new XmlPointNode(TAG_NAMES[TagType::STROKE]);

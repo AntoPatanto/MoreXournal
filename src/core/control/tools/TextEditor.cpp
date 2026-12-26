@@ -705,6 +705,15 @@ void TextEditor::findPos(GtkTextIter* iter, double xPos, double yPos) const {
 
 auto TextEditor::getCurrentText() const -> std::string { return cloneToStdString(this->buffer.get()); }
 
+auto TextEditor::cloneEditedText() const -> std::unique_ptr<Text> {
+    if (bufferEmpty()) {
+        return nullptr;
+    }
+    auto text = this->textElement->cloneText();
+    text->setText(getCurrentText());
+    return text;
+}
+
 void TextEditor::updateTextElementContent() { this->textElement->setText(cloneToStdString(this->buffer.get())); }
 
 void TextEditor::contentsChanged(bool forceCreateUndoAction) {
