@@ -7,6 +7,7 @@
  * @license GNU GPLv2 or later
  */
 
+#include <chrono>
 #include <cstdlib>
 #include <future>
 #include <memory>
@@ -22,6 +23,7 @@
 #include "control/Control.h"
 #include "control/ToolHandler.h"
 #include "control/jobs/XournalScheduler.h"
+#include "control/mcp/McpHttp.h"
 #include "control/mcp/McpServer.h"
 #include "control/mcp/McpToken.h"
 #include "control/mcp/McpTools.h"
@@ -31,11 +33,13 @@
 #include "control/tools/TextEditor.h"
 #include "dialog/GtkTest.h"
 #include "gui/GladeSearchpath.h"
+#include "gui/Layout.h"
 #include "gui/MainWindow.h"
 #include "gui/PageView.h"
 #include "gui/XournalView.h"
 #include "gui/dialog/McpSettingsPanel.h"
 #include "gui/inputdevices/PositionInputData.h"
+#include "gui/widgets/XournalWidget.h"
 #include "model/Document.h"
 #include "model/Layer.h"
 #include "model/Link.h"
@@ -78,8 +82,12 @@ struct App {
         pump(100);
     }
     ~App() {
-        xournal()->clearSelection();
-        control->getScheduler()->stop();
+        if (window) {
+            xournal()->clearSelection();
+        }
+        if (control) {
+            control->getScheduler()->stop();
+        }
         window.reset();
         control.reset();
     }
@@ -384,3 +392,301 @@ TEST(McpSettingsPanelTest, recognisesItsOwnAppImage) {
     EXPECT_FALSE(McpSettingsPanel::isOwnAppImage("", own.c_str(), exeDir));
     fs::remove_all(root);
 }
+
+namespace {
+
+void emitButtonOnXournal(XournalView* xournal, GdkEventType type, double layoutX, double layoutY, guint32 ts) {
+    GtkWidget* widget = xournal->getWidget();
+    GdkDisplay* display = gtk_widget_get_display(widget);
+    GdkDevice* device = gdk_seat_get_pointer(gdk_display_get_default_seat(display));
+    const double scrollX = gtk_adjustment_get_value(GTK_XOURNAL(widget)->hadjustment);
+    const double scrollY = gtk_adjustment_get_value(GTK_XOURNAL(widget)->vadjustment);
+
+    GdkEvent* ev = gdk_event_new(type);
+    ev->button.window = gtk_widget_get_window(widget);
+    if (ev->button.window) {
+        g_object_ref(ev->button.window);
+    }
+    ev->button.device = device;
+    gdk_event_set_source_device(ev, device);
+    ev->button.button = 1;
+    ev->button.time = ts;
+    ev->button.x = layoutX - scrollX;
+    ev->button.y = layoutY - scrollY;
+    ev->button.x_root = ev->button.x;
+    ev->button.y_root = ev->button.y;
+
+    gboolean handled = FALSE;
+    g_signal_emit_by_name(widget, "event", ev, &handled);
+    gdk_event_free(ev);
+}
+
+class FakePortServer {
+public:
+    explicit FakePortServer(std::function<void(GSocketConnection*)> handler): listener(g_socket_listener_new()) {
+        port = g_socket_listener_add_any_inet_port(listener, nullptr, nullptr);
+        thread = std::thread([this, handler = std::move(handler)] {
+            GMainContext* context = g_main_context_new();
+            g_main_context_push_thread_default(context);
+            while (!g_cancellable_is_cancelled(cancellable)) {
+                GSocketConnection* c = g_socket_listener_accept(listener, nullptr, cancellable, nullptr);
+                if (!c) {
+                    break;
+                }
+                handler(c);
+                g_object_unref(c);
+            }
+            g_main_context_pop_thread_default(context);
+            g_main_context_unref(context);
+        });
+    }
+    FakePortServer(const FakePortServer&) = delete;
+    FakePortServer& operator=(const FakePortServer&) = delete;
+    ~FakePortServer() {
+        g_cancellable_cancel(cancellable);
+        g_socket_listener_close(listener);
+        thread.join();
+        g_object_unref(listener);
+        g_object_unref(cancellable);
+    }
+
+    uint16_t port = 0;
+
+private:
+    GSocketListener* listener;
+    GCancellable* cancellable = g_cancellable_new();
+    std::thread thread;
+};
+
+void findMcpNoticeBar(GtkWidget* w, gpointer out) {
+    if (*static_cast<GtkWidget**>(out) != nullptr) {
+        return;
+    }
+    if (GTK_IS_INFO_BAR(w) && gtk_style_context_has_class(gtk_widget_get_style_context(w), "mx-notice")) {
+        *static_cast<GtkWidget**>(out) = w;
+        return;
+    }
+    if (GTK_IS_CONTAINER(w)) {
+        gtk_container_foreach(GTK_CONTAINER(w), findMcpNoticeBar, out);
+    }
+}
+
+void findFirstLabelText(GtkWidget* w, gpointer out) {
+    auto* text = static_cast<std::string*>(out);
+    if (!text->empty()) {
+        return;
+    }
+    if (GTK_IS_LABEL(w)) {
+        const char* s = gtk_label_get_text(GTK_LABEL(w));
+        if (s && *s != '\0') {
+            *text = s;
+        }
+        return;
+    }
+    if (GTK_IS_CONTAINER(w)) {
+        gtk_container_foreach(GTK_CONTAINER(w), findFirstLabelText, out);
+    }
+}
+
+GtkWidget* getMcpNoticeBar(MainWindow* window) {
+    GtkWidget* bar = nullptr;
+    findMcpNoticeBar(window->getWindow(), &bar);
+    return bar;
+}
+
+std::string getNoticeText(GtkWidget* bar) {
+    std::string text;
+    if (bar) {
+        findFirstLabelText(gtk_info_bar_get_content_area(GTK_INFO_BAR(bar)), &text);
+    }
+    return text;
+}
+
+}  // namespace
+
+MCP_TEST(getDocumentInfoRejectsUnknownArguments) {
+    const auto res = app.call("get_document_info", {{"unexpected_arg", true}});
+    EXPECT_TRUE(res.isError);
+    EXPECT_NE(messageOf(res).find("unexpected_arg"), std::string::npos) << messageOf(res);
+}
+
+MCP_TEST(isUserWritingBlocksDuringStrokeAndClearsAfterMarginClick) {
+    app.control->selectTool(TOOL_PEN);
+    // Avoid stroke filter cancelling a quick click
+    app.control->getSettings()->setStrokeFilterEnabled(false);
+
+    XojPageView* pv = app.xournal()->getViewFor(0);
+    ASSERT_NE(pv, nullptr);
+    const auto pagePos = pv->getPixelPosition();
+    const double marginX = static_cast<double>(pagePos.x + pv->getDisplayWidth()) + 50.0;
+    const double marginY = static_cast<double>(pagePos.y) + 50.0;
+    ASSERT_EQ(app.xournal()->getLayout()->getPageViewAt(static_cast<int>(marginX), static_cast<int>(marginY)), nullptr);
+
+    // Click outside the page before any click on a page (lastHitEvent is empty)
+    emitButtonOnXournal(app.xournal(), GDK_BUTTON_PRESS, marginX, marginY, 100);
+    EXPECT_TRUE(app.xournal()->isUserWriting());
+    EXPECT_EQ(app.control->getToolHandler()->getToolType(), TOOL_HAND);
+
+    emitButtonOnXournal(app.xournal(), GDK_BUTTON_RELEASE, marginX, marginY, 150);
+    EXPECT_FALSE(app.xournal()->isUserWriting());
+    EXPECT_EQ(app.control->getToolHandler()->getToolType(), TOOL_PEN);
+    EXPECT_FALSE(app.call("add_page").isError);
+    EXPECT_FALSE(app.call("go_to_page", {{"page", 1}}).isError);
+
+    // During a stroke on the page, isUserWriting() blocks add_page and go_to_page
+    const double pageX = static_cast<double>(pagePos.x) + 50.0;
+    const double pageY = static_cast<double>(pagePos.y) + 50.0;
+    ASSERT_EQ(app.xournal()->getLayout()->getPageViewAt(static_cast<int>(pageX), static_cast<int>(pageY)), pv);
+
+    emitButtonOnXournal(app.xournal(), GDK_BUTTON_PRESS, pageX, pageY, 200);
+    EXPECT_TRUE(app.xournal()->isUserWriting());
+    for (const auto& [tool, args]:
+         std::vector<std::pair<const char*, json>>{{"add_page", {{"after", 0}}}, {"go_to_page", {{"page", 1}}}}) {
+        const auto res = app.call(tool, args);
+        EXPECT_TRUE(res.isError);
+        EXPECT_EQ(messageOf(res), WRITING_ERROR);
+    }
+
+    emitButtonOnXournal(app.xournal(), GDK_BUTTON_RELEASE, pageX + 20.0, pageY + 20.0, 250);
+    EXPECT_FALSE(app.xournal()->isUserWriting());
+    EXPECT_FALSE(app.call("go_to_page", {{"page", 1}}).isError);
+}
+
+MCP_TEST(portConflictNoticeIsAsyncDistinguishesNoAnswerAndResets) {
+    const std::string token = generateToken();
+    Settings* settings = app.control->getSettings();
+    const int oldPort = settings->getMcpPort();
+    settings->setMcpToken(token);
+
+    // 1. Silent server (no answer): applyMcpSettings() must not block the main thread,
+    // and the notice must not accuse another program of stealing the token.
+    {
+        FakePortServer silent([](GSocketConnection* c) {
+            char buf[256];
+            readUntilDeadline(c, buf, sizeof(buf), std::chrono::steady_clock::now() + std::chrono::seconds(2));
+            readUntilDeadline(c, buf, sizeof(buf), std::chrono::steady_clock::now() + std::chrono::seconds(2));
+        });
+        settings->setMcpPort(silent.port);
+        settings->setMcpEnabled(true);
+
+        const auto t0 = std::chrono::steady_clock::now();
+        app.control->applyMcpSettings();
+        const auto elapsed = std::chrono::steady_clock::now() - t0;
+        EXPECT_LT(elapsed, std::chrono::milliseconds(300));
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (!getMcpNoticeBar(app.window.get()) && std::chrono::steady_clock::now() < deadline) {
+            pump(20);
+        }
+        GtkWidget* bar = getMcpNoticeBar(app.window.get());
+        ASSERT_NE(bar, nullptr);
+        const std::string text = getNoticeText(bar);
+        EXPECT_NE(text.find(std::to_string(silent.port)), std::string::npos) << text;
+        EXPECT_EQ(text.find("create a new token"), std::string::npos) << text;
+
+        // 2. Switching to another conflicting port while the notice is visible must update the notice
+        {
+            FakePortServer liar([](GSocketConnection* c) {
+                char buf[512];
+                readUntilDeadline(c, buf, sizeof(buf), std::chrono::steady_clock::now() + std::chrono::seconds(2));
+                const std::string resp = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+                g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(c)), resp.data(), resp.size(),
+                                          nullptr, nullptr, nullptr);
+            });
+            settings->setMcpPort(liar.port);
+            app.control->applyMcpSettings();
+
+            const auto liarDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            std::string liarText;
+            while (std::chrono::steady_clock::now() < liarDeadline) {
+                if (GtkWidget* updated = getMcpNoticeBar(app.window.get())) {
+                    liarText = getNoticeText(updated);
+                    if (liarText.find(std::to_string(liar.port)) != std::string::npos) {
+                        break;
+                    }
+                }
+                pump(20);
+            }
+            EXPECT_NE(liarText.find(std::to_string(liar.port)), std::string::npos) << liarText;
+            EXPECT_NE(liarText.find("create a new token"), std::string::npos) << liarText;
+
+            // 3. Closing the notice by hand must keep it closed for the same conflict
+            GtkWidget* liarBar = getMcpNoticeBar(app.window.get());
+            ASSERT_NE(liarBar, nullptr);
+            gtk_info_bar_response(GTK_INFO_BAR(liarBar), GTK_RESPONSE_CLOSE);
+            pump(50);
+            EXPECT_EQ(getMcpNoticeBar(app.window.get()), nullptr);
+
+            app.control->retryMcpPort();
+            pump(200);
+            EXPECT_EQ(getMcpNoticeBar(app.window.get()), nullptr);
+        }
+    }
+
+    // 4. Once the port is free, retryMcpPort() binds it and resets the notice state so a later conflict shows again
+    pump(100);
+    app.control->retryMcpPort();
+    EXPECT_TRUE(app.control->getMcpServer()->isRunning());
+
+    McpServer otherWindow([](const std::string&, const nlohmann::json&) { return ToolCallResult::text("ok"); }, "1");
+    ASSERT_TRUE(otherWindow.start(0, token, false)) << otherWindow.getLastError();
+    settings->setMcpPort(otherWindow.getBoundPort());
+    app.control->applyMcpSettings();
+
+    const auto otherDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!getMcpNoticeBar(app.window.get()) && std::chrono::steady_clock::now() < otherDeadline) {
+        pump(20);
+    }
+    GtkWidget* otherBar = getMcpNoticeBar(app.window.get());
+    ASSERT_NE(otherBar, nullptr);
+    EXPECT_NE(getNoticeText(otherBar).find("another MoreXournal window"), std::string::npos) << getNoticeText(otherBar);
+
+    settings->setMcpEnabled(false);
+    app.control->applyMcpSettings();
+    EXPECT_EQ(getMcpNoticeBar(app.window.get()), nullptr);
+
+    // 5. Re-enabling MCP after switching it off must show the notice again for the same conflict
+    settings->setMcpEnabled(true);
+    app.control->applyMcpSettings();
+    const auto reenableDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!getMcpNoticeBar(app.window.get()) && std::chrono::steady_clock::now() < reenableDeadline) {
+        pump(20);
+    }
+    ASSERT_NE(getMcpNoticeBar(app.window.get()), nullptr);
+
+    settings->setMcpEnabled(false);
+    settings->setMcpPort(oldPort);
+    app.control->applyMcpSettings();
+    EXPECT_EQ(getMcpNoticeBar(app.window.get()), nullptr);
+}
+
+class McpToolsTest_destroyingWindowDuringPortProbeIsSafe: public GtkTest {
+    void runTest(GtkApplication* gtkApp) override {
+        FakePortServer silent([](GSocketConnection* c) {
+            char buf[256];
+            readUntilDeadline(c, buf, sizeof(buf), std::chrono::steady_clock::now() + std::chrono::seconds(2));
+            readUntilDeadline(c, buf, sizeof(buf), std::chrono::steady_clock::now() + std::chrono::seconds(2));
+        });
+
+        {
+            App app(gtkApp);
+            Settings* settings = app.control->getSettings();
+            const int oldPort = settings->getMcpPort();
+            settings->setMcpToken(generateToken());
+            settings->setMcpPort(silent.port);
+            settings->setMcpEnabled(true);
+            app.control->applyMcpSettings();
+            // Destroy window while the off-thread port probe is still in flight
+            app.xournal()->clearSelection();
+            app.control->getScheduler()->stop();
+            app.control->stopMcpServer();
+            app.window.reset();
+            settings->setMcpEnabled(false);
+            settings->setMcpPort(oldPort);
+            app.control.reset();
+        }
+        // Pump long enough for any pending async completion callback to fire
+        pump(1200);
+    }
+};
+TEST_F(McpToolsTest_destroyingWindowDuringPortProbeIsSafe, works) {}

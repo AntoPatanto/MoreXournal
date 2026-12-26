@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 #include <limits>
 #include <mutex>
 #include <shared_mutex>
@@ -43,8 +44,80 @@ namespace xoj::mcp {
 
 namespace {
 
-auto isStrictInt(const nlohmann::json& j) -> bool {
-    return (j.is_number_integer() || j.is_number_unsigned()) && !j.is_boolean();
+struct ParsedInt {
+    enum class Kind { SIGNED, UNSIGNED, ABOVE_UINT64, BELOW_INT64 };
+    Kind kind = Kind::SIGNED;
+    int64_t signedVal = 0;
+    uint64_t unsignedVal = 0;
+    std::string display;
+
+    auto asNonNegative() const -> std::optional<uint64_t> {
+        if (kind == Kind::UNSIGNED) {
+            return unsignedVal;
+        }
+        if (kind == Kind::SIGNED && signedVal >= 0) {
+            return static_cast<uint64_t>(signedVal);
+        }
+        return std::nullopt;
+    }
+
+    auto clampToInt(int lo, int hi) const -> int {
+        switch (kind) {
+            case Kind::ABOVE_UINT64:
+                return hi;
+            case Kind::BELOW_INT64:
+                return lo;
+            case Kind::UNSIGNED:
+                return unsignedVal >= static_cast<uint64_t>(hi) ? hi : std::max<int>(lo, static_cast<int>(unsignedVal));
+            case Kind::SIGNED:
+                return static_cast<int>(std::clamp<int64_t>(signedVal, lo, hi));
+        }
+        return lo;
+    }
+};
+
+// JSON does not distinguish 1 from 1.0, and uint64 values above INT64_MAX must not wrap through int64_t.
+auto parseJsonInteger(const nlohmann::json& j) -> std::optional<ParsedInt> {
+    if (j.is_boolean()) {
+        return std::nullopt;
+    }
+    if (j.is_number_unsigned()) {
+        const uint64_t u = j.get<uint64_t>();
+        return ParsedInt{ParsedInt::Kind::UNSIGNED, 0, u, std::to_string(u)};
+    }
+    if (j.is_number_integer()) {
+        const int64_t s = j.get<int64_t>();
+        return ParsedInt{ParsedInt::Kind::SIGNED, s, 0, std::to_string(s)};
+    }
+    if (j.is_number_float()) {
+        const double d = j.get<double>();
+        if (!std::isfinite(d) || std::trunc(d) != d) {
+            return std::nullopt;
+        }
+        if (d >= 0.0) {
+            if (d < std::ldexp(1.0, 64)) {
+                const uint64_t u = static_cast<uint64_t>(d);
+                return ParsedInt{ParsedInt::Kind::UNSIGNED, 0, u, std::to_string(u)};
+            }
+            return ParsedInt{ParsedInt::Kind::ABOVE_UINT64, 0, 0, j.dump()};
+        }
+        if (d >= -std::ldexp(1.0, 63)) {
+            const int64_t s = static_cast<int64_t>(d);
+            return ParsedInt{ParsedInt::Kind::SIGNED, s, 0, std::to_string(s)};
+        }
+        return ParsedInt{ParsedInt::Kind::BELOW_INT64, 0, 0, j.dump()};
+    }
+    return std::nullopt;
+}
+
+auto findUnknownParameter(const nlohmann::json& obj, std::initializer_list<std::string_view> allowed)
+        -> std::optional<std::string> {
+    for (const auto& [key, val]: obj.items()) {
+        if (std::find(allowed.begin(), allowed.end(), std::string_view(key)) == allowed.end()) {
+            return key;
+        }
+    }
+    return std::nullopt;
 }
 
 auto isFiniteNumber(const nlohmann::json& j, double& out) -> bool {
@@ -65,16 +138,17 @@ auto validatePageNumber1Based(const nlohmann::json& j, size_t pageCount, size_t&
         err = "The document has no pages";
         return false;
     }
-    if (!isStrictInt(j)) {
+    auto parsed = parseJsonInteger(j);
+    if (!parsed) {
         err = "Parameter 'page' must be an integer";
         return false;
     }
-    int64_t p = j.get<int64_t>();
-    if (p < 1 || static_cast<uint64_t>(p) > pageCount) {
-        err = "Page " + std::to_string(p) + " is out of range (1.." + std::to_string(pageCount) + ")";
+    auto nonNeg = parsed->asNonNegative();
+    if (!nonNeg || *nonNeg < 1 || *nonNeg > pageCount) {
+        err = "Page " + parsed->display + " is out of range (1.." + std::to_string(pageCount) + ")";
         return false;
     }
-    outZeroBased = static_cast<size_t>(p - 1);
+    outZeroBased = static_cast<size_t>(*nonNeg - 1);
     return true;
 }
 
@@ -258,7 +332,14 @@ void collectElement(const Element* elem, bool includePoints, ContentLimits& limi
     }
 }
 
-auto handleGetDocumentInfo(Control* control) -> ToolCallResult {
+auto handleGetDocumentInfo(Control* control, const nlohmann::json& args) -> ToolCallResult {
+    if (!args.is_object()) {
+        return ToolCallResult::text("Arguments must be a JSON object", true);
+    }
+    if (auto unknown = findUnknownParameter(args, {}); unknown.has_value()) {
+        return ToolCallResult::text("Unknown parameter '" + *unknown + "'", true);
+    }
+
     Document* doc = control->getDocument();
     if (!doc) {
         return ToolCallResult::text("No document is open", true);
@@ -893,6 +974,9 @@ auto validatePageImageArgs(const nlohmann::json& args, size_t pageCount, size_t 
     if (!args.is_object()) {
         return std::string("Arguments must be a JSON object");
     }
+    if (auto unknown = findUnknownParameter(args, {"page", "max_size_px"}); unknown.has_value()) {
+        return "Unknown parameter '" + *unknown + "'";
+    }
     if (pageCount == 0) {
         return std::string("The document has no pages");
     }
@@ -908,11 +992,11 @@ auto validatePageImageArgs(const nlohmann::json& args, size_t pageCount, size_t 
     }
 
     if (args.contains("max_size_px") && !args["max_size_px"].is_null()) {
-        if (!isStrictInt(args["max_size_px"])) {
+        auto parsed = parseJsonInteger(args["max_size_px"]);
+        if (!parsed) {
             return std::string("Parameter 'max_size_px' must be an integer");
         }
-        int64_t val = args["max_size_px"].get<int64_t>();
-        out.maxSizePx = static_cast<int>(std::clamp<int64_t>(val, MIN_PAGE_IMAGE_MAX_PX, MAX_PAGE_IMAGE_MAX_PX));
+        out.maxSizePx = parsed->clampToInt(MIN_PAGE_IMAGE_MAX_PX, MAX_PAGE_IMAGE_MAX_PX);
     }
 
     return out;
@@ -922,6 +1006,9 @@ auto validatePageContentArgs(const nlohmann::json& args, size_t pageCount, size_
         -> ValidationResult<PageContentArgs> {
     if (!args.is_object()) {
         return std::string("Arguments must be a JSON object");
+    }
+    if (auto unknown = findUnknownParameter(args, {"page", "include_points"}); unknown.has_value()) {
+        return "Unknown parameter '" + *unknown + "'";
     }
     if (pageCount == 0) {
         return std::string("The document has no pages");
@@ -952,6 +1039,10 @@ auto validateAddTextArgs(const nlohmann::json& args, size_t pageCount,
         -> ValidationResult<AddTextArgs> {
     if (!args.is_object()) {
         return std::string("Arguments must be a JSON object");
+    }
+    if (auto unknown = findUnknownParameter(args, {"page", "x", "y", "text", "color", "font_size"});
+        unknown.has_value()) {
+        return "Unknown parameter '" + *unknown + "'";
     }
 
     AddTextArgs out;
@@ -1017,6 +1108,9 @@ auto validateAddStrokesArgs(const nlohmann::json& args, size_t pageCount,
     if (!args.is_object()) {
         return std::string("Arguments must be a JSON object");
     }
+    if (auto unknown = findUnknownParameter(args, {"page", "strokes"}); unknown.has_value()) {
+        return "Unknown parameter '" + *unknown + "'";
+    }
 
     AddStrokesArgs out;
     if (!args.contains("page")) {
@@ -1042,6 +1136,9 @@ auto validateAddStrokesArgs(const nlohmann::json& args, size_t pageCount,
         const auto& sObj = args["strokes"][sIdx];
         if (!sObj.is_object()) {
             return std::string("Each entry in 'strokes' must be an object");
+        }
+        if (auto unknown = findUnknownParameter(sObj, {"points", "color", "width"}); unknown.has_value()) {
+            return "Unknown stroke parameter '" + *unknown + "'";
         }
         if (!sObj.contains("points") || !sObj["points"].is_array() || sObj["points"].size() < 2) {
             return std::string("Each stroke must have a 'points' array with at least 2 [x, y] pairs");
@@ -1099,6 +1196,11 @@ auto validateAddShapeArgs(const nlohmann::json& args, size_t pageCount,
         -> ValidationResult<AddShapeArgs> {
     if (!args.is_object()) {
         return std::string("Arguments must be a JSON object");
+    }
+    if (auto unknown = findUnknownParameter(args, {"page", "type", "x1", "y1", "x2", "y2", "stroke_color", "width",
+                                                   "fill_color", "fill_opacity", "line_style"});
+        unknown.has_value()) {
+        return "Unknown parameter '" + *unknown + "'";
     }
 
     AddShapeArgs out;
@@ -1183,14 +1285,15 @@ auto validateAddShapeArgs(const nlohmann::json& args, size_t pageCount,
     }
 
     if (args.contains("fill_opacity") && !args["fill_opacity"].is_null()) {
-        if (!isStrictInt(args["fill_opacity"])) {
+        auto parsed = parseJsonInteger(args["fill_opacity"]);
+        if (!parsed) {
             return std::string("Parameter 'fill_opacity' must be an integer between 0 and 255");
         }
-        int64_t op = args["fill_opacity"].get<int64_t>();
-        if (op < 0 || op > 255) {
+        auto nonNeg = parsed->asNonNegative();
+        if (!nonNeg || *nonNeg > 255) {
             return std::string("Parameter 'fill_opacity' must be between 0 and 255");
         }
-        out.fillOpacity = static_cast<int>(op);
+        out.fillOpacity = static_cast<int>(*nonNeg);
     }
 
     if (args.contains("line_style") && !args["line_style"].is_null()) {
@@ -1212,18 +1315,22 @@ auto validateAddPageArgs(const nlohmann::json& args, size_t pageCount, size_t cu
     if (!args.is_object()) {
         return std::string("Arguments must be a JSON object");
     }
+    if (auto unknown = findUnknownParameter(args, {"after"}); unknown.has_value()) {
+        return "Unknown parameter '" + *unknown + "'";
+    }
 
     AddPageArgs out;
     if (args.contains("after") && !args["after"].is_null()) {
-        if (!isStrictInt(args["after"])) {
+        auto parsed = parseJsonInteger(args["after"]);
+        if (!parsed) {
             return std::string("Parameter 'after' must be an integer");
         }
-        int64_t after = args["after"].get<int64_t>();
-        if (after < 0 || static_cast<uint64_t>(after) > pageCount) {
-            return std::string("Parameter 'after' (" + std::to_string(after) + ") is out of range (0.." +
+        auto nonNeg = parsed->asNonNegative();
+        if (!nonNeg || *nonNeg > pageCount) {
+            return std::string("Parameter 'after' (" + parsed->display + ") is out of range (0.." +
                                std::to_string(pageCount) + ")");
         }
-        out.insertPosition = static_cast<size_t>(after);
+        out.insertPosition = static_cast<size_t>(*nonNeg);
     } else {
         out.insertPosition = std::min(currentPageIndex + 1, pageCount);
     }
@@ -1234,6 +1341,9 @@ auto validateAddPageArgs(const nlohmann::json& args, size_t pageCount, size_t cu
 auto validateGoToPageArgs(const nlohmann::json& args, size_t pageCount) -> ValidationResult<GoToPageArgs> {
     if (!args.is_object()) {
         return std::string("Arguments must be a JSON object");
+    }
+    if (auto unknown = findUnknownParameter(args, {"page"}); unknown.has_value()) {
+        return "Unknown parameter '" + *unknown + "'";
     }
     if (!args.contains("page")) {
         return std::string("Missing required parameter 'page'");
@@ -1281,7 +1391,7 @@ auto executeMcpToolOnMainThread(Control* control, const std::string& toolName, c
     }
 
     if (toolName == "get_document_info") {
-        return handleGetDocumentInfo(control);
+        return handleGetDocumentInfo(control, args);
     }
     if (toolName == "get_page_image") {
         return handleGetPageImage(control, args);

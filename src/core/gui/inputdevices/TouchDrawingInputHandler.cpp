@@ -86,6 +86,9 @@ auto TouchDrawingInputHandler::handleImpl(InputEvent const& event) -> bool {
             this->deviceClassPressed = false;
             this->inputRunning = false;
             this->inputStartedOutsidePageArea = false;
+            if (toolHandler->pointActiveToolToToolbarTool()) {
+                toolHandler->fireToolChanged();
+            }
         }
 
         if (mustEnd) {
