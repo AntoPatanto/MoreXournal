@@ -962,3 +962,22 @@ SELECTION_TEST(clipboardDataWithoutElementsIsRefused, 1) {
     EXPECT_FALSE(app.sel());
     EXPECT_FALSE(app.undoStack()->canUndo());
 }
+
+SELECTION_TEST(undoingAnArrangementKeepsTheOrderOfTheSelection, 1) {
+    const Stroke* a = app.addRect(0, 100, 100);
+    const Stroke* b = app.addRect(0, 200, 100);
+    const Stroke* c = app.addRect(0, 300, 100);
+    const Stroke* d = app.addRect(0, 400, 100);
+    app.select(0, c);
+    app.control->reorderSelection(EditSelection::OrderChange::SendToBack);
+    app.deselect();
+    ASSERT_EQ(app.elements(0), (Elements{c, a, b, d}));
+
+    InsertionOrderRef elts{InsertionPositionRef{c, 0}, InsertionPositionRef{b, 2}};
+    app.xournal()->setSelection(SelectionFactory::createFromElementsOnActiveLayer(app.control.get(), app.page(0),
+                                                                                  app.xournal()->getViewFor(0), elts)
+                                        .release());
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0), (Elements{a, b, c, d}));
+}
