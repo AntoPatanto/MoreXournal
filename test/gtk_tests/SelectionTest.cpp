@@ -25,6 +25,7 @@
 #include "control/tools/CursorSelectionType.h"
 #include "control/tools/EditSelection.h"
 #include "control/xojfile/SaveHandler.h"
+#include "control/zoom/ZoomControl.h"
 #include "dialog/GtkTest.h"
 #include "gui/GladeSearchpath.h"
 #include "gui/MainWindow.h"
@@ -980,4 +981,27 @@ SELECTION_TEST(undoingAnArrangementKeepsTheOrderOfTheSelection, 1) {
     app.undo();
     app.deselect();
     EXPECT_EQ(app.elements(0), (Elements{a, b, c, d}));
+}
+
+SELECTION_TEST(aMoveToTheSamePlaceOnAnotherPageCanBeUndone, 2) {
+    app.control->getZoomControl()->setZoom(1);  // whole pixels, so that the coordinates are exactly the same
+    pump(50);
+    const Stroke* s = app.addRect(0, 100, 600);
+    app.select(0, s);
+    const auto offset =
+            app.xournal()->getViewFor(1)->getPixelPosition() - app.xournal()->getViewFor(0)->getPixelPosition();
+    app.drag(CURSOR_SELECTION_MOVE, {110, 610}, P(110 + offset.x, 610 + offset.y));
+    ASSERT_EQ(app.sel()->getSourcePage(), app.page(1));
+    ASSERT_EQ(app.sel()->getSnappedBounds().y, 600);
+    app.deselect();
+    ASSERT_EQ(app.elements(1), Elements{s});
+
+    ASSERT_TRUE(app.undoStack()->canUndo());
+    app.undo();
+    app.deselect();
+    EXPECT_EQ(app.elements(0), Elements{s});
+    EXPECT_TRUE(app.elements(1).empty());
+    app.redo();
+    app.deselect();
+    EXPECT_EQ(app.elements(1), Elements{s});
 }

@@ -435,7 +435,8 @@ void EditSelectionContents::updateContent(Rectangle<double> bounds, Rectangle<do
                                           CursorSelectionType type) {
     double mx = snappedBounds.x - this->lastSnappedBounds.x;
     double my = snappedBounds.y - this->lastSnappedBounds.y;
-    bool move = mx != 0 || my != 0;
+    // The elements can land on another page at the coordinates they had before
+    bool move = mx != 0 || my != 0 || targetPage != this->sourcePage;
 
     this->rotation = rotation;
 
