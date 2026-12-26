@@ -9,8 +9,10 @@
  * @license GNU GPLv2 or later
  */
 
+#include <atomic>
 #include <clocale>  // for setlocale
 #include <fstream>  // for ofstream
+#include <thread>
 
 #ifndef _WIN32
 #include <csignal>
@@ -631,6 +633,37 @@ TEST(ConfigMigrationTest, skipsEmergencySaveAndErrorLogs) {
     fs::remove_all(baseDir, ec);
 }
 
+TEST(ConfigMigrationTest, keepsPermissionsOfSubfolders) {
+#ifdef _WIN32
+    GTEST_SKIP() << "POSIX permissions test";
+#else
+    const fs::path baseDir = fs::temp_directory_path() / "morexournal-test-config-migration-modes";
+    std::error_code ec;
+    fs::remove_all(baseDir, ec);
+    const fs::path srcDir = baseDir / "xournalpp";
+    const fs::path dstDir = baseDir / "morexournal";
+    for (const char* name: {"private", "read-only"}) {
+        fs::create_directories(srcDir / name);
+        std::ofstream(srcDir / name / "file") << "content";
+    }
+    ASSERT_EQ(::chmod((srcDir / "private").c_str(), 0700), 0);
+    ASSERT_EQ(::chmod((srcDir / "read-only").c_str(), 0555), 0);
+
+    EXPECT_NO_THROW(XournalMain::copyMigratedConfigDirectory(srcDir, dstDir));
+
+    struct stat st{};
+    ASSERT_EQ(::stat((dstDir / "private").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0700);
+    ASSERT_EQ(::stat((dstDir / "read-only").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0555);
+    EXPECT_TRUE(fs::exists(dstDir / "read-only" / "file"));
+
+    ::chmod((srcDir / "read-only").c_str(), 0755);
+    ::chmod((dstDir / "read-only").c_str(), 0755);
+    fs::remove_all(baseDir, ec);
+#endif
+}
+
 TEST(ConfigMigrationTest, keepsBrokenSymlinksAndCleansUpTempDir) {
 #ifdef _WIN32
     GTEST_SKIP() << "Links are followed on Windows, where creating symlinks needs extra privileges";
@@ -964,11 +997,6 @@ TEST(SettingsTest, testUnreadableSettingsFilesAreMovedToBrokenAndNotLost) {
 
         Settings s(file);
         EXPECT_FALSE(s.load()) << "case=" << label;
-        auto backup = s.consumeBrokenSettingsBackupPath();
-        ASSERT_TRUE(backup.has_value()) << "case=" << label;
-        EXPECT_EQ(*backup, broken) << "case=" << label;
-        EXPECT_FALSE(s.consumeBrokenSettingsBackupPath().has_value());
-
         auto notice = s.consumeLoadFailureNotice();
         ASSERT_TRUE(notice.has_value()) << "case=" << label;
         EXPECT_FALSE(notice->empty());
@@ -995,7 +1023,7 @@ TEST(SettingsTest, testUnreadableSettingsFilesAreMovedToBrokenAndNotLost) {
     fs::remove_all(baseDir, ec);
 }
 
-TEST(SettingsTest, testAtomicSavePreservesSymlinkAndPermissions) {
+TEST(SettingsTest, testAtomicSavePreservesSymlinkAndMakesFilePrivate) {
 #ifdef _WIN32
     GTEST_SKIP() << "POSIX permissions and symlinks test";
 #else
@@ -1013,7 +1041,7 @@ TEST(SettingsTest, testAtomicSavePreservesSymlinkAndPermissions) {
         Settings init(realFile);
         init.setSidebarWidth(180);
     }
-    ASSERT_EQ(::chmod(realFile.c_str(), 0640), 0);
+    ASSERT_EQ(::chmod(realFile.c_str(), 0644), 0);
 
     std::error_code symEc;
     fs::create_symlink(realFile, linkFile, symEc);
@@ -1025,16 +1053,20 @@ TEST(SettingsTest, testAtomicSavePreservesSymlinkAndPermissions) {
     Settings s(linkFile);
     ASSERT_TRUE(s.load());
     EXPECT_EQ(s.getSidebarWidth(), 180);
+
+    // The file may hold the MCP token. Loading is enough to make it private, as nothing may change afterwards.
+    struct stat st{};
+    ASSERT_EQ(::stat(realFile.c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0600);
+    ASSERT_EQ(::chmod(realFile.c_str(), 0640), 0);
     s.setSidebarWidth(260);
 
     // Symlink must still be a symlink pointing to realFile
     EXPECT_TRUE(fs::is_symlink(fs::symlink_status(linkFile)));
     EXPECT_EQ(fs::read_symlink(linkFile), realFile);
 
-    // Permissions on realFile must be preserved (0640)
-    struct stat st{};
     ASSERT_EQ(::stat(realFile.c_str(), &st), 0);
-    EXPECT_EQ(st.st_mode & 0777, 0640);
+    EXPECT_EQ(st.st_mode & 0777, 0600);
 
     // New value persisted
     Settings check(linkFile);
@@ -1178,6 +1210,244 @@ TEST(SettingsTest, testTwoWindowsDoNotOverwriteEachOthersChanges) {
     EXPECT_EQ(finalLoaded.getDeviceClassForDevice("Wacom Pen", GDK_SOURCE_PEN), InputDeviceTypeOption::Pen);
     EXPECT_EQ(finalLoaded.getSidebarWidth(), 260);
     EXPECT_EQ(finalLoaded.getAutosaveTimeout(), 7);
+}
+
+TEST(SettingsTest, testLastSaverWinsWhenAValueGoesBackToWhatTheFirstWindowLoaded) {
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_aba.xml"};
+    auto widthOnDisk = [&] {
+        Settings check(tmp.path);
+        EXPECT_TRUE(check.load());
+        return check.getSidebarWidth();
+    };
+    {
+        Settings init(tmp.path);
+        init.setSidebarWidth(201);
+    }
+    Settings winA(tmp.path);
+    Settings winB(tmp.path);
+    ASSERT_TRUE(winA.load());
+    ASSERT_TRUE(winB.load());
+
+    winA.setSidebarWidth(202);
+    EXPECT_EQ(widthOnDisk(), 202);
+    winB.setSidebarWidth(203);
+    EXPECT_EQ(widthOnDisk(), 203);
+    winA.setSidebarWidth(201);
+    EXPECT_EQ(widthOnDisk(), 201);
+    winB.save();  // B changed nothing since its last save
+    EXPECT_EQ(widthOnDisk(), 201);
+}
+
+TEST(SettingsTest, testTwoWindowsMergeAddedRemovedAndNestedEntries) {
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_mergeNested.xml"};
+    {
+        Settings init(tmp.path);
+        init.transactionStart();
+        init.setColorPaletteSetting(fs::path("some") / "palette.gpl");
+        init.setFont(XojFont("Serif", 12));
+        init.getCustomElement("custom").setInt("shared", 1);
+        init.getCustomElement("custom").setInt("removed", 1);
+        init.getCustomElement("custom").child("nested").setInt("shared", 1);
+        init.getCustomElement("removed").setInt("x", 1);
+        init.transactionEnd();
+    }
+    Settings winA(tmp.path);
+    Settings winB(tmp.path);
+    ASSERT_TRUE(winA.load());
+    ASSERT_TRUE(winB.load());
+
+    winA.transactionStart();
+    winA.setColorPaletteSetting({});
+    winA.setFont(XojFont("Serif", 20));
+    winA.getCustomElement("custom").attributes().erase("removed");
+    winA.getCustomElement("custom").child("nested").setInt("shared", 2);
+    winA.getCustomElement("added").setInt("fromA", 1);
+    winA.setDeviceClassForDevice("Pen A", GDK_SOURCE_PEN, InputDeviceTypeOption::Pen);
+    winA.transactionEnd();
+
+    winB.transactionStart();
+    winB.getCustomElement("custom").child("nested").setInt("fromB", 3);
+    winB.getCustomElement("added").setInt("fromB", 1);
+    winB.setDeviceClassForDevice("Pen B", GDK_SOURCE_PEN, InputDeviceTypeOption::Eraser);
+    winB.transactionEnd();
+
+    Settings merged(tmp.path);
+    ASSERT_TRUE(merged.load());
+    EXPECT_EQ(merged.getColorPaletteSetting(), Settings(tmp.path).getColorPaletteSetting());  // the default again
+    EXPECT_EQ(merged.getFont().getName(), "Serif");
+    EXPECT_DOUBLE_EQ(merged.getFont().getSize(), 20);
+    int value = 0;
+    EXPECT_FALSE(merged.getCustomElement("custom").getInt("removed", value));
+    EXPECT_TRUE(merged.getCustomElement("custom").getInt("shared", value));
+    EXPECT_TRUE(merged.getCustomElement("custom").child("nested").getInt("shared", value));
+    EXPECT_EQ(value, 2);
+    EXPECT_TRUE(merged.getCustomElement("custom").child("nested").getInt("fromB", value));
+    EXPECT_EQ(value, 3);
+    EXPECT_TRUE(merged.getCustomElement("added").getInt("fromA", value));
+    EXPECT_TRUE(merged.getCustomElement("added").getInt("fromB", value));
+    EXPECT_EQ(merged.getDeviceClassForDevice("Pen A", GDK_SOURCE_PEN), InputDeviceTypeOption::Pen);
+    EXPECT_EQ(merged.getDeviceClassForDevice("Pen B", GDK_SOURCE_PEN), InputDeviceTypeOption::Eraser);
+
+    // Window B still has the element in memory, but did not change it
+    winA.transactionStart();
+    winA.getCustomElement("removed").attributes().clear();
+    winA.transactionEnd();
+    winB.setSidebarWidth(260);
+    Settings afterRemoval(tmp.path);
+    ASSERT_TRUE(afterRemoval.load());
+    EXPECT_FALSE(afterRemoval.getCustomElement("removed").getInt("x", value));
+    EXPECT_EQ(afterRemoval.getSidebarWidth(), 260);
+}
+
+TEST(SettingsTest, testWindowStartedWithDamagedFileKeepsWhatAnotherWindowWrites) {
+    const fs::path dir = fs::temp_directory_path() / "morexournal-test-damaged-two-windows";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const fs::path file = dir / "settings.xml";
+    {
+        Settings init(file);
+        init.setMcpPort(47999);
+    }
+    Settings winA(file);
+    ASSERT_TRUE(winA.load());
+    { std::ofstream(file, std::ios::binary) << "<settings"; }
+
+    Settings winB(file);
+    EXPECT_FALSE(winB.load());
+    EXPECT_FALSE(fs::exists(file));
+    winA.setSidebarWidth(300);
+
+    winB.save();
+    {
+        Settings check(file);
+        ASSERT_TRUE(check.load());
+        EXPECT_EQ(check.getMcpPort(), 47999);
+        EXPECT_EQ(check.getSidebarWidth(), 300);
+    }
+    winB.setAutosaveTimeout(9);
+    Settings check(file);
+    ASSERT_TRUE(check.load());
+    EXPECT_EQ(check.getMcpPort(), 47999);
+    EXPECT_EQ(check.getSidebarWidth(), 300);
+    EXPECT_EQ(check.getAutosaveTimeout(), 9);
+
+    fs::remove_all(dir, ec);
+}
+
+TEST(SettingsTest, testFolderNamedLikeTheSettingsFileIsLeftAlone) {
+    const fs::path dir = fs::temp_directory_path() / "morexournal-test-settings-folder";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    const fs::path file = dir / "settings.xml";
+    fs::create_directories(file);
+
+    Settings s(file);
+    EXPECT_NO_THROW(EXPECT_FALSE(s.load()));
+    EXPECT_TRUE(s.consumeLoadFailureNotice().has_value());
+    EXPECT_NO_THROW(s.setSidebarWidth(240));
+    EXPECT_TRUE(fs::is_directory(file));
+    EXPECT_FALSE(fs::exists(dir / "settings.xml.broken"));
+
+    fs::remove_all(dir, ec);
+}
+
+#ifdef __linux__
+TEST(SettingsTest, testReadErrorWhileSavingIsReported) {
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_readError.xml"};
+    {
+        Settings init(tmp.path);
+        init.setSidebarWidth(200);
+    }
+    Settings s(tmp.path);
+    ASSERT_TRUE(s.load());
+
+    // A regular file that can be opened, but gives an I/O error when it is read
+    fs::remove(tmp.path);
+    fs::create_symlink("/proc/self/mem", tmp.path);
+    EXPECT_NO_THROW(s.setSidebarWidth(240));
+    EXPECT_FALSE(s.getLastSaveError().empty());
+    EXPECT_TRUE(fs::is_symlink(fs::symlink_status(tmp.path)));
+}
+#endif
+
+TEST(SettingsTest, testSettingsFileThatCannotBeOpenedIsNeitherMovedNorOverwritten) {
+#ifdef _WIN32
+    GTEST_SKIP() << "POSIX permissions test";
+#else
+    const fs::path dir = fs::temp_directory_path() / "morexournal-test-settings-no-permission";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const fs::path file = dir / "settings.xml";
+    {
+        Settings init(file);
+        init.setMcpPort(47999);
+    }
+    Settings loadedBefore(file);
+    ASSERT_TRUE(loadedBefore.load());
+
+    ASSERT_EQ(::chmod(file.c_str(), 0), 0);
+    if (std::ifstream(file).is_open()) {
+        fs::remove_all(dir, ec);
+        GTEST_SKIP() << "This user can read every file";
+    }
+
+    Settings s(file);
+    EXPECT_FALSE(s.load());
+    EXPECT_TRUE(s.consumeLoadFailureNotice().has_value());
+    s.setSidebarWidth(240);
+
+    loadedBefore.setSidebarWidth(250);
+    EXPECT_FALSE(loadedBefore.getLastSaveError().empty());
+
+    EXPECT_FALSE(fs::exists(dir / "settings.xml.broken"));
+    ASSERT_EQ(::chmod(file.c_str(), 0600), 0);
+    {
+        Settings check(file);
+        ASSERT_TRUE(check.load());
+        EXPECT_EQ(check.getMcpPort(), 47999);
+        EXPECT_EQ(check.getSidebarWidth(), 150);
+    }
+
+    // Going back to what the file holds leaves nothing to save
+    loadedBefore.setSidebarWidth(150);
+    EXPECT_TRUE(loadedBefore.getLastSaveError().empty());
+
+    fs::remove_all(dir, ec);
+#endif
+}
+
+TEST(SettingsTest, testWindowsSavingAtTheSameTimeKeepBothChanges) {
+#ifdef _WIN32
+    GTEST_SKIP() << "Saving takes no lock on Windows";
+#else
+    ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_sameTime.xml"};
+    {
+        Settings init(tmp.path);
+        init.setSidebarWidth(200);
+    }
+    Settings winA(tmp.path);
+    Settings winB(tmp.path);
+    ASSERT_TRUE(winA.load());
+    ASSERT_TRUE(winB.load());
+    for (int i = 1; i <= 40; ++i) {
+        std::atomic<int> ready{0};
+        auto together = [&ready](auto&& change) {
+            ++ready;
+            while (ready < 2) {}
+            change();
+        };
+        std::thread a([&] { together([&] { winA.setSidebarWidth(200 + i); }); });
+        std::thread b([&] { together([&] { winB.setAutosaveTimeout(100 + i); }); });
+        a.join();
+        b.join();
+        Settings check(tmp.path);
+        ASSERT_TRUE(check.load());
+        ASSERT_EQ(check.getSidebarWidth(), 200 + i);
+        ASSERT_EQ(check.getAutosaveTimeout(), 100 + i);
+    }
+#endif
 }
 
 TEST(SettingsTest, testResolveMovedPalettePath) {

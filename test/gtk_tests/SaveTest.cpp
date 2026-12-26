@@ -19,6 +19,12 @@
 #include <vector>
 
 #include <cairo-pdf.h>
+#ifndef _WIN32
+#include <csignal>
+
+#include <sys/resource.h>
+#endif
+
 #include <gtk/gtk.h>
 
 #ifndef _WIN32
@@ -840,5 +846,42 @@ SAVE_TEST(recoveryFileIsLeftToOtherWindowsUnlessItIsOpen) {
     App::respond(GTK_RESPONSE_OK);  // error message
     EXPECT_TRUE(isUnclaimed(damaged));
     fs::remove(damaged);
+}
+
+SAVE_TEST(quittingShowsThatTheSettingsWereNotSaved) {
+    app.draw(10);
+    struct rlimit oldLimit{};
+    ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &oldLimit), 0);
+    struct rlimit smallLimit = oldLimit;
+    smallLimit.rlim_cur = 1024;
+    auto oldSignal = std::signal(SIGXFSZ, SIG_IGN);
+    ASSERT_EQ(setrlimit(RLIMIT_FSIZE, &smallLimit), 0);
+    Settings* settings = app.control->getSettings();
+    settings->transactionStart();  // saved by quit() only
+    settings->setAutosaveTimeout(settings->getAutosaveTimeout() == 7 ? 8 : 7);
+    app.control->quit();
+    App::pump(50);
+    setrlimit(RLIMIT_FSIZE, &oldLimit);
+    std::signal(SIGXFSZ, oldSignal);
+
+    auto messageOnScreen = [] {
+        gchar* text = nullptr;
+        if (GtkDialog* dialog = App::findDialog()) {
+            g_object_get(dialog, "text", &text, nullptr);
+        }
+        std::string res = text ? text : "";
+        g_free(text);
+        return res;
+    };
+    ASSERT_FALSE(settings->getLastSaveError().empty());
+    EXPECT_EQ(messageOnScreen(), settings->getLastSaveError());
+    EXPECT_GT(app.doc()->getPageCount(), 0U);
+
+    // Quitting goes on when the message is closed, and the message was shown only once
+    App::respond(GTK_RESPONSE_DELETE_EVENT);
+    EXPECT_NE(messageOnScreen().find("not saved yet"), std::string::npos);
+    App::respond(2);  // Discard
+    EXPECT_EQ(app.doc()->getPageCount(), 0U);
+    EXPECT_EQ(App::findDialog(), nullptr);
 }
 #endif

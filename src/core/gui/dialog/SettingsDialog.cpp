@@ -59,18 +59,14 @@ void removeCssClass(GtkWidget* widget, const char* cssClass) {
     gtk_style_context_remove_class(gtk_widget_get_style_context(widget), cssClass);
 }
 
+/// Lets the wheel scroll the page instead of changing the control under the pointer
 void ignoreScrollEventsOnControls(GtkWidget* widget) {
     if (GTK_IS_SPIN_BUTTON(widget) || GTK_IS_COMBO_BOX(widget) || GTK_IS_SCALE(widget)) {
-        static constexpr const char* GUARD_KEY = "mx-ignore-wheel-scroll";
-        if (!g_object_get_data(G_OBJECT(widget), GUARD_KEY)) {
-            g_object_set_data(G_OBJECT(widget), GUARD_KEY, GINT_TO_POINTER(1));
-            g_signal_connect(widget, "scroll-event",
-                             G_CALLBACK(+[](GtkWidget* w, GdkEventScroll*, gpointer) -> gboolean {
-                                 g_signal_stop_emission_by_name(w, "scroll-event");
-                                 return FALSE;
-                             }),
-                             nullptr);
-        }
+        g_signal_connect(widget, "scroll-event", G_CALLBACK(+[](GtkWidget* w, GdkEventScroll*, gpointer) -> gboolean {
+                             g_signal_stop_emission_by_name(w, "scroll-event");
+                             return FALSE;
+                         }),
+                         nullptr);
         return;
     }
     if (GTK_IS_CONTAINER(widget)) {
