@@ -139,3 +139,45 @@ class OverflowScrollerTest: public GtkTest {
 };
 
 TEST_F(OverflowScrollerTest, everyControlCanBeReached) {}
+
+class OverflowScrollerRtlTest: public GtkTest {
+    void runTest(GtkApplication* app) override {
+        gtk_widget_set_default_direction(GTK_TEXT_DIR_RTL);
+        GtkWidget* win = gtk_application_window_new(app);
+        gtk_window_set_default_size(GTK_WINDOW(win), 900, 200);
+        GtkWidget* overlay = gtk_overlay_new();
+        gtk_container_add(GTK_CONTAINER(win), overlay);
+
+        OverflowScroller scroller;
+        Pill pill{gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), &scroller, 300};
+        gtk_box_pack_start(GTK_BOX(pill.box), scroller.getWidget(), true, true, 0);
+        gtk_overlay_add_overlay(GTK_OVERLAY(overlay), pill.box);
+        g_signal_connect(overlay, "get-child-position", G_CALLBACK(placePill), &pill);
+
+        // The second content replaces one that overflows already
+        GtkWidget* content = nullptr;
+        for (const char* round: {"first content", "second content"}) {
+            if (content) {
+                gtk_widget_destroy(content);
+            }
+            content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+            GtkWidget* first = nullptr;
+            for (int i = 0; i < 10; i++) {
+                GtkWidget* button = gtk_button_new();
+                gtk_widget_set_size_request(button, 60, 30);
+                gtk_box_pack_start(GTK_BOX(content), button, false, false, 0);
+                first = first ? first : button;
+            }
+            scroller.setContent(content);
+            gtk_widget_show_all(win);
+            pumpEvents();
+            GtkWidget* view = gtk_widget_get_ancestor(content, GTK_TYPE_SCROLLED_WINDOW);
+            EXPECT_LT(gtk_widget_get_allocated_width(view), 300);
+            EXPECT_TRUE(isInView(first, view)) << round;
+        }
+        gtk_widget_destroy(win);
+        gtk_widget_set_default_direction(GTK_TEXT_DIR_LTR);
+    }
+};
+
+TEST_F(OverflowScrollerRtlTest, startsAtTheFirstControl) {}

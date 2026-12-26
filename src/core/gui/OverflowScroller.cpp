@@ -73,7 +73,11 @@ GtkWidget* OverflowScroller::getWidget() const { return box.get(); }
 
 void OverflowScroller::setContent(GtkWidget* content) {
     gtk_container_add(GTK_CONTAINER(viewport), content);
-    gtk_adjustment_set_value(adjustment, 0);
+    // Right to left, the viewport keeps the distance from the right end when the content gets its size
+    gtk_adjustment_set_value(adjustment,
+                             gtk_widget_get_direction(viewport) == GTK_TEXT_DIR_RTL ?
+                                     gtk_adjustment_get_upper(adjustment) - gtk_adjustment_get_page_size(adjustment) :
+                                     0);
 }
 
 void OverflowScroller::fit(GtkWidget* pill, int available) {
