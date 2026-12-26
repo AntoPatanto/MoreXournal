@@ -1,6 +1,7 @@
 #include "ClipboardHandler.h"
 
 #include <functional>  // for function
+#include <memory>      // for unique_ptr
 #include <set>         // for multiset, operator!=
 #include <utility>     // for move
 #include <vector>      // for vector
@@ -39,7 +40,7 @@ ClipboardHandler::ClipboardHandler(ClipboardListener* listener, GtkWidget* widge
     this->listener->clipboardCutCopyEnabled(false);
 
     gtk_clipboard_request_contents(clipboard, gdk_atom_intern_static_string("TARGETS"),
-                                   reinterpret_cast<GtkClipboardReceivedFunc>(receivedClipboardContents), this);
+                                   reinterpret_cast<GtkClipboardReceivedFunc>(receivedClipboardContents), newRequest());
 }
 
 ClipboardHandler::~ClipboardHandler() { g_signal_handler_disconnect(this->clipboard, this->handlerId); }
@@ -54,7 +55,7 @@ auto ClipboardHandler::paste() -> bool {
      * https://gitlab.gnome.org/GNOME/gtk/-/issues/1757 */
     this->pastePending = true;
     gtk_clipboard_request_contents(clipboard, gdk_atom_intern_static_string("TARGETS"),
-                                   reinterpret_cast<GtkClipboardReceivedFunc>(receivedClipboardContents), this);
+                                   reinterpret_cast<GtkClipboardReceivedFunc>(receivedClipboardContents), newRequest());
     return true;
 }
 
@@ -284,10 +285,22 @@ void ClipboardHandler::ownerChangedCallback(GtkClipboard* clip, GdkEvent* event,
 
 void ClipboardHandler::clipboardUpdated(GdkAtom atom) {
     gtk_clipboard_request_contents(clipboard, gdk_atom_intern_static_string("TARGETS"),
-                                   reinterpret_cast<GtkClipboardReceivedFunc>(receivedClipboardContents), this);
+                                   reinterpret_cast<GtkClipboardReceivedFunc>(receivedClipboardContents), newRequest());
 }
 
-void ClipboardHandler::pasteClipboardImage(GtkClipboard* clipboard, GdkPixbuf* pixbuf, ClipboardHandler* handler) {
+auto ClipboardHandler::newRequest() const -> gpointer { return new Request(this->self); }
+
+auto ClipboardHandler::finishRequest(gpointer request) -> ClipboardHandler* {
+    const std::unique_ptr<Request> owned(static_cast<Request*>(request));
+    const auto handler = owned->lock();
+    return handler ? *handler : nullptr;
+}
+
+void ClipboardHandler::pasteClipboardImage(GtkClipboard* clipboard, GdkPixbuf* pixbuf, gpointer request) {
+    ClipboardHandler* handler = finishRequest(request);
+    if (!handler) {
+        return;
+    }
     if (pixbuf) {
         handler->listener->clipboardPasteImage(pixbuf);
     } else {
@@ -296,7 +309,11 @@ void ClipboardHandler::pasteClipboardImage(GtkClipboard* clipboard, GdkPixbuf* p
 }
 
 void ClipboardHandler::pasteClipboardContents(GtkClipboard* clipboard, GtkSelectionData* selectionData,
-                                              ClipboardHandler* handler) {
+                                              gpointer request) {
+    ClipboardHandler* handler = finishRequest(request);
+    if (!handler) {
+        return;
+    }
     ObjectInputStream in;
 
     if (in.read(reinterpret_cast<const char*>(gtk_selection_data_get_data(selectionData)),
@@ -305,7 +322,11 @@ void ClipboardHandler::pasteClipboardContents(GtkClipboard* clipboard, GtkSelect
     }
 }
 
-void ClipboardHandler::pasteClipboardText(GtkClipboard* clipboard, const gchar* text, ClipboardHandler* handler) {
+void ClipboardHandler::pasteClipboardText(GtkClipboard* clipboard, const gchar* text, gpointer request) {
+    ClipboardHandler* handler = finishRequest(request);
+    if (!handler) {
+        return;
+    }
     if (text) {
         handler->listener->clipboardPasteText(text);
     }
@@ -330,7 +351,11 @@ auto gtk_selection_data_targets_include_xournal(GtkSelectionData* selection_data
 }
 
 void ClipboardHandler::receivedClipboardContents(GtkClipboard* clipboard, GtkSelectionData* selectionData,
-                                                 ClipboardHandler* handler) {
+                                                 gpointer request) {
+    ClipboardHandler* handler = finishRequest(request);
+    if (!handler) {
+        return;
+    }
     handler->containsText = gtk_selection_data_targets_include_text(selectionData);
     handler->containsXournal = gtk_selection_data_targets_include_xournal(selectionData);
     handler->containsImage = gtk_selection_data_targets_include_image(selectionData, false);
@@ -348,12 +373,13 @@ void ClipboardHandler::dispatchPaste() {
     // Priority: xournal native format > text > image
     if (this->containsXournal) {
         gtk_clipboard_request_contents(this->clipboard, atomXournal,
-                                       reinterpret_cast<GtkClipboardReceivedFunc>(pasteClipboardContents), this);
+                                       reinterpret_cast<GtkClipboardReceivedFunc>(pasteClipboardContents),
+                                       newRequest());
     } else if (this->containsText) {
         gtk_clipboard_request_text(this->clipboard, reinterpret_cast<GtkClipboardTextReceivedFunc>(pasteClipboardText),
-                                   this);
+                                   newRequest());
     } else if (this->containsImage) {
         gtk_clipboard_request_image(this->clipboard,
-                                    reinterpret_cast<GtkClipboardImageReceivedFunc>(pasteClipboardImage), this);
+                                    reinterpret_cast<GtkClipboardImageReceivedFunc>(pasteClipboardImage), newRequest());
     }
 }

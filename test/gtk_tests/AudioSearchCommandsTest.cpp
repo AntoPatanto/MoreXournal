@@ -22,6 +22,7 @@
 #include <gtest/gtest.h>
 #include <gtk/gtk.h>
 
+#include "control/ClipboardHandler.h"
 #include "control/Control.h"
 #include "control/LatexController.h"
 #include "control/RecentManager.h"
@@ -99,7 +100,6 @@ struct App {
         gtk_application_add_window(gtkApp, control->getGtkWindow());
     }
     ~App() {
-        pump();  // let pending clipboard requests finish, they refer to the control
         win->getXournal()->clearSelection();
         control->getScheduler()->stop();
         XojMsgBox::setDefaultWindow(nullptr);
@@ -416,6 +416,33 @@ TEST_F(AudioSearchCommands, reopenedFileIsBackInTheRecentFiles) {
 }
 
 #if defined(G_OS_UNIX) && !defined(__APPLE__)
+TEST_F(AudioSearchCommands, clipboardReplyAfterTheHandlerIsGone) {
+    struct Listener: ClipboardListener {
+        int replies = 0;
+        void clipboardCutCopyEnabled(bool) override {}
+        void clipboardPasteEnabled(bool) override { ++replies; }
+        void clipboardPasteText(std::string) override {}
+        void clipboardPasteImage(GdkPixbuf*) override {}
+        void clipboardPasteXournal(ObjectInputStream&) override {}
+        void deleteSelection() override {}
+    };
+    // The application itself would answer at once
+    gtk_clipboard_clear(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+    pump();
+
+    Listener listener;
+    auto handler = std::make_unique<ClipboardHandler>(&listener, app->win->getWindow());
+    ASSERT_EQ(listener.replies, 0) << "the clipboard has answered before the test could destroy the handler";
+    pump();
+    EXPECT_GT(listener.replies, 0);
+
+    handler->paste();
+    const int before = listener.replies;
+    handler.reset();
+    pump();
+    EXPECT_EQ(listener.replies, before);
+}
+
 TEST_F(AudioSearchCommands, everyOfferedClipboardFormatIsDelivered) {
     const std::string content = "Gr\u00fc\u00dfe";
     write(0, content);
