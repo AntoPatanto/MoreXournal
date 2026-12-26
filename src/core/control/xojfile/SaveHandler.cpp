@@ -546,8 +546,8 @@ void SaveHandler::writeAttachments(const fs::path& document, std::list<xoj::util
         const auto& tempPath = files.emplace_back(path).getTempPath();
         // Are we certain that does not modify the GdkPixbuf?
         xoj::util::GErrorGuard error{};
-        if (!gdk_pixbuf_save(const_cast<GdkPixbuf*>(info.image.getPixbuf()), Util::toGFilename(tempPath).c_str(),
-                             "png", xoj::util::out_ptr(error), nullptr)) {
+        if (!gdk_pixbuf_save(const_cast<GdkPixbuf*>(info.image.getPixbuf()), Util::toGFilename(tempPath).c_str(), "png",
+                             xoj::util::out_ptr(error), nullptr)) {
             addErrorMessage(FS(_F("Could not write background \"{1}\", {2}") % path.u8string() %
                                (error ? error->message : "")));
         }

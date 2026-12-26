@@ -811,7 +811,8 @@ TEST(SettingsTest, testTabWidthDoesNotSaveOrResetLaterSettingsDuringLoad) {
     ScopedTempSettingsFile tmp{"xournalpp-test-units_Settings_tabWidthLoad.xml"};
     const std::string xml = R"(<?xml version="1.0" encoding="UTF-8"?>
 <settings>
-  <property name="uiLayoutVersion" value=")" + std::to_string(UI_LAYOUT_VERSION) +
+  <property name="uiLayoutVersion" value=")" +
+                            std::to_string(UI_LAYOUT_VERSION) +
                             R"("/>
   <property name="useSpacesForTab" value="true"/>
   <property name="numberOfSpacesForTab" value="2"/>
