@@ -383,6 +383,7 @@ TEST_F(SaveHandlerTest, attachedPdfGetsAnotherNameIfItsFileIsInUse) {
     EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 1U);
     EXPECT_FALSE(fs::exists(dir / "lecture.xopp.bg_3.pdf"));
 
+    loaded.reset();  // It reads the file that is about to be deleted, which Windows would refuse
     SaveHandler::removeWithAttachments(target);
     EXPECT_FALSE(fs::exists(other));
 }
