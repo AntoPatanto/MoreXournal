@@ -689,6 +689,11 @@ void XojPageView::onSequenceCancelEvent(DeviceId deviceId) {
 }
 
 void XojPageView::onTapEvent(const PositionInputData& pos) {
+    if (currentSequenceDeviceId) {
+        // Another device is in the middle of an input sequence, e.g. the pen draws while a finger taps
+        return;
+    }
+
     if (this->inputHandler) {
         /*
          * We only want tap events to trigger special actions if no tool is currently under use

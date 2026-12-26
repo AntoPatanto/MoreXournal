@@ -924,3 +924,53 @@ class ScrollAtWindowEdgeTest: public GtkTest {
     }
 };
 TEST_F(ScrollAtWindowEdgeTest, releasingOutsideTheWindowStopsScrolling) {}
+
+// Without palm rejection, a tap that the tap filter recognizes must not reach the stroke of the pen
+class TouchTapDuringPenStrokeTest: public GtkTest {
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.pointerDevice, nullptr);
+        ASSERT_NE(h.secondDevice, nullptr);
+
+        Settings* settings = h.control.getSettings();
+        settings->setTouchDrawingEnabled(true);
+        settings->setStrokeFilterEnabled(true);
+        settings->setHoldToShapeEnabled(false);
+        h.control.selectTool(TOOL_PEN);
+
+        TouchDrawingInputHandler touch(h.inputContext());
+        StylusInputHandler stylus(h.inputContext());
+        XojPageView* pv = h.pageView(0);
+        ASSERT_NE(pv, nullptr);
+
+        auto pen = [&](InputEventType type, double x, guint32 ts) {
+            stylus.handle(
+                    TestHarness::makeEvent(type, INPUT_DEVICE_PEN, h.pointerDevice, h.pageToLayout(pv, x, 150), 1, ts));
+        };
+        auto finger = [&](InputEventType type, guint32 ts) {
+            touch.handle(TestHarness::makeEvent(type, INPUT_DEVICE_TOUCHSCREEN, h.secondDevice,
+                                                h.pageToLayout(pv, 300, 400), 1, ts, static_cast<GdkModifierType>(0),
+                                                reinterpret_cast<GdkEventSequence*>(1)));
+        };
+
+        pen(BUTTON_PRESS_EVENT, 100, 1000);
+        pen(MOTION_EVENT, 130, 1020);
+        pen(MOTION_EVENT, 160, 1040);
+        finger(BUTTON_PRESS_EVENT, 1050);
+        finger(BUTTON_RELEASE_EVENT, 1100);
+        pen(MOTION_EVENT, 200, 1120);
+        pen(MOTION_EVENT, 250, 1140);
+        pen(BUTTON_RELEASE_EVENT, 250, 1160);
+
+        const auto& elements = pv->getPage()->getSelectedLayer()->getElements();
+        ASSERT_EQ(elements.size(), 1U);
+        const auto* stroke = dynamic_cast<const Stroke*>(elements[0].get());
+        ASSERT_NE(stroke, nullptr);
+        EXPECT_NEAR(stroke->getPointVector().front().x, 100.0, 1.0);
+        EXPECT_NEAR(stroke->getPointVector().back().x, 250.0, 1.0);
+        for (const Point& p: stroke->getPointVector()) {
+            EXPECT_NEAR(p.y, 150.0, 1.0);
+        }
+    }
+};
+TEST_F(TouchTapDuringPenStrokeTest, tapDoesNotCutThePenStroke) {}
