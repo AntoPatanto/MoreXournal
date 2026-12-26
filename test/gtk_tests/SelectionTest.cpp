@@ -1075,6 +1075,102 @@ SELECTION_TEST(arrowKeysOffThePageAreUndoneOneByOne, 1) {
     expectPoint(s, 0, 0, 100);
 }
 
+SELECTION_TEST(endingASelectionDuringADragCanBeUndone, 1) {
+    const Stroke* s = app.addRect(0, 200, 200, 100, 40);
+    // An earlier step: it must stay, and the undo action is disabled without one
+    app.select(0, s);
+    app.sel()->moveSelection(10, 0, true);
+    app.deselect();
+    const auto earlierStep = app.undoStack()->currentState();
+    const auto original = s->cloneStroke();
+    const auto startDrag = [&](CursorSelectionType type) {
+        const double zoom = app.xournal()->getZoom();
+        app.select(0, s);
+        const auto r = app.sel()->getRect();
+        const P from = type == CURSOR_SELECTION_BOTTOM_RIGHT ? P(r.x + r.width, r.y + r.height) :
+                                                               P(r.x + r.width / 2 + 40, r.y + r.height / 2);
+        app.sel()->mouseDown(type, from.x * zoom, from.y * zoom);
+        app.sel()->mouseMove((from.x + 25) * zoom, (from.y + 50) * zoom, app.control->getSettings()->isSnapGrid());
+    };
+    for (auto type: {CURSOR_SELECTION_MOVE, CURSOR_SELECTION_BOTTOM_RIGHT, CURSOR_SELECTION_ROTATE}) {
+        SCOPED_TRACE(static_cast<int>(type));
+        // Ctrl+Z puts the elements back, and keeps them selected
+        startDrag(type);
+        app.action(Action::UNDO);
+        ASSERT_TRUE(app.sel());
+        EXPECT_FALSE(app.sel()->isMoving());
+        app.sel()->mouseUp();  // the button is released later
+        app.deselect();
+        expectSamePoints(s, original.get());
+        EXPECT_EQ(app.undoStack()->currentState(), earlierStep);
+        ASSERT_TRUE(app.undoStack()->canRedo());
+        app.redo();
+        const auto dragged = s->cloneStroke();
+        EXPECT_GT(dragged->getPoint(2).lineLengthTo(original->getPoint(2)), 10);
+        app.undo();
+        expectSamePoints(s, original.get());
+
+        // Anything else that ends the selection keeps what is shown, and that is one step
+        startDrag(type);
+        app.control->clearSelectionEndText();
+        expectSamePoints(s, dragged.get());
+        ASSERT_NE(app.undoStack()->currentState(), earlierStep);
+        app.undo();
+        expectSamePoints(s, original.get());
+        EXPECT_EQ(app.undoStack()->currentState(), earlierStep);
+
+        // Deleting drops the drag
+        startDrag(type);
+        app.control->deleteSelection();
+        EXPECT_TRUE(app.elements(0).empty());
+        app.undo();
+        app.deselect();
+        expectSamePoints(s, original.get());
+        EXPECT_EQ(app.undoStack()->currentState(), earlierStep);
+    }
+}
+
+SELECTION_TEST(undoDuringTheDragOfAShapeHandleUndoesOnlyTheDrag, 1) {
+    auto shape = std::make_unique<Stroke>();
+    shape->setWidth(2);
+    shape->setShape(ShapeInfo{ShapeType::RECTANGLE, {{200, 200}, {200, 300}, {320, 200}}});
+    const Stroke* s = app.add(0, std::move(shape));
+    const auto original = s->cloneStroke();
+    app.select(0, s);
+    app.sel()->moveSelection(10, 0, true);
+    const double zoom = app.xournal()->getZoom();
+    app.sel()->mouseDown(CURSOR_SELECTION_SHAPE_HANDLE, 210 * zoom, 200 * zoom);
+    app.sel()->mouseMove(180 * zoom, 170 * zoom, app.control->getSettings()->isSnapGrid());
+    app.action(Action::UNDO);
+    ASSERT_TRUE(app.sel());
+    EXPECT_EQ(app.sel()->getElementsView().clone(), Elements{s});
+    app.deselect();
+    ASSERT_TRUE(app.undoStack()->canUndo());
+    ASSERT_TRUE(app.undoStack()->canRedo());
+    EXPECT_NEAR(s->getBoundingBox().x, original->getBoundingBox().x + 10, 1e-6);
+    EXPECT_NEAR(s->getBoundingBox().width, original->getBoundingBox().width, 1e-6);
+    app.undo();
+    expectSamePoints(s, original.get());
+}
+
+SELECTION_TEST(changingTheFontDuringADragKeepsTheDragUndoable, 1) {
+    const Text* t = app.addText(0, 100, 100, "Some text");
+    app.select(0, t);
+    const double zoom = app.xournal()->getZoom();
+    app.sel()->mouseDown(CURSOR_SELECTION_MOVE, 105 * zoom, 105 * zoom);
+    app.sel()->mouseMove(155 * zoom, 185 * zoom, app.control->getSettings()->isSnapGrid());
+    XojFont font = t->getFont();
+    font.setSize(24);
+    app.control->fontChanged(font);
+    app.deselect();
+    app.undo();
+    app.undo();
+    app.deselect();
+    EXPECT_NEAR(t->getFontSize(), 12, 1e-6);
+    EXPECT_NEAR(t->getOrigin().x, 100, 1e-6);
+    EXPECT_NEAR(t->getOrigin().y, 100, 1e-6);
+}
+
 SELECTION_TEST(redoOfACopyRestoresTheOrder, 1) {
     const Stroke* a = app.addRect(0, 100, 100);
     const Stroke* b = app.addRect(0, 110, 110);

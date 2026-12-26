@@ -471,6 +471,10 @@ auto EditSelection::setColor(Color color) -> UndoActionPtr { return this->conten
  * (or nullptr if there are no Text elements)
  */
 auto EditSelection::setFont(const XojFont& font) -> UndoActionPtr {
+    if (this->isMoving() && this->mouseDownType != CURSOR_SELECTION_SHAPE_HANDLE) {
+        // The new contents start from the current position, so a running drag needs its undo action now
+        this->mouseUp();
+    }
     auto undo = this->contents->setFont(font);
     if (undo) {
         this->movedBeforeFontChange |= this->getRect() != this->contents->getOriginalBounds();
