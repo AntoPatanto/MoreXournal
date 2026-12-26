@@ -23,8 +23,10 @@ void installCrashHandlers();
 /**
  * Reserves a recovery file for this window, so that other windows do not offer it as well. Releases the file that was
  * reserved before.
- * @return false if another window has it
+ * @return false if another window has it or has deleted it
  */
 bool claimRecoveryFile(const fs::path& file);
+/// Lets other windows offer the file that was reserved
+void releaseRecoveryFile();
 /// Writes the document to a recovery file, unless there are no unsaved changes
 void emergencySave();

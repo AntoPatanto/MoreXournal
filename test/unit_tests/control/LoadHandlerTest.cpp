@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -1550,6 +1551,32 @@ TEST(ControlLoadHandler, testGzipNoteWithZipTagsDoesNotCrash) {
     ASSERT_TRUE(doc);
     EXPECT_EQ(doc->getPageCount(), 1U);
     EXPECT_GE(errors.size(), 2U);
+}
+
+TEST(ControlLoadHandler, testZipAttachmentShorterThanItSays) {
+    // The index of the archive claims 3 GB, but the attachment ends after a few kB
+    for (const auto& [source, attachment]:
+         {std::pair{GET_TESTFILE(u8"packaged_xopp/pdfBackground/new.xopp"), "attachments/bg.pdf"},
+          std::pair{GET_TESTFILE(u8"packaged_xopp/audioAttachment/new.xopp"), "attachments/test.ogg"}}) {
+        std::ifstream in(fs::path(source), std::ios::binary);
+        std::string data(std::istreambuf_iterator<char>(in), {});
+        constexpr size_t NAME = 46;  // offsets in an entry of the index
+        constexpr size_t UNCOMPRESSED_SIZE = 24;
+        const auto entry = data.rfind(attachment) - NAME;
+        ASSERT_EQ(data.substr(entry, 4), "PK\x01\x02");
+        data.replace(entry + UNCOMPRESSED_SIZE, 4, std::string("\x00\x00\x00\xC0", 4));
+
+        const fs::path tmp = makeUniqueTempPath(Util::getTmpDirSubfolder(), "_short_attachment.xopp");
+        DeleteFileUponReturn safeguard{tmp};
+        std::ofstream(tmp, std::ios::binary) << data;
+
+        std::vector<std::string> errors;
+        auto doc = LoadHandler(&errors).loadDocument(tmp);
+        ASSERT_TRUE(doc);
+        EXPECT_GE(doc->getPageCount(), 1U);
+        ASSERT_FALSE(errors.empty());
+        EXPECT_NE(errors[0].find(attachment), std::string::npos) << errors[0];
+    }
 }
 
 TEST(ControlLoadHandler, testUnreadablePdfPreservesPath) {

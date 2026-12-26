@@ -6,21 +6,36 @@
  * @license GNU GPLv2 or later
  */
 
+#include <chrono>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include <cairo-pdf.h>
 #include <gtk/gtk.h>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
 
 #include "control/Control.h"
 #include "control/CrashHandler.h"
 #include "control/RecentManager.h"
 #include "control/ToolHandler.h"
+#include "control/XournalMain.h"
 #include "control/jobs/XournalScheduler.h"
+#include "control/settings/Settings.h"
 #include "control/tools/EditSelection.h"
+#include "control/tools/TextEditor.h"
 #include "control/xojfile/LoadHandler.h"
 #include "control/xojfile/SaveHandler.h"
 #include "dialog/GtkTest.h"
@@ -29,17 +44,26 @@
 #include "gui/MainWindow.h"
 #include "gui/PageView.h"
 #include "gui/XournalView.h"
+#include "gui/inputdevices/InputEvents.h"
 #include "gui/inputdevices/PositionInputData.h"
 #include "model/Document.h"
 #include "model/Layer.h"
 #include "model/Stroke.h"
 #include "model/XojPage.h"
+#include "pdf/base/XojPdfExport.h"
+#include "pdf/base/XojPdfExportFactory.h"
 #include "undo/InsertUndoAction.h"
 #include "undo/UndoRedoHandler.h"
 #include "util/PathUtil.h"
+#include "util/raii/CStringWrapper.h"
 
+#include "config-features.h"
 #include "config-test.h"
 #include "filesystem.h"
+
+#ifdef ENABLE_QPDF
+#include "pdf/base/QPdfExport.h"
+#endif
 
 namespace {
 
@@ -149,6 +173,54 @@ struct App {
         return pos;
     }
 
+    /// Sends a button or motion event to the canvas, as if it came from the X server
+    void sendMouse(GdkEventType type, double x, double y) {
+        GtkWidget* canvas = window->getXournal()->getWidget();
+        const auto origin = view()->getPixelPosition();
+        const double zoom = window->getXournal()->getZoom();
+        GdkDevice* pointer = gdk_seat_get_pointer(gdk_display_get_default_seat(gtk_widget_get_display(canvas)));
+        GdkEvent* event = gdk_event_new(type);
+        event->any.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(canvas)));
+        const double wx = origin.x + x * zoom;
+        const double wy = origin.y + y * zoom;
+        const auto time = static_cast<guint32>(g_get_monotonic_time() / 1000);
+        if (type == GDK_MOTION_NOTIFY) {
+            event->motion.x = wx;
+            event->motion.y = wy;
+            event->motion.time = time;
+            event->motion.state = GDK_BUTTON1_MASK;
+            event->motion.device = pointer;
+        } else {
+            event->button.x = wx;
+            event->button.y = wy;
+            event->button.time = time;
+            event->button.button = 1;
+            event->button.state = type == GDK_BUTTON_RELEASE ? GDK_BUTTON1_MASK : GdkModifierType{};
+            event->button.device = pointer;
+        }
+        gdk_event_set_source_device(event, pointer);
+        gtk_main_do_event(event);
+        gdk_event_free(event);
+        pump(5);
+    }
+
+    /// Opens a document with one page and an attached PDF, which is saved to the given path
+    void saveDocumentWithAttachedPdf(const fs::path& path) {
+        const auto pdf = dir / "book.pdf";
+        cairo_surface_t* surface = cairo_pdf_surface_create(char_cast(pdf.u8string().c_str()), 300, 300);
+        cairo_t* cr = cairo_create(surface);
+        cairo_rectangle(cr, 10, 10, 20, 20);
+        cairo_fill(cr);
+        cairo_show_page(cr);
+        cairo_destroy(cr);
+        cairo_surface_destroy(surface);
+        control->openFileWithoutSavingTheCurrentDocument(pdf, true, -1, [](bool ok) { EXPECT_TRUE(ok); });
+        setPath(path);
+        draw(10);
+        EXPECT_TRUE(save());
+        fs::remove(pdf);
+    }
+
     /// @return nullptr if there is none
     static GtkDialog* findDialog() {
         GList* windows = gtk_window_list_toplevels();
@@ -156,6 +228,17 @@ struct App {
         for (GList* l = windows; l; l = l->next) {
             if (GTK_IS_MESSAGE_DIALOG(l->data) && gtk_widget_get_visible(GTK_WIDGET(l->data))) {
                 res = GTK_DIALOG(l->data);
+            }
+        }
+        g_list_free(windows);
+        return res;
+    }
+    static GtkFileChooser* findFileChooser() {
+        GList* windows = gtk_window_list_toplevels();
+        GtkFileChooser* res = nullptr;
+        for (GList* l = windows; l; l = l->next) {
+            if (GTK_IS_FILE_CHOOSER_DIALOG(l->data) && gtk_widget_get_visible(GTK_WIDGET(l->data))) {
+                res = GTK_FILE_CHOOSER(l->data);
             }
         }
         g_list_free(windows);
@@ -221,18 +304,88 @@ SAVE_TEST(savingDoesNotCutAStrokeThatIsBeingDrawn) {
     app.setPath(path);
     app.control->getToolHandler()->selectTool(TOOL_PEN);
     app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_DEFAULT);
-    app.view()->onButtonPressEvent(app.position(50, 100));
-    app.view()->onMotionNotifyEvent(app.position(100, 100));
-    EXPECT_TRUE(app.save());
-    app.view()->onMotionNotifyEvent(app.position(150, 100));
-    app.view()->onMotionNotifyEvent(app.position(200, 100));
-    app.view()->onButtonReleaseEvent(app.position(200, 100));
+    app.sendMouse(GDK_BUTTON_PRESS, 50, 100);
+    app.sendMouse(GDK_MOTION_NOTIFY, 100, 100);
+
+    app.control->getScheduler()->lock();  // the save does not end before the pen is lifted
+    std::optional<bool> result;
+    app.control->save([&](bool ok) { result = ok; });
+    app.sendMouse(GDK_MOTION_NOTIFY, 150, 100);
+    app.sendMouse(GDK_MOTION_NOTIFY, 200, 100);
+    app.sendMouse(GDK_BUTTON_RELEASE, 200, 100);
+    EXPECT_FALSE(result.has_value());
+    app.control->getScheduler()->unlock();
+    ASSERT_TRUE(App::pumpUntil([&] { return result.has_value(); }));
+    EXPECT_TRUE(*result);
 
     ASSERT_EQ(app.layer()->getElementsView().size(), 1U);
     EXPECT_NEAR(app.layer()->getElementsView()[0]->getBoundingBox().width, 150, 5);
     EXPECT_TRUE(app.changed());
+
+    // The next stroke is not lost either
+    app.sendMouse(GDK_BUTTON_PRESS, 50, 200);
+    app.sendMouse(GDK_MOTION_NOTIFY, 100, 200);
+    app.sendMouse(GDK_BUTTON_RELEASE, 100, 200);
+    EXPECT_EQ(app.layer()->getElementsView().size(), 2U);
     EXPECT_TRUE(app.save());
-    EXPECT_EQ(strokesIn(path).size(), 1U);
+    EXPECT_EQ(strokesIn(path).size(), 2U);
+}
+
+SAVE_TEST(savingAgainIncludesWhatIsNotFinishedYet) {
+    const auto path = app.dir / "a.xopp";
+    app.setPath(path);
+    app.draw(10);
+
+    // Every input begins while a save is running, and "Save" is chosen again before that save ends
+    auto saveTwice = [&](auto&& input) {
+        std::vector<bool> results;
+        app.control->getScheduler()->lock();
+        app.control->save([&](bool ok) { results.push_back(ok); });
+        input();
+        app.control->save([&](bool ok) { results.push_back(ok); });
+        app.control->getScheduler()->unlock();
+        ASSERT_TRUE(App::pumpUntil([&] { return results.size() == 2; }));
+        EXPECT_EQ(results, (std::vector<bool>{true, true}));
+        EXPECT_FALSE(app.changed());
+    };
+    auto elementsInFile = [&] {
+        return LoadHandler{}.loadDocument(path)->getPage(0)->getSelectedLayer()->getElementsView().size();
+    };
+
+    app.control->getToolHandler()->selectTool(TOOL_PEN);
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_SPLINE);
+    saveTwice([&] {
+        for (double x: {50., 100., 150.}) {
+            app.view()->onButtonPressEvent(app.position(x, 300 + x));
+            app.view()->onButtonReleaseEvent(app.position(x, 300 + x));
+        }
+    });
+    EXPECT_EQ(elementsInFile(), 2U);
+    app.control->getToolHandler()->setDrawingType(DRAWING_TYPE_DEFAULT);
+
+    app.control->getToolHandler()->selectTool(TOOL_TEXT);
+    saveTwice([&] {
+        app.view()->onButtonPressEvent(app.position(200, 200));
+        app.view()->onButtonReleaseEvent(app.position(200, 200));
+        ASSERT_NE(app.window->getXournal()->getTextEditor(), nullptr);
+        GdkEvent* event = gdk_event_new(GDK_KEY_PRESS);
+        event->key.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(app.window->getXournal()->getWidget())));
+        event->key.keyval = GDK_KEY_a;
+        app.view()->onKeyPressEvent(KeyEvent{GDK_KEY_a, GdkModifierType{}, event});
+        gdk_event_free(event);
+        ASSERT_FALSE(app.window->getXournal()->getTextEditor()->bufferEmpty());
+    });
+    EXPECT_EQ(elementsInFile(), 3U);
+
+    app.control->getToolHandler()->selectTool(TOOL_VERTICAL_SPACE);
+    saveTwice([&] {
+        app.view()->onButtonPressEvent(app.position(200, 50));
+        app.view()->onMotionNotifyEvent(app.position(200, 80));
+    });
+    // Moved from 100 by about 30, because the tool snaps to the grid
+    const auto doc = LoadHandler{}.loadDocument(path);
+    EXPECT_NEAR(static_cast<const Stroke*>(doc->getPage(0)->getSelectedLayer()->getElementsView()[0])->getPoint(0).y,
+                130, 5);
 }
 
 SAVE_TEST(closingWaitsForTheRunningSave) {
@@ -488,3 +641,204 @@ SAVE_TEST(opensAtTheRequestedPageOfANewFile) {
     EXPECT_TRUE(App::pumpUntil([&] { return app.control->getCurrentPageNo() == 3; }))
             << "on page " << app.control->getCurrentPageNo();
 }
+
+SAVE_TEST(verticalSpaceWaitsForWhoeverReadsTheDocument) {
+    app.setPath(app.dir / "a.xopp");
+    app.draw(10);
+    app.control->getToolHandler()->selectTool(TOOL_VERTICAL_SPACE);
+    app.view()->onButtonPressEvent(app.position(200, 50));
+    app.view()->onMotionNotifyEvent(app.position(200, 80));
+    ASSERT_FALSE(app.layer()->isAnnotated());
+
+    // Another thread reads the document, like a render job or an export
+    std::promise<void> locked;
+    bool changedWhileReading = false;
+    std::thread reader([&] {
+        std::shared_lock lock(*app.doc());
+        locked.set_value();
+        g_usleep(200 * 1000);
+        changedWhileReading = app.layer()->isAnnotated();
+    });
+    locked.get_future().wait();
+    app.view()->onButtonReleaseEvent(app.position(200, 80));
+    reader.join();
+    EXPECT_FALSE(changedWhileReading);
+    EXPECT_TRUE(app.layer()->isAnnotated());
+}
+
+SAVE_TEST(recoveredDocumentLeavesTheFolderOfTheRecoveryFile) {
+    const auto folder = app.dir / "config";
+    const auto recovery = folder / "emergencysave-1-2.xopp";
+    fs::create_directories(folder);
+    app.saveDocumentWithAttachedPdf(recovery);
+    const auto recoveryPdf = SaveHandler::getAttachedPdfPath(recovery);
+    ASSERT_TRUE(fs::exists(recoveryPdf));
+
+    app.control->openFileWithoutSavingTheCurrentDocument(recovery, false, -1, [&](bool ok) {
+        ASSERT_TRUE(ok);
+        app.control->documentRecovered(recovery);
+    });
+    EXPECT_EQ(std::string(gtk_window_get_title(app.control->getGtkWindow())).find("emergencysave"), std::string::npos);
+    EXPECT_EQ(app.doc()->createSaveFoldername(app.dir), app.dir);
+    for (auto type: {Document::XOPP, Document::PDF}) {
+        const auto name = app.doc()->createSaveFilename(type, u8"New note", u8"%{pdf_name}").u8string();
+        EXPECT_EQ(name.find(u8"emergencysave"), std::u8string::npos) << char_cast(name.c_str());
+    }
+
+    auto exportPdf = [&](const char* name) {
+        auto exporter = XojPdfExportFactory::createExport(app.doc(), nullptr);
+#ifdef ENABLE_QPDF
+        EXPECT_NE(dynamic_cast<QPdfExport*>(exporter.get()), nullptr);  // the other one loses the links of the PDF
+#endif
+        EXPECT_TRUE(exporter->createPdf(app.dir / name, false)) << exporter->getLastError();
+    };
+    exportPdf("before.pdf");
+
+    const auto path = app.dir / "a.xopp";
+    app.setPath(path);
+    EXPECT_TRUE(app.save());
+    EXPECT_TRUE(fs::is_empty(folder));
+    EXPECT_EQ(app.doc()->getPdfFilepath(), SaveHandler::getAttachedPdfPath(path));
+    exportPdf("after.pdf");
+    EXPECT_EQ(LoadHandler{}.loadDocument(path)->getPdfPageCount(), 1U);
+}
+
+SAVE_TEST(recoveredDocumentCanBeSavedOverItsRecoveryFile) {
+    const auto recovery = app.dir / "emergencysave-1-2.xopp";
+    app.setPath(recovery);
+    app.draw(10);
+    ASSERT_TRUE(app.save());
+    app.control->openFileWithoutSavingTheCurrentDocument(recovery, false, -1, [&](bool ok) {
+        ASSERT_TRUE(ok);
+        app.control->documentRecovered(recovery);
+    });
+    app.setPath(recovery);
+    app.doc()->setFileStamp(xoj::util::FileStamp::of(recovery));
+    EXPECT_TRUE(app.save());
+    ASSERT_TRUE(fs::exists(recovery));
+    EXPECT_EQ(strokesIn(recovery), Xs{10});
+}
+
+SAVE_TEST(asksBeforeOverwritingAnAttachedPdfThatWasChanged) {
+    enum { OVERWRITE = 1 };
+    const auto path = app.dir / "a.xopp";
+    app.saveDocumentWithAttachedPdf(path);
+    const auto pdf = SaveHandler::getAttachedPdfPath(path);
+    fs::remove(pdf);
+    std::ofstream(pdf, std::ios::binary) << "changed by a PDF editor";
+    app.draw(20);
+
+    std::optional<bool> result;
+    app.control->save([&](bool ok) { result = ok; });
+    App::respond(GTK_RESPONSE_DELETE_EVENT);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_FALSE(*result);
+    EXPECT_EQ(read(pdf), "changed by a PDF editor");
+
+    result.reset();
+    app.control->save([&](bool ok) { result = ok; });
+    App::respond(OVERWRITE);
+    ASSERT_TRUE(App::pumpUntil([&] { return result.has_value(); }));
+    EXPECT_TRUE(*result);
+    EXPECT_EQ(LoadHandler{}.loadDocument(path)->getPdfPageCount(), 1U);
+
+    // It asks only once
+    app.draw(30);
+    EXPECT_TRUE(app.save());
+}
+
+SAVE_TEST(asksAboutWhatWasDrawnWhileChoosingAFile) {
+    enum { DISCARD = 2 };
+    const auto other = app.dir / "other.xopp";
+    app.setPath(other);
+    app.draw(77);
+    ASSERT_TRUE(app.save());
+
+    auto choose = [&](auto&& whileOpen) {
+        app.control->askToOpenFile();
+        GtkFileChooser* chooser = nullptr;
+        ASSERT_TRUE(App::pumpUntil([&] { return (chooser = App::findFileChooser()) != nullptr; }));
+        whileOpen();
+        // The dialog reads the folder in the background, and forgets the choice until that is done
+        ASSERT_TRUE(App::pumpUntil([&] {
+            const auto name = xoj::util::OwnedCString::assumeOwnership(gtk_file_chooser_get_filename(chooser));
+            if (name && other == name.get()) {
+                return true;
+            }
+            gtk_file_chooser_set_filename(chooser, char_cast(other.u8string().c_str()));
+            App::pump(20);
+            return false;
+        }));
+        gtk_dialog_response(GTK_DIALOG(chooser), GTK_RESPONSE_ACCEPT);
+        App::pump(50);
+    };
+
+    const auto path = app.dir / "a.xopp";
+    app.setPath(path);
+    app.draw(10);
+    ASSERT_TRUE(app.save());
+
+    // Cancelling keeps the document
+    choose([&] { app.draw(20); });
+    App::respond(GTK_RESPONSE_DELETE_EVENT);
+    EXPECT_EQ(app.doc()->getFilepath(), path);
+    EXPECT_EQ(app.layer()->getElementsView().size(), 3U);
+    EXPECT_TRUE(app.changed());
+
+    // Nothing to ask about
+    ASSERT_TRUE(app.save());
+    choose([] {});
+    EXPECT_EQ(App::findDialog(), nullptr);
+    ASSERT_TRUE(App::pumpUntil([&] { return app.doc()->getFilepath() == other; }));
+}
+
+#ifndef _WIN32
+namespace {
+/// Whether another window could offer this recovery file
+bool isUnclaimed(const fs::path& file) {
+    const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+    const bool res = fd != -1 && flock(fd, LOCK_EX | LOCK_NB) == 0;
+    close(fd);
+    return res;
+}
+
+/// A recovery file that is offered before any other one
+fs::path makeRecoveryFile(const fs::path& content) {
+    const auto file = Util::getConfigFile("emergencysave-test-" + std::to_string(g_random_int()) + ".xopp");
+    fs::copy_file(content, file);
+    fs::last_write_time(file, fs::file_time_type::clock::now() + std::chrono::hours(1));
+    return file;
+}
+}  // namespace
+
+SAVE_TEST(recoveryFileIsLeftToOtherWindowsUnlessItIsOpen) {
+    enum { RESTORE = 2 };
+    EXPECT_FALSE(claimRecoveryFile(app.dir / "missing.xopp"));
+
+    app.setPath(app.dir / "a.xopp");
+    app.draw(10);
+    ASSERT_TRUE(app.save());
+    const auto good = makeRecoveryFile(app.dir / "a.xopp");
+    XournalMain::checkForEmergencySave(app.control.get());
+    EXPECT_FALSE(isUnclaimed(good));
+    App::respond(GTK_RESPONSE_DELETE_EVENT);
+    EXPECT_TRUE(isUnclaimed(good));
+
+    const auto folder = app.dir / "last";
+    app.control->getSettings()->setLastSavePath(folder);
+    XournalMain::checkForEmergencySave(app.control.get());
+    App::respond(RESTORE);
+    EXPECT_TRUE(app.changed());
+    EXPECT_FALSE(isUnclaimed(good));
+    EXPECT_EQ(app.control->getSettings()->getLastSavePath(), folder);
+    fs::remove(good);
+
+    std::ofstream(app.dir / "damaged.xopp") << "not a document";
+    const auto damaged = makeRecoveryFile(app.dir / "damaged.xopp");
+    XournalMain::checkForEmergencySave(app.control.get());
+    App::respond(RESTORE);
+    App::respond(GTK_RESPONSE_OK);  // error message
+    EXPECT_TRUE(isUnclaimed(damaged));
+    fs::remove(damaged);
+}
+#endif

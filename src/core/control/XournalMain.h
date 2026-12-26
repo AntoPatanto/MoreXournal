@@ -13,9 +13,13 @@
 
 #include "filesystem.h"  // for path
 
+class Control;
+
 namespace XournalMain {
 auto run(int argc, char** argv) -> int;
 void initLocalisation();
+/// Offers to restore the newest recovery file, if there is one that no other window has open
+void checkForEmergencySave(Control* control);
 /// Copies an upstream configuration directory into MoreXournal's config folder, skipping crash artifacts.
 void copyMigratedConfigDirectory(const fs::path& sourceDir, const fs::path& targetDir);
 /// Returns true when a stored LaTeX template path is empty, points into a Xournal++ data directory, or is a missing

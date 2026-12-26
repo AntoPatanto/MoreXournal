@@ -14,6 +14,7 @@
 #pragma once
 
 #include <cstddef>        // for size_t
+#include <map>            // for map
 #include <memory>         // for unique_ptr
 #include <optional>       // for optional
 #include <shared_mutex>   // for shared_mutex
@@ -94,9 +95,19 @@ public:
     bool isFileChangedOnDisk() const;
 
     /// Remember that a copy of the background PDF was written to this path
-    void addPdfCopy(fs::path path);
+    void addPdfCopy(fs::path path, std::optional<xoj::util::FileStamp> stamp);
     /// Whether this file is known to hold the background PDF
     bool hasPdfCopyAt(const fs::path& path) const;
+    /// Whether another program or window has written the copy of the background PDF at this path
+    bool isPdfCopyChangedOnDisk(const fs::path& path) const;
+
+    /**
+     * To be called if the document comes from a temporary file, which it must not be saved to. The path of an attached
+     * PDF stays known, but is not used any more to suggest a name or a folder.
+     */
+    void forgetFilepath();
+    /// To be called if the attached PDF is at another path from now on
+    void setAttachedPdfFilepath(fs::path path);
 
     void clearDocument(bool destroy = false);
 
@@ -120,6 +131,9 @@ public:
     inline void setPathStorageMode(Util::PathStorageMode m) { pathStorageMode = m; }
 
 private:
+    /// The path of the PDF, unless it says nothing about the document
+    fs::path getPdfFilepathForNaming() const;
+
     void buildContentsModel();
     void freeTreeContentModel();
     static bool freeTreeContentEntry(GtkTreeModel* treeModel, GtkTreePath* path, GtkTreeIter* iter, Document* doc);
@@ -135,6 +149,7 @@ private:
     fs::path filepath;
     fs::path pdfFilepath;
     bool attachPdf = false;
+    bool pdfFilepathIsTemporary = false;  ///< see forgetFilepath()
 
     Util::PathStorageMode pathStorageMode = Util::PathStorageMode::AS_RELATIVE_PATH;
 
@@ -175,7 +190,8 @@ private:
     /// Version of the file that this document corresponds to. No value if it was neither loaded nor saved.
     std::optional<xoj::util::FileStamp> fileStamp;
 
-    std::vector<fs::path> pdfCopies;
+    /// Files that hold the background PDF, unless somebody else has written them since
+    std::map<fs::path, xoj::util::FileStamp> pdfCopies;
 
     /**
      * The preview for the file

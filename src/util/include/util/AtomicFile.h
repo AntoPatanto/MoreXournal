@@ -26,6 +26,12 @@ struct FileStamp {
     bool operator==(const FileStamp& other) const;
 };
 
+/// Neither the new file nor the old one could be put in place. The old one is still there, as path2().
+class TargetLostError: public fs::filesystem_error {
+public:
+    using fs::filesystem_error::filesystem_error;
+};
+
 /**
  * Write to getTempPath(), then call commit(). Until then the target keeps its old content. If commit() is never called,
  * the temporary file is deleted and the target is left alone.

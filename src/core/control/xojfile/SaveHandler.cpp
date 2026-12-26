@@ -86,12 +86,7 @@ void SaveHandler::prepareSave(const Document* doc, const fs::path& target, const
 
     for (size_t i = 0; i < doc->getPageCount(); i++) {
         PageRef p = doc->getPage(i);
-        p->getBackgroundImage().clearSaveState();
-    }
-
-    for (size_t i = 0; i < doc->getPageCount(); i++) {
-        PageRef p = doc->getPage(i);
-        visitPage(root.get(), p, doc, static_cast<int>(i), target);
+        visitPage(root.get(), p, doc, target);
     }
     this->floating = nullptr;
 }
@@ -336,7 +331,7 @@ void SaveHandler::visitLayer(XmlNode* page, const Layer* l) {
     }
 }
 
-void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, int id, const fs::path& target) {
+void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, const fs::path& target) {
     auto* page = new XmlNode(TAG_NAMES[TagType::PAGE]);
     root->addChild(page);
     page->setAttrib(xoj::xml_attrs::WIDTH_STR, p->getWidth());
@@ -366,6 +361,7 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
                 if (!doc->hasPdfCopyAt(getAttachedPdfPath(target))) {
                     if (doc->getPdfDocument().isLoaded()) {
                         this->attachedPdf = doc->getPdfDocument();
+                        this->loadedPdfPath = doc->getPdfFilepath();
                     } else if (auto path = doc->getPdfFilepath(); path.is_absolute()) {
                         // A relative path is the name of an attachment within a zip file
                         this->unloadedPdfPath = std::move(path);
@@ -394,7 +390,7 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
                                      g_strdup_printf(ATTACHED_IMAGE_NAME, this->attachBgId++))
                                      .get();
                 // Store the changed info to update the document in updateDocumentInfo()
-                backgroundImages.emplace_back(ImageInfo{bgImg, fs::path(it->second), id});
+                backgroundImages.emplace_back(ImageInfo{bgImg, fs::path(it->second)});
             }
             background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ATTACH]);
             background->setAttrib(xoj::xml_attrs::FILENAME_STR, it->second);
@@ -404,9 +400,6 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
             auto normalizedPath = Util::encodeNonUtf8Path(
                     Util::normalizeAssetPath(bgImg.getFilepath(), target.parent_path(), doc->getPathStorageMode()));
             background->setAttrib(xoj::xml_attrs::FILENAME_STR, normalizedPath.c_str());
-
-            // Store the changed info to update the document in updateDocumentInfo()
-            backgroundImages.emplace_back(ImageInfo{bgImg, std::nullopt, id});
         }
     } else {
         writeSolidBackground(background, p);
@@ -471,7 +464,12 @@ void SaveHandler::addErrorMessage(const std::string& msg) {
 }
 
 static std::string getWriteErrorMessage(const fs::path& path, const fs::filesystem_error& e) {
-    return FS(_F("Error writing data to file: \"{1}\"") % path.u8string()) + "\n" + e.code().message();
+    auto msg = FS(_F("Error writing data to file: \"{1}\"") % path.u8string()) + "\n" + e.code().message();
+    if (dynamic_cast<const xoj::util::TargetLostError*>(&e)) {
+        msg += "\n" + FS(_F("The previous version of \"{1}\" is now called \"{2}\".") % e.path1().u8string() %
+                         e.path2().u8string());
+    }
+    return msg;
 }
 
 void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
@@ -514,8 +512,25 @@ void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
 
 void SaveHandler::writeAttachments(const fs::path& document, std::list<xoj::util::AtomicFile>& files) {
     if (this->attachedPdf) {
-        this->writtenPdfPath = getAttachedPdfPath(document);
-        writeAttachedPdf(files.emplace_back(this->writtenPdfPath).getTempPath());
+        const auto path = getAttachedPdfPath(document);
+        const auto& tempPath = files.emplace_back(path).getTempPath();
+        xoj::util::GErrorGuard error{};
+        std::error_code ec;
+        if (writeAttachedPdf(tempPath, xoj::util::out_ptr(error))) {
+            // It does not change any more when the file gets its final name
+            this->writtenPdfStamp = xoj::util::FileStamp::of(tempPath);
+        } else if (path == this->loadedPdfPath && fs::is_regular_file(path, ec)) {
+            // Poppler refuses to read a file that was changed in place since it was opened. What is there now is the
+            // only version left, and no reason not to save the notes.
+            g_warning("Keeping the attached PDF \"%s\", which another program has changed: %s",
+                      char_cast(path.u8string().c_str()), error ? error->message : "");
+            files.pop_back();
+            this->writtenPdfStamp = xoj::util::FileStamp::of(path);
+        } else {
+            addErrorMessage(FS(_F("Could not write background \"{1}\", {2}") % path.u8string() %
+                               (error ? error->message : "")));
+        }
+        this->writtenPdfPath = path;
     } else if (std::error_code ec; fs::is_regular_file(this->unloadedPdfPath, ec) &&
                                    std::ifstream(this->unloadedPdfPath, std::ios::binary)) {
         // If it cannot be read there is nothing to copy, and that must not keep the user from saving the notes
@@ -527,45 +542,35 @@ void SaveHandler::writeAttachments(const fs::path& document, std::list<xoj::util
     }
 
     for (const auto& info: backgroundImages) {
-        if (info.newPath) {
-            const auto path = getAttachmentPath(document, info.newPath.value());
-            const auto& tempPath = files.emplace_back(path).getTempPath();
-            // Are we certain that does not modify the GdkPixbuf?
-            xoj::util::GErrorGuard error{};
-            if (!gdk_pixbuf_save(const_cast<GdkPixbuf*>(info.image.getPixbuf()), Util::toGFilename(tempPath).c_str(),
-                                 "png", xoj::util::out_ptr(error), nullptr)) {
-                addErrorMessage(FS(_F("Could not write background \"{1}\", {2}") % path.u8string() %
-                                   (error ? error->message : "")));
-            }
+        const auto path = getAttachmentPath(document, info.newPath);
+        const auto& tempPath = files.emplace_back(path).getTempPath();
+        // Are we certain that does not modify the GdkPixbuf?
+        xoj::util::GErrorGuard error{};
+        if (!gdk_pixbuf_save(const_cast<GdkPixbuf*>(info.image.getPixbuf()), Util::toGFilename(tempPath).c_str(),
+                             "png", xoj::util::out_ptr(error), nullptr)) {
+            addErrorMessage(FS(_F("Could not write background \"{1}\", {2}") % path.u8string() %
+                               (error ? error->message : "")));
         }
     }
 }
 
-void SaveHandler::writeAttachedPdf(const fs::path& path) {
-    xoj::util::GErrorGuard error{};
-    bool success = this->attachedPdf->save(path, xoj::util::out_ptr(error));
-    if (success) {
-        // Poppler does not notice write errors such as a full disk
-        XojPdfDocument written;
-        success = written.load(path, "", xoj::util::out_ptr(error)) &&
-                  written.getPageCount() == this->attachedPdf->getPageCount();
+bool SaveHandler::writeAttachedPdf(const fs::path& path, GError** error) const {
+    if (!this->attachedPdf->save(path, error)) {
+        return false;
     }
-    if (!success) {
-        addErrorMessage(FS(_F("Could not write background \"{1}\", {2}") % this->writtenPdfPath.u8string() %
-                           (error ? error->message : "")));
-    }
+    // Poppler does not notice write errors such as a full disk
+    XojPdfDocument written;
+    return written.load(path, "", error) && written.getPageCount() == this->attachedPdf->getPageCount();
 }
 
 void SaveHandler::updateDocumentInfo(Document* doc) {
     for (auto& info: backgroundImages) {
-        if (info.newPath) {
-            info.image.setFilepath(std::move(info.newPath.value()));
-        }
-        info.image.setCloneId(info.newId);
+        info.image.setFilepath(std::move(info.newPath));
     }
     backgroundImages.clear();
-    if (!this->writtenPdfPath.empty()) {
-        doc->addPdfCopy(this->writtenPdfPath);
+    // The user may have chosen another PDF while this one was written
+    if (this->attachedPdf && doc->getPdfDocument() == *this->attachedPdf) {
+        doc->addPdfCopy(this->writtenPdfPath, this->writtenPdfStamp);
     }
 }
 

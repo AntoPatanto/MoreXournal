@@ -47,7 +47,7 @@
 #include "util/i18n.h"                       // for _, FS, _F
 
 #include "Control.h"       // for Control
-#include "CrashHandler.h"  // for claimRecoveryFile, RECOVERY_FILE_PREFIX
+#include "CrashHandler.h"  // for claimRecoveryFile, releaseRecoveryFile, RECOVERY_FILE_PREFIX
 #include "ExportHelper.h"  // for exportImg, exportPdf
 #include "config-dev.h"    // for ERRORLOG_DIR
 #include "config-git.h"    // for GIT_BRANCH, GIT_ORIGIN_O...
@@ -164,17 +164,26 @@ static void askAboutRecoveryFiles(Control* control, std::vector<fs::path> files)
                                    deleteRecoveryFile(file, ctrl->getGtkWindow());
                                    askAboutRecoveryFiles(ctrl, std::move(files));
                                } else if (response == RESTORE_FILE) {
-                                   ctrl->openFileWithoutSavingTheCurrentDocument(file, false, -1,
-                                                                                 [ctrl, file](bool success) {
-                                                                                     if (success) {
-                                                                                         ctrl->documentRecovered(file);
-                                                                                     }
-                                                                                 });
+                                   // Opening it makes its folder the one to save to
+                                   const auto lastSavePath = ctrl->getSettings()->getLastSavePath();
+                                   ctrl->openFileWithoutSavingTheCurrentDocument(
+                                           file, false, -1, [ctrl, file, lastSavePath](bool success) {
+                                               if (success) {
+                                                   ctrl->documentRecovered(file);
+                                                   ctrl->getSettings()->setLastSavePath(lastSavePath);
+                                               } else {
+                                                   releaseRecoveryFile();
+                                               }
+                                           });
+                               } else {
+                                   releaseRecoveryFile();  // Another window may offer it
                                }
                            });
 }
 
-void checkForEmergencySave(Control* control) {
+}  // namespace
+
+void XournalMain::checkForEmergencySave(Control* control) {
     std::vector<fs::path> files;
     std::error_code ec;
     for (const auto& entry: fs::directory_iterator(Util::getConfigFolder(), ec)) {
@@ -216,7 +225,6 @@ auto loadDocumentOrExit(const fs::path& filename, ExportBackgroundType exportBac
         std::exit(-2);  // Return error code for loading failure
     }
 }
-}  // namespace
 
 
 /**
@@ -561,7 +569,7 @@ void on_startup(GApplication* application, XMPtr app_data) {
                 // This fixes it, see #405
                 Util::execInUiThread([ctrl]() {
                     ctrl->getWindow()->getXournal()->layoutPages();
-                    checkForEmergencySave(ctrl);
+                    XournalMain::checkForEmergencySave(ctrl);
                 });
             });
 }

@@ -6,6 +6,7 @@
  * @license GNU GPLv2 or later
  */
 
+#include <chrono>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -116,16 +117,17 @@ TEST_F(SaveHandlerTest, attachedPdfIsNotRewrittenBySavingAgain) {
     ASSERT_TRUE(doc.readPdf(makePdf("one.pdf", 1), true, true));
     EXPECT_EQ(save(doc, target), "");
 
+    // Another name of the same file: writing the PDF again puts a new file in place of only one of them
     const auto pdf = SaveHandler::getAttachedPdfPath(target);
-    const auto time = fs::last_write_time(pdf) - std::chrono::hours(1);
-    fs::last_write_time(pdf, time);
+    const auto link = dir / "link.pdf";
+    fs::create_hard_link(pdf, link);
     EXPECT_EQ(save(doc, target), "");
-    EXPECT_EQ(fs::last_write_time(pdf), time);
+    EXPECT_TRUE(fs::equivalent(pdf, link));
 
     // Also not after loading it
     auto loaded = LoadHandler{}.loadDocument(target);
     EXPECT_EQ(save(*loaded, target), "");
-    EXPECT_EQ(fs::last_write_time(pdf), time);
+    EXPECT_TRUE(fs::equivalent(pdf, link));
 
     // But a lost one is written again
     fs::remove(pdf);
@@ -210,6 +212,59 @@ TEST_F(SaveHandlerTest, pagesShareBackgroundImages) {
         const auto again = dir / "again.xopp";
         EXPECT_EQ(save(*loaded, again), "");
         check(*LoadHandler{}.loadDocument(again), again);
+    }
+}
+
+TEST_F(SaveHandlerTest, attachedPdfWrittenByAnotherWindowIsReplaced) {
+    const auto target = dir / "lecture.xopp";
+    Document first(&documentHandler);
+    ASSERT_TRUE(first.readPdf(makePdf("one.pdf", 1), true, true));
+    EXPECT_EQ(save(first, target), "");
+    auto loaded = LoadHandler{}.loadDocument(target);
+
+    Document second(&documentHandler);
+    ASSERT_TRUE(second.readPdf(makePdf("three.pdf", 3), true, true));
+    EXPECT_EQ(save(second, target), "");
+    EXPECT_EQ(save(*loaded, target), "");
+    EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 1U);
+
+    EXPECT_EQ(save(second, target), "");
+    EXPECT_EQ(save(first, target), "");
+    EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 1U);
+}
+
+TEST_F(SaveHandlerTest, pdfChosenWhileSavingIsWrittenByTheNextSave) {
+    const auto target = dir / "lecture.xopp";
+    Document doc(&documentHandler);
+    ASSERT_TRUE(doc.readPdf(makePdf("one.pdf", 1), true, true));
+
+    SaveHandler handler;
+    handler.prepareSave(&doc, target);
+    handler.saveTo(target);
+    EXPECT_EQ(handler.getErrorMessage(), "");
+    ASSERT_TRUE(doc.readPdf(makePdf("three.pdf", 3), false, true));
+    handler.updateDocumentInfo(&doc);
+
+    EXPECT_EQ(save(doc, target), "");
+    EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPdfPageCount(), 3U);
+}
+
+TEST_F(SaveHandlerTest, attachedPdfChangedInPlaceDoesNotStopSaving) {
+    const auto target = dir / "lecture.xopp";
+    Document doc(&documentHandler);
+    ASSERT_TRUE(doc.readPdf(makePdf("one.pdf", 1), true, true));
+    EXPECT_EQ(save(doc, target), "");
+    auto loaded = LoadHandler{}.loadDocument(target);
+
+    // From now on Poppler refuses to save the document it has loaded from this file
+    const auto pdf = SaveHandler::getAttachedPdfPath(target);
+    const auto content = read(pdf);
+    fs::last_write_time(pdf, fs::last_write_time(pdf) + std::chrono::hours(1));
+    loaded->addPage(std::make_shared<XojPage>(100, 100));
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_EQ(save(*loaded, target), "");
+        EXPECT_EQ(LoadHandler{}.loadDocument(target)->getPageCount(), 2U);
+        EXPECT_EQ(read(pdf), content);
     }
 }
 

@@ -77,7 +77,7 @@ public:
 protected:
     static std::string getColorStr(Color c, unsigned char alpha = 0xff);
 
-    virtual void visitPage(XmlNode* root, ConstPageRef p, const Document* doc, int id, const fs::path& target);
+    virtual void visitPage(XmlNode* root, ConstPageRef p, const Document* doc, const fs::path& target);
     virtual void visitLayer(XmlNode* page, const Layer* l);
     virtual void visitImage(XmlImageNode* image, const Image* i);
     virtual void visitStroke(XmlPointNode* stroke, const Stroke* s);
@@ -96,7 +96,8 @@ private:
     void addErrorMessage(const std::string& msg);
     /// Writes the attached background files, but leaves it to the caller to commit them
     void writeAttachments(const fs::path& document, std::list<xoj::util::AtomicFile>& files);
-    void writeAttachedPdf(const fs::path& path);
+    /// @return whether the PDF was written
+    bool writeAttachedPdf(const fs::path& path, GError** error) const;
 
     const FloatingElements* floating = nullptr;  ///< only valid within prepareSave()
     XmlImageNode* previewNode = nullptr;         ///< owned by the root
@@ -105,7 +106,9 @@ private:
     std::optional<XojPdfDocument> attachedPdf;
     /// The attached background PDF if it could not be loaded: its file is copied as it is
     fs::path unloadedPdfPath;
+    fs::path loadedPdfPath;  ///< The file that Poppler reads the attached PDF from
     fs::path writtenPdfPath;
+    std::optional<xoj::util::FileStamp> writtenPdfStamp;
     std::optional<xoj::util::FileStamp> savedStamp;
 
 protected:
@@ -117,8 +120,7 @@ protected:
 
     struct ImageInfo {
         BackgroundImage image;  ///< This is a wrapped shared pointer
-        std::optional<fs::path> newPath;
-        int newId;
+        fs::path newPath;
     };
     std::vector<ImageInfo> backgroundImages{};
     /// The names of the attached images, for the pages that share one

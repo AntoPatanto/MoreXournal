@@ -10,8 +10,9 @@
 #include <optional>    // for opti...
 #include <regex>       // for regex
 #include <shared_mutex>
-#include <string>   // for string
-#include <utility>  // for move
+#include <string>        // for string
+#include <system_error>  // for error_code
+#include <utility>       // for move
 
 #include "control/AudioController.h"                    // for Audi...
 #include "control/ClipboardHandler.h"                   // for Clip...
@@ -2237,7 +2238,7 @@ void Control::updateWindowTitle() {
     std::string title{};  ///< Actually a UTF-8 string
 
     this->doc->lock_shared();
-    const fs::path& refPath = doc->getFilepath().empty() ? doc->getPdfFilepath() : doc->getFilepath();
+    const fs::path refPath = doc->getEvMetadataFilename();
     if (refPath.empty()) {
         title = _("Unsaved Document");
     } else {
@@ -2340,6 +2341,9 @@ void Control::save(std::function<void(bool)> callback) { saveImpl(false, std::mo
 void Control::saveAs(std::function<void(bool)> callback) { saveImpl(true, std::move(callback)); }
 
 void Control::saveImpl(bool saveAs, std::function<void(bool)> callback) {
+    // Also if a save is running: what is not finished yet would not count as a change that it lacks
+    finishPendingInput();
+
     if (this->isSaving) {
         this->afterSave.emplace_back([this, saveAs, callback = std::move(callback)](bool saved) {
             if (!saveAs && (!saved || !this->undoRedo->isChanged())) {
@@ -2352,11 +2356,11 @@ void Control::saveImpl(bool saveAs, std::function<void(bool)> callback) {
         return;
     }
 
-    finishPendingInput();
-
     this->doc->lock_shared();
     fs::path filepath = this->doc->getFilepath();
-    const bool changedOnDisk = this->doc->isFileChangedOnDisk();
+    const bool changedOnDisk =
+            this->doc->isFileChangedOnDisk() ||
+            (this->doc->isAttachPdf() && this->doc->isPdfCopyChangedOnDisk(SaveHandler::getAttachedPdfPath(filepath)));
     this->doc->unlock_shared();
 
     if (saveAs || filepath.empty()) {
@@ -2424,14 +2428,26 @@ void Control::documentSaved(uint64_t undoState) {
     this->doc->unlock_shared();
 
     this->undoRedo->documentSaved(undoState);
+    if (std::error_code ec; fs::equivalent(filepath, this->recoveryFile, ec)) {
+        this->recoveryFile.clear();  // The user chose to keep the document there
+    } else if (!this->recoveryFile.empty()) {
+        // The PDF export reads the attached PDF from its file, which is about to be deleted
+        std::lock_guard lock(*this->doc);
+        auto newPdf = SaveHandler::getAttachedPdfPath(filepath);
+        if (this->doc->getPdfFilepath() == SaveHandler::getAttachedPdfPath(this->recoveryFile) &&
+            this->doc->hasPdfCopyAt(newPdf)) {
+            this->doc->setAttachedPdfFilepath(std::move(newPdf));
+        }
+    }
     this->deleteRecoveryFile();
     RecentManager::addRecentFileFilename(filepath);
 }
 
 void Control::documentRecovered(fs::path file) {
     this->doc->lock();
-    this->doc->setFilepath({});
+    this->doc->forgetFilepath();
     this->doc->unlock();
+    RecentManager::removeRecentFileFilename(file);
     this->recoveryFile = std::move(file);
     this->undoRedo->documentRecovered();
 }
