@@ -83,11 +83,6 @@ void SaveHandler::prepareSave(const Document* doc, const fs::path& target, const
 
     for (size_t i = 0; i < doc->getPageCount(); i++) {
         PageRef p = doc->getPage(i);
-        p->getBackgroundImage().clearSaveState();
-    }
-
-    for (size_t i = 0; i < doc->getPageCount(); i++) {
-        PageRef p = doc->getPage(i);
         visitPage(root.get(), p, doc, static_cast<int>(i), target);
     }
     this->floating = nullptr;
@@ -377,15 +372,10 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
 
         const auto& bgImg = p->getBackgroundImage();
         const GdkPixbuf* pixbuf = bgImg.getPixbuf();
-        int cloneId = bgImg.getCloneId();
-        if (cloneId == -1 && pixbuf) {
-            if (auto it = savedBackgroundImageIds.find(pixbuf); it != savedBackgroundImageIds.end()) {
-                cloneId = it->second;
-            }
-        }
-        if (cloneId != -1) {
+        // The document stays as it is: another thread may prepare to save it at the same time
+        if (auto it = savedBackgroundImageIds.find(pixbuf); pixbuf && it != savedBackgroundImageIds.end()) {
             background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::CLONE]);
-            char* filename = g_strdup_printf("%i", cloneId);
+            char* filename = g_strdup_printf("%i", it->second);
             background->setAttrib(xoj::xml_attrs::FILENAME_STR, filename);
             g_free(filename);
         } else if (bgImg.isAttached() && pixbuf) {
@@ -395,7 +385,7 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
 
             // Store the changed info to update the document in updateDocumentInfo()
             savedBackgroundImageIds.emplace(pixbuf, id);
-            backgroundImages.emplace_back(ImageInfo{bgImg, fs::path(filename), id});
+            backgroundImages.emplace_back(ImageInfo{bgImg, fs::path(filename)});
             g_free(filename);
         } else {
             // "absolute" just means path. For backward compatibility, it is hard to change the word
@@ -408,7 +398,7 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
             if (pixbuf) {
                 savedBackgroundImageIds.emplace(pixbuf, id);
             }
-            backgroundImages.emplace_back(ImageInfo{bgImg, std::nullopt, id});
+            backgroundImages.emplace_back(ImageInfo{bgImg, std::nullopt});
         }
     } else {
         writeSolidBackground(background, p);
@@ -588,7 +578,6 @@ void SaveHandler::updateDocumentInfo(Document* doc) {
         if (info.newPath) {
             info.image.setFilepath(std::move(info.newPath.value()));
         }
-        info.image.setCloneId(info.newId);
     }
     backgroundImages.clear();
     if (!this->writtenPdfPath.empty()) {

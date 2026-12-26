@@ -123,7 +123,6 @@ protected:
     struct ImageInfo {
         BackgroundImage image;  ///< This is a wrapped shared pointer
         std::optional<fs::path> newPath;
-        int newId;
     };
     std::vector<ImageInfo> backgroundImages{};
     std::unordered_map<const GdkPixbuf*, int> savedBackgroundImageIds{};
