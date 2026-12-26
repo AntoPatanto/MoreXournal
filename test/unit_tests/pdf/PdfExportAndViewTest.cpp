@@ -568,12 +568,14 @@ TEST(PdfExportAndViewTest, linksWithSpecialCharactersAndOnPdfPagesExportInBothBa
     const std::string slashUrl = "https://example.com/trailing\\";
     const std::string injectUrl = "https://safe.example/' uri='https://evil.example";
     const std::string accentUrl = "https://it.wikipedia.org/wiki/Citt\xC3\xA0";
+    const std::string parenthesisUrl = "https://example.com/a)b(";
 
     auto* layer = doc.getPage(0)->getSelectedLayer();
     layer->addElement(makeLink(20.0, 40.0, "Bayes", quoteUrl));
     layer->addElement(makeLink(20.0, 100.0, "Slash", slashUrl));
     layer->addElement(makeLink(20.0, 160.0, "Inject", injectUrl));
     layer->addElement(makeLink(20.0, 220.0, "Accent", accentUrl));
+    layer->addElement(makeLink(20.0, 280.0, "Parenthesis", parenthesisUrl));
 
     std::vector<PdfExportBackend> backends = {PdfExportBackend::CAIRO};
 #ifdef ENABLE_QPDF
@@ -593,7 +595,8 @@ TEST(PdfExportAndViewTest, linksWithSpecialCharactersAndOnPdfPagesExportInBothBa
 
         const auto uris = getUris(links);
         EXPECT_NE(std::find(uris.begin(), uris.end(), quoteUrl), uris.end());
-        EXPECT_NE(std::find(uris.begin(), uris.end(), slashUrl), uris.end());
+        EXPECT_NE(std::find(uris.begin(), uris.end(), "https://example.com/trailing%5C"), uris.end());
+        EXPECT_NE(std::find(uris.begin(), uris.end(), "https://example.com/a%29b%28"), uris.end());
         EXPECT_NE(std::find(uris.begin(), uris.end(), injectUrl), uris.end());
         EXPECT_NE(std::find(uris.begin(), uris.end(), "https://it.wikipedia.org/wiki/Citt%C3%A0"), uris.end());
         EXPECT_EQ(std::find(uris.begin(), uris.end(), "https://evil.example"), uris.end());

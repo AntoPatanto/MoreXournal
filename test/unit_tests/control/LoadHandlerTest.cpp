@@ -1496,6 +1496,9 @@ TEST(ControlLoadHandler, testTextThatXmlForbidsDoesNotStopSaving) {
 
 #if defined(__linux__)
 TEST(ControlLoadHandler, testNonUtf8PdfFilenameRoundTrip) {
+    if (const char** charsets = nullptr; !g_get_filename_charsets(&charsets)) {
+        GTEST_SKIP() << "The CI sets G_FILENAME_ENCODING to a charset that does not have this name";
+    }
     const fs::path dir = Util::getTmpDirSubfolder() / "files11_non_utf8";
     std::error_code ec;
     fs::remove_all(dir, ec);
