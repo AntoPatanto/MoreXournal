@@ -473,7 +473,12 @@ void SaveHandler::addErrorMessage(const std::string& msg) {
 }
 
 static std::string getWriteErrorMessage(const fs::path& path, const fs::filesystem_error& e) {
-    return FS(_F("Error writing data to file: \"{1}\"") % path.u8string()) + "\n" + e.code().message();
+    auto msg = FS(_F("Error writing data to file: \"{1}\"") % path.u8string()) + "\n" + e.code().message();
+    if (dynamic_cast<const xoj::util::TargetLostError*>(&e)) {
+        msg += "\n" + FS(_F("The previous version of \"{1}\" is now called \"{2}\".") % e.path1().u8string() %
+                         e.path2().u8string());
+    }
+    return msg;
 }
 
 void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
