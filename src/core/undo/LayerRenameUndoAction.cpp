@@ -1,5 +1,7 @@
 #include "LayerRenameUndoAction.h"
 
+#include <utility>  // for move
+
 #include "control/Control.h"
 #include "control/layer/LayerController.h"  // for LayerController
 #include "model/Document.h"
@@ -9,12 +11,12 @@
 #include "util/i18n.h"                      // for _
 
 LayerRenameUndoAction::LayerRenameUndoAction(LayerController* layerController, const PageRef& page, Layer* layer,
-                                             const std::string& newName, const std::string& oldName):
+                                             std::string newName, std::optional<std::string> oldName):
         UndoAction("LayerUndoAction"),
         layer(layer),
         layerController(layerController),
-        newName(newName),
-        oldName(oldName) {
+        newName(std::move(newName)),
+        oldName(std::move(oldName)) {
     this->page = page;
 }
 
@@ -22,7 +24,7 @@ LayerRenameUndoAction::~LayerRenameUndoAction() = default;
 
 auto LayerRenameUndoAction::getText() -> std::string { return _("Rename layer"); };
 
-void LayerRenameUndoAction::setName(Control* control, const std::string& name) {
+void LayerRenameUndoAction::setName(Control* control, const std::optional<std::string>& name) {
     Document* doc = control->getDocument();
     doc->lock();
     if (layer) {

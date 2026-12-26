@@ -1228,7 +1228,11 @@ void TextEditor::finalizeEdition() {
         Layer* layer = this->page->getSelectedLayer();
         auto [orig, origPos] = layer->removeElement(this->originalTextElement);
         auto ptr = this->textElement.get();
-        layer->addElement(std::move(this->textElement));
+        if (orig) [[likely]] {
+            layer->insertElement(std::move(this->textElement), origPos);
+        } else {
+            layer->addElement(std::move(this->textElement));
+        }
         doc->unlock();
 
         this->page->fireElementChanged(ptr);

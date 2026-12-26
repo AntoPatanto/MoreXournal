@@ -15,6 +15,7 @@
 #include "gui/PageView.h"               // for XojPageView
 #include "gui/scroll/ScrollHandling.h"  // for ScrollHandling
 #include "model/Document.h"             // for Document
+#include "undo/UndoRedoHandler.h"       // for UndoRedoHandler
 #include "util/Range.h"                 // for Range
 #include "util/Rectangle.h"             // for Rectangle
 #include "util/safe_casts.h"            // for strict_cast, as_signed, as_si...
@@ -69,6 +70,10 @@ void Layout::verticalScrollChanged(GtkAdjustment*, Layout* layout) {
 void Layout::maybeAddLastPage(Layout* layout) {
     auto* control = this->view->getControl();
     auto* settings = control->getSettings();
+    if (control->getUndoRedoHandler()->isRunning()) {
+        // The user did not scroll: undo and redo go to the page they change
+        return;
+    }
     if (settings->getEmptyLastPageAppend() == EmptyLastPageAppendType::OnScrollToEndOfLastPage) {
         // If the layout is 5px away from the end of the last page
         if (std::abs((layout->getTotalPixelHeight() - layout->getVisibleRect().y) - layout->getVisibleRect().height) <

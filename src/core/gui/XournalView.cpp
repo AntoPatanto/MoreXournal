@@ -170,9 +170,6 @@ auto XournalView::onKeyPressEvent(const KeyEvent& event) -> bool {
 
     if (auto* selection = getSelection(); selection) {
         if (keyval == GDK_KEY_Escape) {
-            if (selection->isMoving()) {
-                selection->mouseUp();
-            }
             clearSelection();
             return true;
         }
@@ -721,7 +718,11 @@ void XournalView::clearSelection() {
             toolbox->commitPendingEdits();
         }
     }
-    EditSelection* sel = GTK_XOURNAL(widget)->selection;
+    if (EditSelection* s = getSelection(); s && s->isMoving() && !s->getInsertionOrder().empty()) {
+        // The button is still down: end the drag as if it was released, so that it gets its undo action
+        s->mouseUp();
+    }
+    EditSelection* sel = GTK_XOURNAL(widget)->selection;  // mouseUp() may have replaced it
     GTK_XOURNAL(widget)->selection = nullptr;
     delete sel;
 
