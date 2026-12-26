@@ -51,6 +51,9 @@ public:
 
     const fs::path& getTempPath() const { return tempPath; }
 
+    /// To be called if commit() failed and the content is to get another name. No file may have that name yet.
+    void setTarget(fs::path newTarget);
+
     /// Flushes the temporary file to disk and puts it in place of the target
     /// @return the stamp of the new file
     std::optional<FileStamp> commit();

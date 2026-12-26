@@ -1,9 +1,11 @@
 #include "SaveHandler.h"
 
+#include <algorithm>  // for transform
 #include <cinttypes>   // for PRIx32
 #include <cstdint>     // for uint32_t
 #include <cstdio>      // for sprintf, size_t
 #include <fstream>     // for ifstream
+#include <iterator>    // for back_inserter
 #include <system_error>  // for error_code
 
 #include <cairo.h>                  // for cairo_surface_t
@@ -51,6 +53,7 @@
 
 
 static constexpr const char* ATTACHED_PDF_NAME = "bg.pdf";
+static constexpr const char* OTHER_ATTACHED_PDF_NAME = "bg_%d.pdf";
 static constexpr const char* ATTACHED_IMAGE_NAME = "bg_%d.png";
 
 static constexpr auto& TAG_NAMES = xoj::xml_tags::NAMES;
@@ -72,7 +75,9 @@ void SaveHandler::prepareSave(const Document* doc, const fs::path& target, const
     this->attachBgId = 1;
     this->attachedPdf.reset();
     this->unloadedPdfPath.clear();
+    this->originalPdfCopies.clear();
     this->previewNode = nullptr;
+    this->attachedPdfNode = nullptr;
 
     root.reset(new XmlNode(TAG_NAMES[TagType::XOURNAL]));
 
@@ -331,6 +336,44 @@ void SaveHandler::visitLayer(XmlNode* page, const Layer* l) {
     }
 }
 
+static fs::path getAttachmentPath(const fs::path& document, const fs::path& name) {
+    return (fs::path(document) += ".") += name;
+}
+
+/// The reverse of getAttachmentPath()
+static std::string getAttachmentName(const fs::path& document, const fs::path& attachment) {
+    const auto name = attachment.filename().u8string().substr(document.filename().u8string().size() + 1);
+    return std::string(char_cast(name));
+}
+
+/// The names for an attached PDF that cannot have the usual one, in the order in which they are used
+static fs::path getOtherAttachedPdfPath(const fs::path& document, int number) {
+    const auto name = xoj::util::OwnedCString::assumeOwnership(g_strdup_printf(OTHER_ATTACHED_PDF_NAME, number));
+    return getAttachmentPath(document, name.get());
+}
+static constexpr int FIRST_OTHER_ATTACHED_PDF = 2;
+
+fs::path SaveHandler::getAttachedPdfPath(const fs::path& document) {
+    return getAttachmentPath(document, ATTACHED_PDF_NAME);
+}
+
+fs::path SaveHandler::getAttachedPdfPath(const fs::path& document, const Document* doc) {
+    auto path = getAttachedPdfPath(document);
+    if (doc->hasPdfCopyAt(path)) {
+        return path;
+    }
+    std::error_code ec;
+    for (int i = FIRST_OTHER_ATTACHED_PDF;; ++i) {
+        auto other = getOtherAttachedPdfPath(document, i);
+        if (!fs::exists(other, ec)) {
+            return path;
+        }
+        if (doc->hasPdfCopyAt(other)) {
+            return other;
+        }
+    }
+}
+
 void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, const fs::path& target) {
     auto* page = new XmlNode(TAG_NAMES[TagType::PAGE]);
     root->addChild(page);
@@ -357,11 +400,18 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
 
             if (doc->isAttachPdf()) {
                 background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ATTACH]);
-                background->setAttrib(xoj::xml_attrs::FILENAME_STR, ATTACHED_PDF_NAME);
-                if (!doc->hasPdfCopyAt(getAttachedPdfPath(target))) {
+                const auto pdfPath = getAttachedPdfPath(target, doc);
+                background->setAttrib(xoj::xml_attrs::FILENAME_STR, getAttachmentName(target, pdfPath));
+                this->attachedPdfNode = background;
+                if (!doc->hasPdfCopyAt(pdfPath)) {
                     if (doc->getPdfDocument().isLoaded()) {
                         this->attachedPdf = doc->getPdfDocument();
                         this->loadedPdfPath = doc->getPdfFilepath();
+                        for (const auto& [path, copy]: doc->getPdfCopies()) {
+                            if (copy.isOriginal && path != this->loadedPdfPath) {
+                                this->originalPdfCopies.emplace(path, copy.stamp);
+                            }
+                        }
                     } else if (auto path = doc->getPdfFilepath(); path.is_absolute()) {
                         // A relative path is the name of an attachment within a zip file
                         this->unloadedPdfPath = std::move(path);
@@ -436,17 +486,10 @@ void SaveHandler::writeBackgroundName(XmlNode* background, ConstPageRef p) {
     }
 }
 
-static fs::path getAttachmentPath(const fs::path& document, const fs::path& name) {
-    return (fs::path(document) += ".") += name;
-}
-
-fs::path SaveHandler::getAttachedPdfPath(const fs::path& document) {
-    return getAttachmentPath(document, ATTACHED_PDF_NAME);
-}
-
 void SaveHandler::removeWithAttachments(const fs::path& document) {
     std::error_code ec;
     fs::remove(getAttachedPdfPath(document), ec);
+    for (int i = FIRST_OTHER_ATTACHED_PDF; fs::remove(getOtherAttachedPdfPath(document, i), ec); ++i) {}
     for (int i = 1;; ++i) {
         const auto name = xoj::util::OwnedCString::assumeOwnership(g_strdup_printf(ATTACHED_IMAGE_NAME, i));
         if (!fs::remove(getAttachmentPath(document, name.get()), ec)) {
@@ -463,6 +506,13 @@ void SaveHandler::addErrorMessage(const std::string& msg) {
     this->errorMessage += msg;
 }
 
+/// Unlike with fs::copy_file(), the new file keeps its own permissions, and an existing one is overwritten
+static void copyContent(const fs::path& from, const fs::path& to) {
+    const auto permissions = fs::status(to).permissions();
+    fs::copy_file(from, to, fs::copy_options::overwrite_existing);
+    fs::permissions(to, permissions | fs::perms::owner_write);  // It still has to be flushed
+}
+
 static std::string getWriteErrorMessage(const fs::path& path, const fs::filesystem_error& e) {
     auto msg = FS(_F("Error writing data to file: \"{1}\"") % path.u8string()) + "\n" + e.code().message();
     if (dynamic_cast<const xoj::util::TargetLostError*>(&e)) {
@@ -477,32 +527,24 @@ void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
 
     try {
         xoj::util::AtomicFile file(filepath);
-        GzOutputStream out(file.getTempPath());
-        if (out.getLastError().empty()) {
-            out.write("<?xml version=\"1.0\" standalone=\"no\"?>\n");
-            root->writeOut(&out, listener);
-            out.close();
-        }
-        if (!out.getLastError().empty()) {
-            // The user does not know the temporary file
-            std::string error = out.getLastError();
-            const std::string tempName(char_cast(file.getTempPath().u8string()));
-            if (auto pos = error.find(tempName); pos != std::string::npos) {
-                error.replace(pos, tempName.size(), char_cast(filepath.u8string()));
-            }
-            addErrorMessage(error);
+        if (!writeDocument(file.getTempPath(), filepath, listener)) {
             return;
         }
 
-        std::list<xoj::util::AtomicFile> attachments;
-        writeAttachments(filepath, attachments);
+        std::optional<xoj::util::AtomicFile> pdf;
+        writePdf(filepath, pdf);
+        std::list<xoj::util::AtomicFile> images;
+        writeImages(filepath, images);
         if (!this->errorMessage.empty()) {
             return;
         }
 
         // Everything is written, now replace the old files
-        for (auto& attachment: attachments) {
-            attachment.commit();
+        if (pdf && commitAttachedPdf(filepath, *pdf) && !writeDocument(file.getTempPath(), filepath, listener)) {
+            return;
+        }
+        for (auto& image: images) {
+            image.commit();
         }
         this->savedStamp = file.commit();
     } catch (const fs::filesystem_error& e) {
@@ -510,37 +552,129 @@ void SaveHandler::saveTo(const fs::path& filepath, ProgressListener* listener) {
     }
 }
 
-void SaveHandler::writeAttachments(const fs::path& document, std::list<xoj::util::AtomicFile>& files) {
-    if (this->attachedPdf) {
-        const auto path = getAttachedPdfPath(document);
-        const auto& tempPath = files.emplace_back(path).getTempPath();
-        xoj::util::GErrorGuard error{};
-        std::error_code ec;
-        if (writeAttachedPdf(tempPath, xoj::util::out_ptr(error))) {
-            // It does not change any more when the file gets its final name
-            this->writtenPdfStamp = xoj::util::FileStamp::of(tempPath);
-        } else if (path == this->loadedPdfPath && fs::is_regular_file(path, ec)) {
-            // Poppler refuses to read a file that was changed in place since it was opened. What is there now is the
-            // only version left, and no reason not to save the notes.
-            g_warning("Keeping the attached PDF \"%s\", which another program has changed: %s",
-                      char_cast(path.u8string().c_str()), error ? error->message : "");
-            files.pop_back();
-            this->writtenPdfStamp = xoj::util::FileStamp::of(path);
-        } else {
-            addErrorMessage(FS(_F("Could not write background \"{1}\", {2}") % path.u8string() %
-                               (error ? error->message : "")));
+bool SaveHandler::writeDocument(const fs::path& tempPath, const fs::path& filepath, ProgressListener* listener) {
+    GzOutputStream out(tempPath);
+    if (out.getLastError().empty()) {
+        out.write("<?xml version=\"1.0\" standalone=\"no\"?>\n");
+        root->writeOut(&out, listener);
+        out.close();
+    }
+    if (!out.getLastError().empty()) {
+        // The user does not know the temporary file
+        std::string error = out.getLastError();
+        const std::string tempName(char_cast(tempPath.u8string()));
+        if (auto pos = error.find(tempName); pos != std::string::npos) {
+            error.replace(pos, tempName.size(), char_cast(filepath.u8string()));
         }
-        this->writtenPdfPath = path;
+        addErrorMessage(error);
+        return false;
+    }
+    return true;
+}
+
+void SaveHandler::writePdf(const fs::path& document, std::optional<xoj::util::AtomicFile>& file) {
+    this->writtenPdfPath = getAttachedPdfPath(document);
+    if (this->attachedPdf) {
+        file.emplace(this->writtenPdfPath);
+        if (!writeAttachedPdf(file->getTempPath(), this->writtenPdfPath)) {
+            file.reset();
+            return;
+        }
     } else if (std::error_code ec; fs::is_regular_file(this->unloadedPdfPath, ec) &&
                                    std::ifstream(this->unloadedPdfPath, std::ios::binary)) {
         // If it cannot be read there is nothing to copy, and that must not keep the user from saving the notes
-        this->writtenPdfPath = getAttachedPdfPath(document);
-        const auto& tempPath = files.emplace_back(this->writtenPdfPath).getTempPath();
-        fs::copy_file(this->unloadedPdfPath, tempPath, fs::copy_options::overwrite_existing);
-        // Also copies the permissions, but the new file has to be flushed
-        fs::permissions(tempPath, fs::perms::owner_write, fs::perm_options::add);
+        file.emplace(this->writtenPdfPath);
+        copyContent(this->unloadedPdfPath, file->getTempPath());
+    } else {
+        return;
+    }
+    // It may be open in another window, and then Windows does not replace it
+    if (const auto stamp = xoj::util::FileStamp::of(this->writtenPdfPath);
+        stamp && Util::haveSameContent(file->getTempPath(), this->writtenPdfPath)) {
+        this->writtenPdfStamp = stamp;
+        file.reset();
+    }
+}
+
+bool SaveHandler::writeAttachedPdf(const fs::path& tempPath, const fs::path& path) {
+    this->isWrittenPdfOriginal = true;
+    xoj::util::GErrorGuard error{};
+    const bool saved = this->attachedPdf->save(tempPath, xoj::util::out_ptr(error));
+    if (saved) {
+        // Poppler does not notice write errors such as a full disk
+        XojPdfDocument written;
+        if (written.load(tempPath, "", xoj::util::out_ptr(error)) &&
+            written.getPageCount() == this->attachedPdf->getPageCount()) {
+            return true;
+        }
     }
 
+    // Poppler refuses to read a file that was changed in place since it was opened. That is no reason not to save the
+    // notes.
+    std::error_code ec;
+    if (path == this->loadedPdfPath && fs::is_regular_file(path, ec)) {
+        g_warning("Keeping the attached PDF \"%s\", which another program has changed: %s",
+                  char_cast(path.u8string().c_str()), error ? error->message : "");
+        this->isWrittenPdfOriginal = false;
+        this->writtenPdfStamp = xoj::util::FileStamp::of(path);
+        return false;
+    }
+    if (!saved && this->loadedPdfPath.is_absolute()) {
+        for (const auto& [copy, stamp]: this->originalPdfCopies) {
+            if (xoj::util::FileStamp::of(copy) == stamp) {
+                copyContent(copy, tempPath);
+                return true;
+            }
+        }
+        // What is there now is the only version left
+        if (fs::is_regular_file(this->loadedPdfPath, ec) && std::ifstream(this->loadedPdfPath, std::ios::binary)) {
+            this->isWrittenPdfOriginal = false;
+            this->warningMessage = FS(
+                    _F("Another program has changed the PDF \"{1}\" since it was opened, and its old version does not "
+                       "exist any more. Your notes were saved with the new version. Please check that they still "
+                       "match its pages.") %
+                    this->loadedPdfPath.u8string());
+            copyContent(this->loadedPdfPath, tempPath);
+            return true;
+        }
+        this->warningMessage =
+                FS(_F("Your notes were saved without the PDF \"{1}\", because it cannot be read any more.") %
+                   this->loadedPdfPath.u8string());
+        return false;
+    }
+    addErrorMessage(
+            FS(_F("Could not write background \"{1}\", {2}") % path.u8string() % (error ? error->message : "")));
+    return false;
+}
+
+std::optional<xoj::util::FileStamp> SaveHandler::commitPdfFile(xoj::util::AtomicFile& file, const fs::path&) {
+    return file.commit();
+}
+
+bool SaveHandler::commitAttachedPdf(const fs::path& document, xoj::util::AtomicFile& file) {
+    try {
+        this->writtenPdfStamp = commitPdfFile(file, this->writtenPdfPath);
+        return false;
+    } catch (const xoj::util::TargetLostError&) {
+        throw;  // The user has to know where the old file is
+    } catch (const fs::filesystem_error& e) {
+        if (!this->attachedPdfNode || !fs::is_regular_file(this->writtenPdfPath)) {
+            throw;
+        }
+        g_warning("Could not replace the attached PDF, so it gets another name: %s", e.what());
+    }
+    int number = FIRST_OTHER_ATTACHED_PDF;
+    while (fs::exists(fs::symlink_status(getOtherAttachedPdfPath(document, number)))) {
+        ++number;
+    }
+    this->writtenPdfPath = getOtherAttachedPdfPath(document, number);
+    file.setTarget(this->writtenPdfPath);
+    this->writtenPdfStamp = commitPdfFile(file, this->writtenPdfPath);
+    this->attachedPdfNode->setAttrib(xoj::xml_attrs::FILENAME_STR, getAttachmentName(document, this->writtenPdfPath));
+    return true;
+}
+
+void SaveHandler::writeImages(const fs::path& document, std::list<xoj::util::AtomicFile>& files) {
     for (const auto& info: backgroundImages) {
         const auto path = getAttachmentPath(document, info.newPath);
         const auto& tempPath = files.emplace_back(path).getTempPath();
@@ -554,23 +688,16 @@ void SaveHandler::writeAttachments(const fs::path& document, std::list<xoj::util
     }
 }
 
-bool SaveHandler::writeAttachedPdf(const fs::path& path, GError** error) const {
-    if (!this->attachedPdf->save(path, error)) {
-        return false;
-    }
-    // Poppler does not notice write errors such as a full disk
-    XojPdfDocument written;
-    return written.load(path, "", error) && written.getPageCount() == this->attachedPdf->getPageCount();
-}
-
 void SaveHandler::updateDocumentInfo(Document* doc) {
-    for (auto& info: backgroundImages) {
-        info.image.setFilepath(std::move(info.newPath));
+    if (this->errorMessage.empty()) {
+        for (auto& info: backgroundImages) {
+            info.image.setFilepath(std::move(info.newPath));
+        }
+        backgroundImages.clear();
     }
-    backgroundImages.clear();
     // The user may have chosen another PDF while this one was written
     if (this->attachedPdf && doc->getPdfDocument() == *this->attachedPdf) {
-        doc->addPdfCopy(this->writtenPdfPath, this->writtenPdfStamp);
+        doc->addPdfCopy(this->writtenPdfPath, this->writtenPdfStamp, this->isWrittenPdfOriginal);
     }
 }
 

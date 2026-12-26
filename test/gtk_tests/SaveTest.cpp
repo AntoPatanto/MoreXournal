@@ -6,8 +6,11 @@
  * @license GNU GPLv2 or later
  */
 
+#include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <memory>
@@ -30,6 +33,8 @@
 #ifndef _WIN32
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -52,9 +57,12 @@
 #include "gui/XournalView.h"
 #include "gui/inputdevices/InputEvents.h"
 #include "gui/inputdevices/PositionInputData.h"
+#include "model/BackgroundImage.h"
 #include "model/Document.h"
 #include "model/Layer.h"
+#include "model/PageType.h"
 #include "model/Stroke.h"
+#include "model/Text.h"
 #include "model/XojPage.h"
 #include "pdf/base/XojPdfExport.h"
 #include "pdf/base/XojPdfExportFactory.h"
@@ -227,6 +235,16 @@ struct App {
         fs::remove(pdf);
     }
 
+    /// Sends a key to the text editor
+    void type(guint key) {
+        ASSERT_NE(window->getXournal()->getTextEditor(), nullptr);
+        GdkEvent* event = gdk_event_new(GDK_KEY_PRESS);
+        event->key.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(window->getXournal()->getWidget())));
+        event->key.keyval = key;
+        view()->onKeyPressEvent(KeyEvent{key, GdkModifierType{}, event});
+        gdk_event_free(event);
+    }
+
     /// @return nullptr if there is none
     static GtkDialog* findDialog() {
         GList* windows = gtk_window_list_toplevels();
@@ -256,6 +274,24 @@ struct App {
         pump(20);
     }
 };
+
+/// The autosave files of a note called "a.xopp" in this folder
+std::vector<fs::path> autosavesIn(const fs::path& dir) {
+    std::vector<fs::path> res;
+    for (const auto& entry: fs::directory_iterator(dir)) {
+        const auto name = entry.path().filename().string();
+        if (name.starts_with(".a.autosave") && name.ends_with(".xopp")) {
+            res.push_back(entry.path());
+        }
+    }
+    return res;
+}
+/// The one autosave file in this folder
+fs::path autosaveIn(const fs::path& dir) {
+    const auto files = autosavesIn(dir);
+    EXPECT_EQ(files.size(), 1U);
+    return files.empty() ? fs::path{} : files.front();
+}
 
 /// The x coordinates of the strokes on the first page of the file
 std::vector<double> strokesIn(const fs::path& path) {
@@ -373,12 +409,7 @@ SAVE_TEST(savingAgainIncludesWhatIsNotFinishedYet) {
     saveTwice([&] {
         app.view()->onButtonPressEvent(app.position(200, 200));
         app.view()->onButtonReleaseEvent(app.position(200, 200));
-        ASSERT_NE(app.window->getXournal()->getTextEditor(), nullptr);
-        GdkEvent* event = gdk_event_new(GDK_KEY_PRESS);
-        event->key.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(app.window->getXournal()->getWidget())));
-        event->key.keyval = GDK_KEY_a;
-        app.view()->onKeyPressEvent(KeyEvent{GDK_KEY_a, GdkModifierType{}, event});
-        gdk_event_free(event);
+        app.type(GDK_KEY_a);
         ASSERT_FALSE(app.window->getXournal()->getTextEditor()->bufferEmpty());
     });
     EXPECT_EQ(elementsInFile(), 3U);
@@ -472,8 +503,8 @@ SAVE_TEST(asksBeforeOverwritingTheChangesOfAnotherWindow) {
 
     // The autosave neither asks nor touches the file
     app.control->autosave();
-    const auto autosave = app.dir / ".a.autosave.xopp";
-    ASSERT_TRUE(App::pumpUntil([&] { return fs::exists(autosave); }));
+    ASSERT_TRUE(App::pumpUntil([&] { return !autosavesIn(app.dir).empty(); }));
+    const auto autosave = autosaveIn(app.dir);
     App::pump(20);
     EXPECT_EQ(App::findDialog(), nullptr);
     EXPECT_EQ(read(path), "written by another window");
@@ -501,8 +532,8 @@ SAVE_TEST(autosaveKeepsTheSelectionAndWritesIt) {
     app.window->getXournal()->getSelection()->moveSelection(5, 0);
 
     app.control->autosave();
-    const auto autosave = app.dir / ".a.autosave.xopp";
     ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
+    const auto autosave = autosaveIn(app.dir);
     EXPECT_EQ(app.window->getXournal()->getSelection(), before);
     EXPECT_EQ(strokesIn(autosave), (Xs{10, 25, 30}));
     EXPECT_TRUE(app.changed());
@@ -529,7 +560,7 @@ SAVE_TEST(failedAutosaveIsTriedAgain) {
     fs::create_directories(app.dir / "missing");
     app.control->autosave();
     ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
-    EXPECT_EQ(strokesIn(app.dir / "missing" / ".a.autosave.xopp"), Xs{10});
+    EXPECT_EQ(strokesIn(autosaveIn(app.dir / "missing")), Xs{10});
 }
 
 SAVE_TEST(recoveredDocumentIsUnsavedAndItsFileIsKept) {
@@ -603,7 +634,7 @@ SAVE_TEST(elementsMovedByTheVerticalSpaceToolAreSaved) {
     app.control->autosave();
     ASSERT_TRUE(App::pumpUntil([&] { return !app.control->getUndoRedoHandler()->isChangedAutosave(); }));
     EXPECT_FALSE(app.layer()->isAnnotated());  // the drag goes on
-    EXPECT_EQ(strokesIn(app.dir / ".a.autosave.xopp"), Xs{10});
+    EXPECT_EQ(strokesIn(autosaveIn(app.dir)), Xs{10});
 
     EXPECT_TRUE(app.save());
     EXPECT_EQ(strokesIn(path), Xs{10});
@@ -797,6 +828,54 @@ SAVE_TEST(asksAboutWhatWasDrawnWhileChoosingAFile) {
     EXPECT_EQ(App::findDialog(), nullptr);
     ASSERT_TRUE(App::pumpUntil([&] { return app.doc()->getFilepath() == other; }));
 }
+
+#ifndef _WIN32
+SAVE_TEST(doesNotAskAboutThePdfThatItReplacedItself) {
+    enum { OVERWRITE = 1 };
+    const auto path = app.dir / "a.xopp";
+    app.saveDocumentWithAttachedPdf(path);
+    BackgroundImage image;
+    image.loadFile(GET_TESTFILE(u8"load/pages.xopp.bg_1.png"), nullptr);
+    image.setAttach(true);
+    auto page = std::make_shared<XojPage>(100, 100);
+    page->setBackgroundImage(image);
+    page->setBackgroundType(PageType(PageTypeFormat::Image));
+    app.control->insertPage(page, 1);
+
+    const auto pdf = SaveHandler::getAttachedPdfPath(path);
+    // As if it was saved some time ago, since stamps that are only seconds apart count as the same
+    fs::last_write_time(pdf, fs::file_time_type::clock::now() - std::chrono::hours(1));
+    app.doc()->addPdfCopy(pdf, xoj::util::FileStamp::of(pdf));
+    fs::remove(pdf);
+    std::ofstream(pdf, std::ios::binary) << "changed by a PDF editor";
+
+    // The job waits until somebody reads the image. In the meantime the note becomes a folder, which cannot be
+    // replaced.
+    const auto pipe = fs::path(path) += ".bg_1.png";
+    ASSERT_EQ(mkfifo(pipe.c_str(), 0600), 0);
+    std::optional<bool> result;
+    app.control->save([&](bool ok) { result = ok; });
+    App::respond(OVERWRITE);
+    std::ifstream reader(pipe, std::ios::binary);  // waits for the writer
+    const auto original = app.dir / "original";
+    fs::rename(path, original);
+    fs::create_directories(path / "child");
+    EXPECT_FALSE((std::string{std::istreambuf_iterator<char>(reader), {}}).empty());
+    ASSERT_TRUE(App::pumpUntil([&] { return result.has_value(); }));
+    EXPECT_FALSE(*result);
+    App::respond(GTK_RESPONSE_OK);  // error message
+    EXPECT_NE(read(pdf), "changed by a PDF editor");
+
+    fs::remove_all(path);
+    fs::rename(original, path);
+    fs::remove(pipe);
+    result.reset();
+    app.control->save([&](bool ok) { result = ok; });
+    EXPECT_EQ(App::findDialog(), nullptr);
+    ASSERT_TRUE(App::pumpUntil([&] { return result.has_value(); }));
+    EXPECT_TRUE(*result);
+}
+#endif
 
 #ifndef _WIN32
 namespace {

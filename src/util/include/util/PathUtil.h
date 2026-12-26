@@ -114,6 +114,9 @@ private:
 
 [[maybe_unused]] [[nodiscard]] bool isChildOrEquivalent(fs::path const& path, fs::path const& base);
 
+/// Whether both are regular files with the same bytes. Does not throw.
+[[maybe_unused]] [[nodiscard]] bool haveSameContent(const fs::path& a, const fs::path& b);
+
 [[maybe_unused]] bool safeRenameFile(fs::path const& from, fs::path const& to);
 [[maybe_unused]] void safeReplaceExtension(fs::path& p, const char* nexExtension);
 

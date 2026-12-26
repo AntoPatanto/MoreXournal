@@ -638,6 +638,18 @@ auto Util::isChildOrEquivalent(fs::path const& path, fs::path const& base) -> bo
     return !relativePath.empty() && *std::begin(relativePath) != "..";
 }
 
+bool Util::haveSameContent(const fs::path& a, const fs::path& b) {
+    std::error_code ecA;
+    std::error_code ecB;
+    if (!fs::is_regular_file(b, ecB) || fs::file_size(a, ecA) != fs::file_size(b, ecB) || ecA || ecB) {
+        return false;
+    }
+    std::ifstream inA(a, std::ios::binary);
+    std::ifstream inB(b, std::ios::binary);
+    using It = std::istreambuf_iterator<char>;
+    return inA && inB && std::equal(It(inA), It(), It(inB), It());
+}
+
 bool Util::safeRenameFile(fs::path const& from, fs::path const& to) {
     if (!fs::is_regular_file(from)) {
         return false;

@@ -2365,7 +2365,8 @@ void Control::saveImpl(bool saveAs, std::function<void(bool)> callback) {
     fs::path filepath = this->doc->getFilepath();
     const bool changedOnDisk =
             this->doc->isFileChangedOnDisk() ||
-            (this->doc->isAttachPdf() && this->doc->isPdfCopyChangedOnDisk(SaveHandler::getAttachedPdfPath(filepath)));
+            (this->doc->isAttachPdf() &&
+             this->doc->isPdfCopyChangedOnDisk(SaveHandler::getAttachedPdfPath(filepath, this->doc)));
     this->doc->unlock_shared();
 
     if (saveAs || filepath.empty()) {
@@ -2439,7 +2440,7 @@ void Control::documentSaved(uint64_t undoState) {
     } else if (!this->recoveryFile.empty()) {
         // The PDF export reads the attached PDF from its file, which is about to be deleted
         std::lock_guard lock(*this->doc);
-        auto newPdf = SaveHandler::getAttachedPdfPath(filepath);
+        auto newPdf = SaveHandler::getAttachedPdfPath(filepath, this->doc);
         if (this->doc->getPdfFilepath() == SaveHandler::getAttachedPdfPath(this->recoveryFile) &&
             this->doc->hasPdfCopyAt(newPdf)) {
             this->doc->setAttachedPdfFilepath(std::move(newPdf));

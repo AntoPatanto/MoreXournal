@@ -49,13 +49,18 @@ void AutosaveJob::run() {
 
 void AutosaveJob::afterRun() {
     // Otherwise another document was opened meanwhile
-    if (this->handler.getErrorMessage().empty() && this->documentSession == this->control->getDocumentSession()) {
+    if (this->documentSession == this->control->getDocumentSession()) {
         Document* doc = this->control->getDocument();
         {
             std::lock_guard lock(*doc);
             this->handler.updateDocumentInfo(doc);
         }
-        this->control->getUndoRedoHandler()->documentAutosaved(this->undoState);
+        if (this->handler.getErrorMessage().empty()) {
+            this->control->getUndoRedoHandler()->documentAutosaved(this->undoState);
+        }
+    }
+    if (const auto& warning = this->handler.getWarningMessage(); !warning.empty()) {
+        g_warning("%s", warning.c_str());  // The next real save says it to the user
     }
     this->callback(this->handler.getErrorMessage());
 }
