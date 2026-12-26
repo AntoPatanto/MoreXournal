@@ -7,7 +7,6 @@
 #include <cstdlib>      // for atoi
 #include <cstring>      // for strcmp
 #include <exception>    // for exception
-#include <fstream>      // for ifstream
 #include <limits>       // for numeric_limits
 #include <memory>       // for unique_ptr
 #include <string_view>  // for string_view
@@ -17,7 +16,8 @@
 #ifdef _WIN32
 #include <io.h>
 #else
-#include <sys/stat.h>
+#include <fcntl.h>     // for open
+#include <sys/file.h>  // for flock
 #include <unistd.h>
 #endif
 
@@ -174,14 +174,44 @@ auto resolveSymlinkTarget(const fs::path& path) -> fs::path {
     return current;
 }
 
-auto readFileBytes(const fs::path& path, std::string& out) -> bool {
-    std::ifstream in(path, std::ios::binary);
-    if (!in.is_open()) {
+auto readFileBytes(const fs::path& path, std::string& out, std::string& outError) -> bool {
+    char* contents = nullptr;
+    gsize length = 0;
+    GError* error = nullptr;
+    if (!g_file_get_contents(Util::GFilename(path).c_str(), &contents, &length, &error)) {
+        outError = error->message;
+        g_error_free(error);
         return false;
     }
-    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return !in.bad();
+    out.assign(contents, length);
+    g_free(contents);
+    return true;
 }
+
+/// Held while settings.xml is read, merged and replaced, so that two windows saving at once keep both changes
+class SettingsFileLock {
+public:
+    SettingsFileLock(const SettingsFileLock&) = delete;
+    void operator=(const SettingsFileLock&) = delete;
+
+#ifdef _WIN32
+    // shortcut: two windows saving at the same moment may lose one change here, use LockFileEx() if that happens
+    explicit SettingsFileLock(const fs::path&) {}
+#else
+    // The folder is locked, because the file itself is replaced by every save. Where locks don't work, saving goes on.
+    explicit SettingsFileLock(const fs::path& file): fd(open(file.parent_path().c_str(), O_RDONLY | O_CLOEXEC)) {
+        while (fd != -1 && flock(fd, LOCK_EX) != 0 && errno == EINTR) {}
+    }
+    ~SettingsFileLock() {
+        if (fd != -1) {
+            close(fd);
+        }
+    }
+
+private:
+    int fd;
+#endif
+};
 
 auto moveBrokenSettingsAside(const fs::path& filePath, fs::path& outBackupPath) -> bool {
     const fs::path target = resolveSymlinkTarget(filePath);
@@ -234,8 +264,8 @@ auto serializeXmlDoc(xmlDocPtr doc) -> std::string {
     return result;
 }
 
-auto writeFileAtomically(const fs::path& savePath, std::string_view contents, bool forcePrivate, std::string& outError)
-        -> bool {
+/// The new file can only be read by its owner, as it may hold the MCP token
+auto writeFileAtomically(const fs::path& savePath, std::string_view contents, std::string& outError) -> bool {
     const fs::path targetPath = resolveSymlinkTarget(savePath);
     const fs::path parentDir = targetPath.parent_path();
     if (!parentDir.empty()) {
@@ -247,22 +277,12 @@ auto writeFileAtomically(const fs::path& savePath, std::string_view contents, bo
         }
     }
 
-#ifndef _WIN32
-    mode_t targetMode = 0600;
-    if (!forcePrivate) {
-        struct stat st{};
-        if (::stat(targetPath.c_str(), &st) == 0) {
-            targetMode = st.st_mode & 0777;
-        }
-    }
-#endif
-
     fs::path tmpTemplatePath = targetPath;
     tmpTemplatePath += ".tmp.XXXXXX";
     const Util::GFilename tmpTemplateG(tmpTemplatePath);
     const char* tmpTemplateC = tmpTemplateG.c_str();
     std::vector<char> tmplBuf(tmpTemplateC, tmpTemplateC + std::strlen(tmpTemplateC) + 1);
-    const int fd = g_mkstemp(tmplBuf.data());
+    const int fd = g_mkstemp(tmplBuf.data());  // creates the file with mode 0600
     if (fd == -1) {
         outError = g_strerror(errno);
         return false;
@@ -326,15 +346,6 @@ auto writeFileAtomically(const fs::path& savePath, std::string_view contents, bo
         g_unlink(tmpFileStr.c_str());
         return false;
     }
-
-#ifndef _WIN32
-    if (targetMode != 0600) {
-        if (g_chmod(tmpFileStr.c_str(), static_cast<int>(targetMode)) != 0) {
-            g_warning("Settings::save: Failed to preserve permissions on %s: %s", tmpFileStr.c_str(),
-                      g_strerror(errno));
-        }
-    }
-#endif
 
     const Util::GFilename targetG(targetPath);
     if (g_rename(tmpFileStr.c_str(), targetG.c_str()) != 0) {
@@ -408,6 +419,17 @@ void mergeNode(xmlNodePtr disk, xmlNodePtr base, xmlNodePtr mine) {
             xmlFreeNode(diskChild);
         }
     }
+}
+
+/// @return null if this is not the content of a settings file
+auto parseSettingsXml(const std::string& xml) -> XmlDocUPtr {
+    XmlDocUPtr doc(xmlReadMemory(xml.data(), static_cast<int>(xml.size()), "settings.xml", nullptr,
+                                 XML_PARSE_NONET | XML_PARSE_NOBLANKS));
+    const xmlNodePtr root = doc ? xmlDocGetRootElement(doc.get()) : nullptr;
+    if (!root || xmlStrcmp(root->name, reinterpret_cast<const xmlChar*>("settings")) != 0) {
+        return nullptr;
+    }
+    return doc;
 }
 }  // namespace
 
@@ -1324,20 +1346,24 @@ void Settings::loadButtonConfig() {
     }
 }
 
-void Settings::handleUnreadableSettingsFile(const char* reason) {
+void Settings::handleDamagedSettingsFile(const char* reason) {
     g_warning("Settings::load: Could not read \"%s\": %s", char_cast(loadPath.u8string().c_str()), reason);
     this->data.clear();
     loadDefault();
-    this->hasLoadedFromDisk = false;
     this->diskDivergedFromMemory = false;
 
     if (loadPath != savePath) {
         return;
     }
 
+    // Another window may write the file again: what it writes is then merged with the changes to these defaults
+    XmlDocUPtr defaults(buildXmlDoc());
+    this->lastSerializedXml = defaults ? serializeXmlDoc(defaults.get()) : std::string{};
+    this->lastKnownDiskBytes.clear();
+    this->hasLoadedFromDisk = true;
+
     fs::path backupPath;
     if (moveBrokenSettingsAside(savePath, backupPath)) {
-        this->brokenSettingsBackupPath = backupPath;
         this->saveBlockedByUnreadableFile = false;
         this->loadFailureNotice = FS(
                 _F("Your settings file could not be read and was kept at:\n{1}\n\nDefault settings are being used.") %
@@ -1348,10 +1374,6 @@ void Settings::handleUnreadableSettingsFile(const char* reason) {
                                         "Default settings are being used, and the file will not be overwritten.") %
                                      savePath.u8string());
     }
-}
-
-auto Settings::consumeBrokenSettingsBackupPath() -> std::optional<fs::path> {
-    return std::exchange(this->brokenSettingsBackupPath, std::nullopt);
 }
 
 auto Settings::consumeLoadFailureNotice() -> std::optional<std::string> {
@@ -1375,16 +1397,38 @@ auto Settings::load() -> bool {
     }
 
     std::string rawDiskBytes;
-    if (!readFileBytes(loadPath, rawDiskBytes)) {
-        if (existedBeforeLoad) {
-            handleUnreadableSettingsFile("file could not be opened");
+    std::string readError;
+    if (!readFileBytes(loadPath, rawDiskBytes, readError)) {
+        g_warning("Settings::load: Could not open \"%s\": %s", char_cast(loadPath.u8string().c_str()),
+                  readError.c_str());
+        if (existedBeforeLoad && loadPath == savePath) {
+            // The content may be good, so the file stays where it is
+            this->saveBlockedByUnreadableFile = true;
+            this->loadFailureNotice = FS(_F("Your settings file could not be opened:\n{1}\n\n"
+                                            "Default settings are being used, and the file will not be overwritten.") %
+                                         savePath.u8string());
         }
         return false;
     }
 
+#ifndef _WIN32
+    if (loadPath == savePath) {
+        // The file may hold the MCP token, and saving doesn't replace it when nothing changed
+        constexpr auto OTHERS = fs::perms::group_all | fs::perms::others_all;
+        std::error_code ec;
+        const auto mode = fs::status(savePath, ec).permissions();
+        if (!ec && (mode & OTHERS) != fs::perms::none) {
+            fs::permissions(savePath, OTHERS, fs::perm_options::remove, ec);
+        }
+        if (ec) {
+            g_warning("Settings::load: Could not make \"%s\" private: %s", savePath.c_str(), ec.message().c_str());
+        }
+    }
+#endif
+
     if (rawDiskBytes.empty()) {
         if (existedBeforeLoad) {
-            handleUnreadableSettingsFile("file is empty");
+            handleDamagedSettingsFile("file is empty");
         }
         return false;
     }
@@ -1392,18 +1436,18 @@ auto Settings::load() -> bool {
     XmlDocUPtr doc(xmlReadMemory(rawDiskBytes.data(), static_cast<int>(rawDiskBytes.size()),
                                  char_cast(loadPath.u8string().c_str()), nullptr, XML_PARSE_NONET));
     if (!doc) {
-        handleUnreadableSettingsFile("XML parse error");
+        handleDamagedSettingsFile("XML parse error");
         return false;
     }
 
     xmlNodePtr cur = xmlDocGetRootElement(doc.get());
     if (cur == nullptr) {
-        handleUnreadableSettingsFile("file has no root element");
+        handleDamagedSettingsFile("file has no root element");
         return false;
     }
 
     if (xmlStrcmp(cur->name, reinterpret_cast<const xmlChar*>("settings"))) {
-        handleUnreadableSettingsFile("root element is not <settings>");
+        handleDamagedSettingsFile("root element is not <settings>");
         return false;
     }
 
@@ -1904,28 +1948,31 @@ void Settings::save() {
     }
 
     const fs::path targetPath = resolveSymlinkTarget(savePath);
+    const SettingsFileLock lock(targetPath);
     std::error_code existsEc;
-    const bool targetExists = fs::is_regular_file(targetPath, existsEc);
+    const bool mergeable = this->hasLoadedFromDisk && fs::is_regular_file(targetPath, existsEc);
 
-    if (this->hasLoadedFromDisk && targetExists && currentXml == this->lastSerializedXml) {
+    if (mergeable && currentXml == this->lastSerializedXml) {
+        this->saveErrorReported = false;
+        this->lastSaveError.clear();
         return;
     }
 
     std::string bytesToWrite = currentXml;
     bool merged = false;
+    std::string error;
 
-    if (this->hasLoadedFromDisk && targetExists) {
+    if (mergeable) {
         std::string currentDiskBytes;
-        if (readFileBytes(targetPath, currentDiskBytes) &&
-            (this->diskDivergedFromMemory || currentDiskBytes != this->lastKnownDiskBytes)) {
-            XmlDocUPtr diskDoc(xmlReadMemory(currentDiskBytes.data(), static_cast<int>(currentDiskBytes.size()),
-                                             char_cast(targetPath.u8string().c_str()), nullptr, XML_PARSE_NONET));
-            XmlDocUPtr baseDoc(xmlReadMemory(this->lastSerializedXml.data(),
-                                             static_cast<int>(this->lastSerializedXml.size()), "settings-base.xml",
-                                             nullptr, XML_PARSE_NONET));
-            if (diskDoc && baseDoc && xmlDocGetRootElement(diskDoc.get()) &&
-                xmlStrcmp(xmlDocGetRootElement(diskDoc.get())->name, reinterpret_cast<const xmlChar*>("settings")) ==
-                        0) {
+        if (!readFileBytes(targetPath, currentDiskBytes, error)) {
+            // Writing would lose what another window saved
+            reportSaveError(error);
+            return;
+        }
+        if (this->diskDivergedFromMemory || currentDiskBytes != this->lastKnownDiskBytes) {
+            const XmlDocUPtr diskDoc = parseSettingsXml(currentDiskBytes);
+            const XmlDocUPtr baseDoc = parseSettingsXml(this->lastSerializedXml);
+            if (diskDoc && baseDoc) {
                 mergeNode(xmlDocGetRootElement(diskDoc.get()), xmlDocGetRootElement(baseDoc.get()),
                           xmlDocGetRootElement(newDoc.get()));
                 std::string mergedXml = serializeXmlDoc(diskDoc.get());
@@ -1933,38 +1980,34 @@ void Settings::save() {
                     bytesToWrite = std::move(mergedXml);
                     merged = true;
                 }
-            } else if (!diskDoc) {
+            } else {
                 fs::path backupPath;
                 moveBrokenSettingsAside(savePath, backupPath);
             }
         }
     }
 
-    const bool hasMcpToken =
-            !this->mcpToken.empty() || (merged && bytesToWrite.find("name=\"mcpToken\"") != std::string::npos &&
-                                        bytesToWrite.find("name=\"mcpToken\" value=\"\"") == std::string::npos);
-
-    std::string writeError;
-    if (!writeFileAtomically(savePath, bytesToWrite, hasMcpToken, writeError)) {
-        this->lastSaveError = writeError;
-        g_warning("Settings::save: Failed to save settings to \"%s\": %s", char_cast(savePath.u8string().c_str()),
-                  writeError.c_str());
-        if (this->saveErrorCallback && !this->saveErrorReported) {
-            this->saveErrorReported = true;
-            const std::string msg = FS(_F("Could not save settings to {1}:\n{2}") % savePath.u8string() % writeError);
-            this->saveErrorCallback(msg);
-        }
+    if (!writeFileAtomically(savePath, bytesToWrite, error)) {
+        reportSaveError(error);
         return;
     }
 
     this->lastKnownDiskBytes = std::move(bytesToWrite);
     this->lastSerializedXml = currentXml;
     this->hasLoadedFromDisk = true;
-    if (merged) {
-        this->diskDivergedFromMemory = true;
-    }
+    // A file written without merging holds just what this window has
+    this->diskDivergedFromMemory = merged;
     this->saveErrorReported = false;
     this->lastSaveError.clear();
+}
+
+void Settings::reportSaveError(const std::string& reason) {
+    this->lastSaveError = FS(_F("Could not save settings to {1}:\n{2}") % savePath.u8string() % reason);
+    g_warning("%s", this->lastSaveError.c_str());
+    if (this->saveErrorCallback && !this->saveErrorReported) {
+        this->saveErrorReported = true;
+        this->saveErrorCallback(this->lastSaveError);
+    }
 }
 
 void Settings::saveData(xmlNodePtr root, const string& name, SElement& elem) {

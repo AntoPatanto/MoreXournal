@@ -132,11 +132,9 @@ public:
     /// Whether a debounced save is currently scheduled.
     bool hasPendingSave() const;
 
-    /// Returns the backup path if load() moved an unreadable settings file aside, clearing it once read.
-    std::optional<fs::path> consumeBrokenSettingsBackupPath();
     /// Returns a one-time user-facing notice if load() could not read the settings file.
     std::optional<std::string> consumeLoadFailureNotice();
-    /// Returns the last error from save(), or empty if the last save succeeded.
+    /// Returns the message for the user about the last save(), or empty if the last save succeeded.
     std::string const& getLastSaveError() const;
     /// Sets an optional callback invoked once when save() starts failing.
     void setSaveErrorCallback(std::function<void(const std::string&)> callback);
@@ -147,7 +145,9 @@ private:
     void loadDefault();
     void parseItem(xmlDocPtr doc, xmlNodePtr cur);
     xmlDocPtr buildXmlDoc();
-    void handleUnreadableSettingsFile(const char* reason);
+    /// Moves a file that was read, but does not hold valid settings, out of the way
+    void handleDamagedSettingsFile(const char* reason);
+    void reportSaveError(const std::string& reason);
 
     static xmlNodePtr savePropertyDouble(const gchar* key, double value, xmlNodePtr parent);
     static xmlNodePtr saveProperty(const gchar* key, int value, xmlNodePtr parent);
@@ -1339,7 +1339,6 @@ private:
     bool saveBlockedByUnreadableFile{};
     std::string lastKnownDiskBytes;
     std::string lastSerializedXml;
-    std::optional<fs::path> brokenSettingsBackupPath;
     std::optional<std::string> loadFailureNotice;
     std::string lastSaveError;
     bool saveErrorReported{};
