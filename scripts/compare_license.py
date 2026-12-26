@@ -66,7 +66,7 @@ def get_files_containing_copyright_or_license():
     return (lc_files & xpp_files)
 
 def get_changed_files_since(git_hash:str):
-    stdout = subprocess.run(['git', 'diff', git_hash, 'HEAD', '--name-only'], capture_output=True, text=True, check=False).stdout.splitlines()
+    stdout = subprocess.run(['git', 'diff', git_hash, 'HEAD', '--name-only'], stdout=subprocess.PIPE, text=True, check=True).stdout.splitlines()
     files = [f.strip() for f in stdout]
     return set(files)
 

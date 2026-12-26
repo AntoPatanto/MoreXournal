@@ -51,6 +51,12 @@ Function un.onInit
 	${EndIf}
 
 	!insertmacro MULTIUSER_UNINIT
+
+	; For administrators, the default is the installation for all users, even if they start the uninstaller of their own
+	ReadRegStr $0 HKCU "Software\MoreXournal" ""
+	${If} $0 == $INSTDIR
+		Call un.MultiUser.InstallMode.CurrentUser
+	${EndIf}
 FunctionEnd
 
 ; Name and file
@@ -227,7 +233,7 @@ Section "MoreXournal" SecMoreXournal
 	SetOutPath "$INSTDIR"
 
 	; Files to put into the setup
-	File /r ${SETUP_DIR}\*
+	File /r "${SETUP_DIR}\*"
 
 	; Set install information
 	WriteRegStr SHCTX "Software\MoreXournal" "" "$INSTDIR"
