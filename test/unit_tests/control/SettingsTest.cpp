@@ -630,6 +630,37 @@ TEST(ConfigMigrationTest, skipsEmergencySaveAndErrorLogs) {
     fs::remove_all(baseDir, ec);
 }
 
+TEST(ConfigMigrationTest, keepsPermissionsOfSubfolders) {
+#ifdef _WIN32
+    GTEST_SKIP() << "POSIX permissions test";
+#else
+    const fs::path baseDir = fs::temp_directory_path() / "morexournal-test-config-migration-modes";
+    std::error_code ec;
+    fs::remove_all(baseDir, ec);
+    const fs::path srcDir = baseDir / "xournalpp";
+    const fs::path dstDir = baseDir / "morexournal";
+    for (const char* name: {"private", "read-only"}) {
+        fs::create_directories(srcDir / name);
+        std::ofstream(srcDir / name / "file") << "content";
+    }
+    ASSERT_EQ(::chmod((srcDir / "private").c_str(), 0700), 0);
+    ASSERT_EQ(::chmod((srcDir / "read-only").c_str(), 0555), 0);
+
+    EXPECT_NO_THROW(XournalMain::copyMigratedConfigDirectory(srcDir, dstDir));
+
+    struct stat st{};
+    ASSERT_EQ(::stat((dstDir / "private").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0700);
+    ASSERT_EQ(::stat((dstDir / "read-only").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0555);
+    EXPECT_TRUE(fs::exists(dstDir / "read-only" / "file"));
+
+    ::chmod((srcDir / "read-only").c_str(), 0755);
+    ::chmod((dstDir / "read-only").c_str(), 0755);
+    fs::remove_all(baseDir, ec);
+#endif
+}
+
 TEST(ConfigMigrationTest, keepsBrokenSymlinksAndCleansUpTempDir) {
 #ifdef _WIN32
     GTEST_SKIP() << "Links are followed on Windows, where creating symlinks needs extra privileges";

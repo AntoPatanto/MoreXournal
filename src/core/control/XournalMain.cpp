@@ -819,10 +819,13 @@ void copyMigratedEntry(const fs::path& src, const fs::path& dst) {
     }
 
     if (fs::is_directory(symStatus)) {
+        // Writable while it is filled, even if the original is not
         fs::create_directory(dst);
+        fs::permissions(dst, fs::perms::owner_all);
         for (const auto& child: fs::directory_iterator(src)) {
             copyMigratedEntry(child.path(), dst / child.path().filename());
         }
+        fs::permissions(dst, symStatus.permissions());
         return;
     }
 
