@@ -1,102 +1,114 @@
-# Releases
+# Releasing MoreXournal
+
+MoreXournal releases are tagged directly on `master` as `vMAJOR.MINOR.PATCH` (for example `v0.3.0`). Pushing a matching tag to `AntoPatanto/MoreXournal` runs the GitHub Actions workflow `.github/workflows/create-release.yml`, which builds all release packages and creates a draft GitHub release for you to review and publish.
 
 ## Versioning
 
-Every release of Xournal++ is tagged with a unique incrementing version. In the history of the project, two changes to the versioning scheme happened. Be careful when trying to automatically parse older versions.
-The current versioning scheme adheres to the rules of [Debian upstream_version](https://www.debian.org/doc/debian-policy/ch-controlfields.html#s-f-version).
+Versions use three numbers separated by dots (`MAJOR.MINOR.PATCH`), with no development suffix on `master` (`VERSION_SUFFIX` in `CMakeLists.txt` is empty).
 
-### Main Version
+- Bump `MAJOR` for high-impact changes such as a default file format change or a major UI redesign.
+- Bump `MINOR` when adding new features.
+- Bump `PATCH` for bug fixes and small improvements to existing features.
 
-We follow the common versioning scheme of major, minor and patch versions in this order, separated by dots.
+Reset lower components to `0` whenever a higher component increases. Git tags always have a leading `v` (for example `v0.3.0`), while version fields inside repository files omit the `v` (`0.3.0`).
 
-The version string therefore has the following format:
+## Before you start
 
-```
-[0-9]+\.[0-9]+\.[0-9]+
-```
+- You need push access to `AntoPatanto/MoreXournal` to merge the preparation PR and push the version tag.
+- Make sure all changes intended for the release are merged into `master` and that CI (`.github/workflows/continuous-integration.yml`, `.github/workflows/clang-format-applied.yml`, `.github/workflows/gen-lua-def-run.yml`) is green.
+- If `mac-setup/` dependencies changed or the cached macOS GTK blob is stale, run the **Create and cache MacOS dependency blobs** workflow (`.github/workflows/cache-macos-deps.yml`) manually from the Actions tab before tagging.
 
-We do NOT adhere to semantic versioning, as it is primarily meant for libraries and is more confusing to normal users than it is helpful.
-To help you understand when we use what version increment, use these rules:
+## Prepare the release commit
 
-- A major version bump happens when we introduce a change with a very high impact to many users. For example a major redesign of the GUI or the introduction of a new file format as the default format.
-- A minor version bump happens whenever we introduce new features
-- A patch version bump happens whenever we introduce fixes to already implemented features. This may include minor changes to existing features as well.
+Create a branch from `master` for the release preparation PR. Update the files below for the new version `X.Y.Z` (using today's date `YYYY-MM-DD`).
 
-Whenever a bump of the major version happens, minor and patch versions are reset to `0`. Equally the patch version is reset to `0` when the minor version is bumped.
+| File | What to update |
+| --- | --- |
+| `CMakeLists.txt` | Set `VERSION X.Y.Z` inside `project(morexournal ...)`. |
+| `rpm/fedora/morexournal.spec` | Set `Version: X.Y.Z` and add a `%changelog` entry at the top. |
+| `CHANGELOG.md` | Add a `## X.Y.Z (YYYY-MM-DD)` section at the top with user-facing notes. |
+| `debian/changelog` | Prepend a `morexournal (X.Y.Z-1) unstable; urgency=medium` entry. |
+| `mac-setup/Info.plist` | Update `CFBundleShortVersionString` and `CFBundleVersion` to `X.Y.Z` (`mac-setup/build-app.sh` also overwrites these from `build/VERSION` at bundle time). |
+| `resources-templates/io.github.antopatanto.morexournal.appdata.xml.in` | Add `<release date="YYYY-MM-DD" version="X.Y.Z" />` at the top of `<releases>`. |
+| `po/morexournal.pot` | Update `Project-Id-Version: morexournal X.Y.Z\n` if the translation template is refreshed. |
+| `README.md` | Update the versioned filenames in the download table and install commands. |
+| `.github/ISSUE_TEMPLATE/bug_report.yml` | Update the version `placeholder` example to `X.Y.Z`. |
+| `.github/ISSUE_TEMPLATE/crash_report.yml` | Update the version `placeholder` example to `X.Y.Z`. |
+| `scripts/compare_license.py` | Run the license check (see below) and update `last_checked_git_commit_hash` if needed. |
 
-### Version Suffix
+> [!IMPORTANT]
+> `create-release.yml` parses `CMakeLists.txt` and `rpm/fedora/morexournal.spec` in its `prepare` job and fails immediately if their versions do not match each other or the pushed tag.
 
-The main version string may be followed by a suffix. This suffix is used to describe unreleased versions and hotfixes.
+### Check licenses and changelog formatting
 
-The suffix may only start with one of the two characters `+` or `~`. These characters hold special meaning:
+1. Review commits since the previous tag to draft the `CHANGELOG.md` entry:
 
-- `+` denotes a version that is based on top of the main version (is newer)
-- `~` denotes a version that predates the main version (is older)
+   ```bash
+   git log --oneline v<previous>..HEAD
+   ```
 
-The suffix may only contain alphanumerics, `+`, `~`, `-` and `.`.
+   Keep the heading format `## X.Y.Z (YYYY-MM-DD)` or `## X.Y.Z` because `create-release.yml` extracts everything from the line starting with `## X.Y.Z` up to the next `##` heading to populate the GitHub release body. If no matching section exists, the workflow falls back to `MoreXournal X.Y.Z release.`.
 
-We mainly use suffixes to specify development versions. Our main development branch (`master`) has a permanent suffix `+dev` and as main version the last released version of Xournal++. This specifies that the current commit of the main development branch is based on the last release of Xournal++, but may contain any number of changes.
+2. Run the copyright check (requires `python3` and `ripgrep`):
 
-When we start our release process, we branch off a release branch. At this point of time it is clear what changes we include in the release and we can use the above rules to determine the correct version. From this point on we will change the main version string to this new version and use the suffix `~dev`. This describes our intent of working towards this release.
+   ```bash
+   python3 scripts/compare_license.py
+   ```
 
-## Branching Strategy
+   If it exits with status 1, update `copyright.txt` or the script's allowlist, then set `last_checked_git_commit_hash` in `scripts/compare_license.py` to the last verified commit and re-run until it exits with status 0.
 
-Our branching model knows five types of branches:
+3. Commit the changes as `Prepare X.Y.Z release`, open a PR against `master`, wait for all checks to pass, and merge it.
 
-- The main development branch (`master`) used for merging feature branches and hosting the newest state of Xournal++.
-- Release branches (`release-*`) exist for preparing a release. This type of branches is branched off from the main development branch and will from that point on only receive bug fixes for the current version of this branch. Only the patch level may be bumped on such branches. When the release is ready, it is tagged on this branch and then merged back to the main development branch.
-- Hotfix branches (`hotfix-*`) originate from the tagged commit of a released version and facilitate the development of a hotfix. When the hotfix is ready for release, it will be tagged and merged back into the main development branch.
-- Feature branches (`feature-*`) are commonly used for Pull Requests with new features. Such branches are always merged into the main development branch.
-- Bugfix branches (`bugfix-*`) are used for Pull Requests with a bugfix for a maintained release or the current development version. Depending on their target they must be merged into the appropriate branch.
+## Optional dry-run build
 
-## Release checklist
+Before pushing a tag, you can run `.github/workflows/create-release.yml` manually via `workflow_dispatch` (from the GitHub Actions tab or with `gh workflow run create-release.yml`). A manual run reads `VERSION` from `CMakeLists.txt`, appends `-snapshot-YYYYMMDD` to artifact filenames, and uploads every package as a workflow artifact without creating or editing a GitHub release.
 
-To summarize all of the above information, the following checklist should be
-followed when publishing a release:
+## Tag and build the release
 
-* [ ] Checkout the release branch.
-* [ ] Update `CHANGELOG.md` with the latest changes.
-  * You may want to open a PR so that other maintainers can review the
-    changelog.
-  * Run `git log --graph <last_version_tag>..HEAD` to get a quick
-    summary of the logs.
-  * To correlate commits with PRs, you can go to
-    `https://github.com/xournalpp/xournalpp/commit/<commit_hash>`. The PR number
-    will be displayed next to the author information.
-* [ ] Open a new pull request to allow all maintainers to review the release and
-      confirm that it has the correct contents. This should consist of two
-      commits in total:
-  * [ ] Summarize the changes in `debian/changelog`, and create a commit. Note
-        that this summary can and should be reused for the GitHub release
-        description later.
-  * [ ] Update the version files, create the release commit, tag the release,
-        and bump to the next development version by hand.
-  * [ ] Squash the `debian/changelog` commit and the release commit into a
-        single commit. Do _not_ squash the version bump commit. This is needed
-        so that Debian helpers and the unofficial PPAs can pick up releases
-        correctly.
-  * [ ] Retag the release commit with `git tag -f <version_number> <commit>`
-  * [ ] **Do not merge using GitHub's web interface.** To avoid accidental
-        merges, mark the PR as draft.
-* [ ] Push the release to GitHub:
-  * [ ] Directly push the HEAD commit of the PR to the release branch. **Do not
-        create a merge commit, the commit should be fast-forwarded.**
-  * [ ] Push the tag.
-* [ ] A tag push should trigger a run of the "Release" pipeline on Azure
-      Pipelines (not to be confused with the "Releases" tab); ensure that it
-      succeeds.
-  * [ ] Check that the "Release" pipeline succeeds.
-  * [ ] Go to "Releases" tab (not the pipeline) and trigger a manual deployment
-        with "Create Release".
-  * [ ] Check that the deployment successfully creates a GitHub release draft.
-* [ ] Last checks on the GitHub release draft
-  * [ ] Update the release description.
-  * [ ] Test the release draft artifacts for obvious issues.
-  * [ ] Publish the release.
-* [ ] Check that the [FlatHub release][flathub] is built successfully.
-* [ ] Update the version on [the website repository][website].
-* [ ] After the release is created, merge back the release branch into `master`.
+1. Pull the merged preparation commit on `master`:
 
+   ```bash
+   git checkout master
+   git pull origin master
+   ```
 
-[flathub]: https://github.com/flathub/com.github.xournalpp.xournalpp
-[website]: https://github.com/xournalpp/xournalpp.github.io
+2. Create and push the version tag:
+
+   ```bash
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+
+3. Monitor the **Create Release** workflow in the GitHub Actions tab. It runs the following jobs using targets from `.github/available-build-targets.json` with build type `RelWithDebInfo`:
+
+   - `prepare` checks that `CMakeLists.txt`, `rpm/fedora/morexournal.spec`, and the tag version match.
+   - `source-tarball` creates `morexournal-X.Y.Z.tar.gz` using `git archive`.
+   - `run-ci` calls `.github/workflows/create-installers.yml`, which fans out to:
+     - `.github/workflows/make-installer-linux.yml` for the `x86_64` AppImage (built on `ubuntu-22.04` via `linux-setup/build_appimage.sh`) and the Fedora `x86_64` RPM (built in `fedora:latest` from `rpm/fedora/morexournal.spec` and tested side by side with `xournalpp`).
+     - `.github/workflows/make-installer-windows.yml` for Windows `AMD64` (`ucrt64` on `windows-2022`) and `ARM64` (`clangarm64` on `windows-11-arm`) via `windows-setup/package.sh`, producing both NSIS installers and portable zips.
+     - `.github/workflows/make-installer-macos.yml` for macOS `arm64` (`macos-15`) via `mac-setup/build-app.sh` and `mac-setup/build-dmg.sh`.
+   - `publish-result` downloads all job artifacts, zips directory artifacts, extracts the `CHANGELOG.md` section, and creates a **draft** GitHub release titled `MoreXournal X.Y.Z`.
+
+Prebuilt `.deb` packages, Linux ARM64 AppImages, and Intel macOS builds are not produced by `create-release.yml`. Release artifacts are not code signed and no separate checksum file is generated.
+
+## Review and publish the draft release
+
+1. Open the draft release on the [GitHub Releases page](https://github.com/AntoPatanto/MoreXournal/releases).
+2. Confirm that the release notes match `CHANGELOG.md` and that all expected assets are attached:
+   - `morexournal-X.Y.Z-windows-setup-AMD64.exe`
+   - `morexournal-X.Y.Z-windows-setup-ARM64.exe`
+   - `morexournal-X.Y.Z-windows-portable-AMD64.zip`
+   - `morexournal-X.Y.Z-windows-portable-ARM64.zip`
+   - `morexournal-X.Y.Z-macOS-arm64.dmg`
+   - `morexournal-X.Y.Z-x86_64.AppImage`
+   - `morexournal-X.Y.Z-x86_64.AppImage.zsync`
+   - `morexournal-X.Y.Z-1.fc*.x86_64.rpm`
+   - `morexournal-X.Y.Z.tar.gz`
+3. Smoke-test the draft artifacts on the platforms you have access to.
+4. Click **Publish release**.
+
+## Troubleshooting
+
+- **A single platform job failed:** Fix the transient issue and re-run failed jobs in GitHub Actions. While the release is still a draft, `publish-result` updates the draft in place (`allowUpdates: true`, `replacesArtifacts: true`, `updateOnlyUnreleased: true`).
+- **A code or metadata fix is needed before publishing:** Delete the draft release, merge the fix to `master`, delete the remote and local `vX.Y.Z` tag, re-tag `master`, and push `vX.Y.Z` again.
+- **macOS build fails on missing dependencies:** Run `.github/workflows/cache-macos-deps.yml` manually to rebuild the cached GTK dependency blob, then re-run the failed macOS job.
