@@ -2502,6 +2502,7 @@ static int applib_changeBackgroundPdfPageNr(lua_State* L) {
 
             // no need to set a type, if we set the page number the type is also set
             page->setBackgroundPdfPageNr(selected);
+            doc->updateIndexPageNumbers();
 
             XojPdfPageSPtr p = doc->getPdfPage(selected);
             page->setSize(p->getWidth(), p->getHeight());
@@ -3154,14 +3155,15 @@ static int applib_setPageSize(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
     Control* control = plugin->getControl();
     Document* doc = control->getDocument();
-    PageRef const& page = control->getCurrentPage();
 
+    // Before the reference to the page: an error in Lua would skip its destructor
+    double width = luaL_checknumber(L, 1);
+    double height = luaL_checknumber(L, 2);
+
+    PageRef const& page = control->getCurrentPage();
     if (!page) {
         return luaL_error(L, "No page!");
     }
-
-    double width = luaL_checknumber(L, 1);
-    double height = luaL_checknumber(L, 2);
 
     bool relative = false;
     if (lua_isboolean(L, 3)) {

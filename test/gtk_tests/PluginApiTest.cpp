@@ -534,6 +534,7 @@ function testPageRefErrors()
     assert(not pcall(app.setCurrentLayer, 999))
     assert(not pcall(app.changeBackgroundPdfPageNr, 1, true))
     assert(not pcall(app.changeBackgroundPdfPageNr, 999, false))
+    assert(not pcall(app.setPageSize))
 end
 
 function testPageLabelAndExport()
@@ -564,7 +565,7 @@ end
         EXPECT_TRUE(plugin.callFunction("testAddToSelection"));
         EXPECT_TRUE(plugin.callFunction("testBatchValidationAndSidebarPageNo"));
 
-        // Errors in setCurrentLayer and changeBackgroundPdfPageNr must not leak PageRef references.
+        // Errors in these functions must not leak PageRef references.
         const long refCountBefore = control.getCurrentPage().use_count();
         EXPECT_TRUE(plugin.callFunction("testPageRefErrors"));
         EXPECT_EQ(control.getCurrentPage().use_count(), refCountBefore);
