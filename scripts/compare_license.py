@@ -158,7 +158,7 @@ def get_whitelist_not_found():
 
 # III: Update git commit hash to current commit once you checked
 # that the changes do not affect the licensing information in copyright.txt
-last_checked_git_commit_hash = "2307af16efa89dc387c160a8a72b210710e8e537"
+last_checked_git_commit_hash = "3d169f3c3a922f349de499233289e8c0f23c911d"
 
 changed_files = get_changed_files_since(last_checked_git_commit_hash)
 
