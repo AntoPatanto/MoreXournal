@@ -628,8 +628,8 @@ void XojPageView::onPointerOutsidePage() {
 }
 
 void XojPageView::onSequenceCancelEvent(DeviceId deviceId) {
-    if (currentSequenceDeviceId != deviceId) {
-        // This motion event is not from the device which started the sequence: reject it
+    if (!deviceId || currentSequenceDeviceId != deviceId) {
+        // This event is not from the device which started the sequence: reject it
         return;
     }
     currentSequenceDeviceId.reset();
@@ -659,11 +659,7 @@ void XojPageView::onSequenceCancelEvent(DeviceId deviceId) {
     this->inLatexDoubleClick = false;
     this->startEditingOnButtonRelease = false;
 
-    if (this->verticalSpace) {
-        this->xournal->getControl()->getUndoRedoHandler()->addUndoAction(this->verticalSpace->finalize());
-        xoj_assert(hasNoViewOf(overlayViews, verticalSpace.get()));
-        this->verticalSpace.reset();
-    }
+    finalizeVerticalSpace();
 
     if (auto* win = this->xournal->getControl()->getWindow()) {
         if (auto* pdfToolbox = win->getPdfToolbox()) {
@@ -689,6 +685,11 @@ void XojPageView::onSequenceCancelEvent(DeviceId deviceId) {
 }
 
 void XojPageView::onTapEvent(const PositionInputData& pos) {
+    if (currentSequenceDeviceId) {
+        // Another device is in the middle of an input sequence, e.g. the pen draws while a finger taps
+        return;
+    }
+
     if (this->inputHandler) {
         /*
          * We only want tap events to trigger special actions if no tool is currently under use
@@ -876,11 +877,12 @@ auto XojPageView::onButtonReleaseEvent(const PositionInputData& pos) -> bool {
     if (this->imageSizeSelection) {
         // size for image has been selected, now the image can be added
         auto spaceForImage = this->imageSizeSelection->getSelectedSpace();
+        // Before the dialog opens: its grab cancels the touch sequences, and with them this selection
+        this->imageSizeSelection->finalize();
+        this->imageSizeSelection.reset();
+
         ImageHandler imgHandler(control);
         imgHandler.insertImageWithSize(this->page, spaceForImage);
-
-        imageSizeSelection->finalize();
-        this->imageSizeSelection.reset();
     }
 
     return false;

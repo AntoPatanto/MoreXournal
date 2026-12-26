@@ -78,6 +78,10 @@ auto TouchDrawingInputHandler::handleImpl(InputEvent const& event) -> bool {
             if (pageToCancel) {
                 pageToCancel->onSequenceCancelEvent(this->primaryDeviceId ? this->primaryDeviceId : event.deviceId);
             }
+            // The releases of this gesture do not reach actionEnd(), which restores the tool otherwise
+            if (toolHandler->pointActiveToolToToolbarTool()) {
+                toolHandler->fireToolChanged();
+            }
             this->sequenceStartPage = nullptr;
             this->deviceClassPressed = false;
             this->inputRunning = false;
@@ -159,11 +163,9 @@ void TouchDrawingInputHandler::resetTouchState() {
     if (XojPageView* page = this->getValidSequenceStartPage()) {
         page->onSequenceCancelEvent(this->primaryDeviceId);
     }
-    if (this->inputStartedOutsidePageArea) {
-        if (ToolHandler* toolHandler = this->inputContext->getToolHandler();
-            toolHandler && toolHandler->pointActiveToolToToolbarTool()) {
-            toolHandler->fireToolChanged();
-        }
+    if (ToolHandler* toolHandler = this->inputContext->getToolHandler();
+        toolHandler && toolHandler->pointActiveToolToToolbarTool()) {
+        toolHandler->fireToolChanged();
     }
 
     this->sequenceStartPage = nullptr;

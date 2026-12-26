@@ -19,6 +19,7 @@
 #include "control/settings/ButtonConfig.h"
 #include "control/settings/Settings.h"
 #include "control/settings/SettingsEnums.h"
+#include "control/tools/EditSelection.h"
 #include "control/tools/StrokeHandler.h"
 #include "control/tools/StrokeStabilizerEnum.h"
 #include "control/zoom/ZoomControl.h"
@@ -241,6 +242,52 @@ class HoldToShapeOutsidePageTest: public GtkTest {
     }
 };
 TEST_F(HoldToShapeOutsidePageTest, movingOutsidePageDoesNotTriggerHoldToShape) {}
+
+// Hold-to-shape must also start when the pen left the page by a pixel and came back within the tolerance
+class HoldToShapeAtPageEdgeTest: public GtkTest {
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.pointerDevice, nullptr);
+
+        Settings* settings = h.control.getSettings();
+        settings->setHoldToShapeEnabled(true);
+        settings->setHoldToShapeDelay(50);
+        h.control.selectTool(TOOL_PEN);
+
+        MouseInputHandler mouse(h.inputContext());
+        XojPageView* pv = h.pageView(0);
+        ASSERT_NE(pv, nullptr);
+
+        guint32 ts = 1000;
+        const double pageW = pv->getWidth();
+        mouse.handle(TestHarness::makeEvent(BUTTON_PRESS_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice,
+                                            h.pageToLayout(pv, pageW - 152, 200), 1, ts));
+        for (int i = 1; i <= 15; i++) {
+            ts += 10;
+            mouse.handle(TestHarness::makeEvent(MOTION_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice,
+                                                h.pageToLayout(pv, pageW - 152 + i * 10, 200), 1, ts));
+        }
+
+        // The hand trembles while it holds the pen: one event falls outside of the page
+        const auto outside = h.pageToLayout(pv, pageW + 2, 200);
+        ASSERT_EQ(h.window.getXournal()->getLayout()->getPageViewAt(static_cast<int>(outside.x),
+                                                                    static_cast<int>(outside.y)),
+                  nullptr);
+        mouse.handle(TestHarness::makeEvent(MOTION_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, outside, 1, ts += 10));
+        const auto inside = h.pageToLayout(pv, pageW - 2, 200);
+        mouse.handle(TestHarness::makeEvent(MOTION_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, inside, 1, ts += 10));
+        TestHarness::pumpForMs(150);
+        mouse.handle(TestHarness::makeEvent(BUTTON_RELEASE_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, inside, 1,
+                                            ts += 200));
+
+        // A stroke that became a shape stays selected until the next stroke
+        const EditSelection* selection = h.window.getXournal()->getSelection();
+        ASSERT_NE(selection, nullptr);
+        EXPECT_TRUE(selection->isTransient());
+        h.window.getXournal()->clearSelection();
+    }
+};
+TEST_F(HoldToShapeAtPageEdgeTest, leavingThePageByAPixelDoesNotStopHoldToShape) {}
 
 // DRAW-3: hold-to-shape timer defers while GDK events are queued after a UI stall
 class HoldToShapePendingEventsTest: public GtkTest {
@@ -701,3 +748,229 @@ class PalmBlockedByPenTest: public GtkTest {
     }
 };
 TEST_F(PalmBlockedByPenTest, penDrawsAfterPalmSequenceIsBlocked) {}
+
+// Releasing the image tool opens a modal dialog. Its grab resets the touch input while the release is still handled.
+class TouchImageToolTest: public GtkTest {
+    static GtkWidget* findFileChooser() {
+        GList* windows = gtk_window_list_toplevels();
+        GtkWidget* res = nullptr;
+        for (GList* l = windows; l; l = l->next) {
+            if (GTK_IS_FILE_CHOOSER_DIALOG(l->data) && gtk_widget_get_visible(GTK_WIDGET(l->data))) {
+                res = GTK_WIDGET(l->data);
+            }
+        }
+        g_list_free(windows);
+        return res;
+    }
+
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.pointerDevice, nullptr);
+
+        // The messages about missing resource files hold a grab already, which would hide the one of the file dialog
+        while (GtkWidget* grab = gtk_grab_get_current()) {
+            ASSERT_TRUE(GTK_IS_MESSAGE_DIALOG(grab));
+            gtk_dialog_response(GTK_DIALOG(grab), GTK_RESPONSE_CLOSE);
+            TestHarness::pumpForMs(20);
+        }
+
+        // The events go through the widget, because only the handlers of its InputContext listen to "grab-notify"
+        Settings* settings = h.control.getSettings();
+        settings->setTouchDrawingEnabled(true);
+        settings->setDeviceClassForDevice(h.pointerDevice, InputDeviceTypeOption::Touchscreen);
+        h.control.selectTool(TOOL_IMAGE);
+
+        GtkWidget* widget = h.window.getXournal()->getWidget();
+        XojPageView* pv = h.pageView(0);
+        ASSERT_NE(pv, nullptr);
+
+        auto touch = [&](GdkEventType type, guint32 time) {
+            const auto pos = h.pageToLayout(pv, 100, 100);
+            GdkEvent* ev = gdk_event_new(type);
+            ev->touch.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(widget)));
+            ev->touch.time = time;
+            ev->touch.x = pos.x;
+            ev->touch.y = pos.y;
+            ev->touch.sequence = reinterpret_cast<GdkEventSequence*>(1);
+            ev->touch.device = h.pointerDevice;
+            gdk_event_set_source_device(ev, h.pointerDevice);
+            gtk_widget_event(widget, ev);
+            ev->touch.sequence = nullptr;  // Not a real one: GDK must not free it
+            gdk_event_free(ev);
+        };
+
+        int grabs = 0;
+        const gulong id = g_signal_connect(widget, "grab-notify",
+                                           G_CALLBACK(+[](GtkWidget*, gboolean wasGrabbed, gpointer count) {
+                                               *static_cast<int*>(count) += wasGrabbed ? 0 : 1;
+                                           }),
+                                           &grabs);
+        touch(GDK_TOUCH_BEGIN, 1000);
+        EXPECT_EQ(grabs, 0);
+        touch(GDK_TOUCH_END, 1300);
+        EXPECT_EQ(grabs, 1);
+        g_signal_handler_disconnect(widget, id);
+
+        GtkWidget* chooser = findFileChooser();
+        ASSERT_NE(chooser, nullptr);
+        gtk_dialog_response(GTK_DIALOG(chooser), GTK_RESPONSE_CANCEL);
+        TestHarness::pumpForMs(50);
+        EXPECT_EQ(findFileChooser(), nullptr);
+
+        // The page takes the next stroke
+        h.control.selectTool(TOOL_PEN);
+        touch(GDK_TOUCH_BEGIN, 2000);
+        touch(GDK_TOUCH_END, 2300);
+        EXPECT_EQ(pv->getPage()->getSelectedLayer()->getElements().size(), 1U);
+    }
+};
+TEST_F(TouchImageToolTest, releaseSurvivesTheGrabOfTheFileDialog) {}
+
+// The tool assigned to the touchscreen must not stay active for the mouse and the pen after a touch gesture
+class TouchToolRestoredTest: public GtkTest {
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.secondDevice, nullptr);
+
+        Settings* settings = h.control.getSettings();
+        settings->setTouchDrawingEnabled(true);
+        ButtonConfig* cfg = settings->getButtonConfig(Button::BUTTON_TOUCH);
+        *cfg = ButtonConfig(TOOL_ERASER, std::nullopt, TOOL_SIZE_NONE, DRAWING_TYPE_DONT_CHANGE, ERASER_TYPE_DEFAULT);
+        cfg->device = "test-device";
+        ToolHandler* tools = h.control.getToolHandler();
+        tools->loadButtonSettings();
+        h.control.selectTool(TOOL_PEN);
+
+        TouchDrawingInputHandler touch(h.inputContext());
+        XojPageView* pv = h.pageView(0);
+        ASSERT_NE(pv, nullptr);
+
+        guint32 ts = 1000;
+        auto send = [&](InputEventType type, xoj::util::Point<double> pos, int finger) {
+            touch.handle(TestHarness::makeEvent(type, INPUT_DEVICE_TOUCHSCREEN, h.secondDevice, pos, 1, ts += 10,
+                                                static_cast<GdkModifierType>(0),
+                                                reinterpret_cast<GdkEventSequence*>(static_cast<gintptr>(finger))));
+        };
+        const auto onPage = h.pageToLayout(pv, 100, 100);
+        const auto onPage2 = h.pageToLayout(pv, 200, 100);
+        const auto onMargin = h.pageToLayout(pv, -4, 100);
+        ASSERT_EQ(h.window.getXournal()->getLayout()->getPageViewAt(static_cast<int>(onMargin.x),
+                                                                    static_cast<int>(onMargin.y)),
+                  nullptr);
+
+        struct Start {
+            xoj::util::Point<double> pos;
+            ToolType tool;
+        };
+        for (const Start& start: {Start{onPage, TOOL_ERASER}, Start{onMargin, TOOL_HAND}}) {
+            // Gesture with two fingers
+            send(BUTTON_PRESS_EVENT, start.pos, 1);
+            EXPECT_EQ(tools->getToolType(), start.tool);
+            send(BUTTON_PRESS_EVENT, onPage2, 2);
+            send(MOTION_EVENT, onPage2, 2);
+            send(BUTTON_RELEASE_EVENT, onPage2, 2);
+            send(BUTTON_RELEASE_EVENT, start.pos, 1);
+            EXPECT_EQ(tools->getToolType(), TOOL_PEN) << "started with " << toolTypeToString(start.tool);
+            h.control.selectTool(TOOL_PEN);
+
+            // The end of the touch never arrives, because the pen or a grab took over
+            send(BUTTON_PRESS_EVENT, start.pos, 1);
+            EXPECT_EQ(tools->getToolType(), start.tool);
+            touch.resetTouchState();
+            EXPECT_EQ(tools->getToolType(), TOOL_PEN) << "started with " << toolTypeToString(start.tool);
+            h.control.selectTool(TOOL_PEN);
+        }
+    }
+};
+TEST_F(TouchToolRestoredTest, toolbarToolIsBackAfterTwoFingersOrALostGrab) {}
+
+// Without "draw outside of the window", a drag over the edge scrolls until the button is released
+class ScrollAtWindowEdgeTest: public GtkTest {
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.pointerDevice, nullptr);
+
+        for (size_t i = 1; i <= 5; i++) {
+            h.control.insertNewPage(i, false);
+        }
+        h.window.getXournal()->layoutPages();
+        TestHarness::pumpForMs(50);
+        h.control.getSettings()->setInputSystemDrawOutsideWindowEnabled(false);
+        h.control.selectTool(TOOL_VERTICAL_SPACE);
+
+        GtkWidget* widget = h.window.getXournal()->getWidget();
+        GtkAdjustment* adj = GTK_XOURNAL(widget)->vadjustment;
+        h.window.getXournal()->getLayout()->scrollAbs(0, 0);
+        TestHarness::pumpForMs(50);
+        ASSERT_EQ(gtk_adjustment_get_value(adj), 0.0);
+
+        MouseInputHandler mouse(h.inputContext());
+        const auto start = h.pageToLayout(h.pageView(0), 100, 100);
+        const xoj::util::Point<double> below{start.x, gtk_widget_get_allocated_height(widget) + 20.0};
+        mouse.handle(TestHarness::makeEvent(BUTTON_PRESS_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, start, 1, 1000));
+        mouse.handle(TestHarness::makeEvent(LEAVE_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, below, 0, 1010));
+        TestHarness::pumpForMs(700);
+        EXPECT_GT(gtk_adjustment_get_value(adj), 0.0);
+
+        mouse.handle(TestHarness::makeEvent(BUTTON_RELEASE_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, below, 1, 1700));
+        TestHarness::pumpForMs(50);
+        const double released = gtk_adjustment_get_value(adj);
+        TestHarness::pumpForMs(1200);
+        EXPECT_EQ(gtk_adjustment_get_value(adj), released);
+
+        // Stops the scrolling in any case, before the handler goes away
+        mouse.handle(TestHarness::makeEvent(ENTER_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, start, 0, 3000));
+        TestHarness::pumpForMs(700);
+    }
+};
+TEST_F(ScrollAtWindowEdgeTest, releasingOutsideTheWindowStopsScrolling) {}
+
+// Without palm rejection, a tap that the tap filter recognizes must not reach the stroke of the pen
+class TouchTapDuringPenStrokeTest: public GtkTest {
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.pointerDevice, nullptr);
+        ASSERT_NE(h.secondDevice, nullptr);
+
+        Settings* settings = h.control.getSettings();
+        settings->setTouchDrawingEnabled(true);
+        settings->setStrokeFilterEnabled(true);
+        settings->setHoldToShapeEnabled(false);
+        h.control.selectTool(TOOL_PEN);
+
+        TouchDrawingInputHandler touch(h.inputContext());
+        StylusInputHandler stylus(h.inputContext());
+        XojPageView* pv = h.pageView(0);
+        ASSERT_NE(pv, nullptr);
+
+        auto pen = [&](InputEventType type, double x, guint32 ts) {
+            stylus.handle(
+                    TestHarness::makeEvent(type, INPUT_DEVICE_PEN, h.pointerDevice, h.pageToLayout(pv, x, 150), 1, ts));
+        };
+        auto finger = [&](InputEventType type, guint32 ts) {
+            touch.handle(TestHarness::makeEvent(type, INPUT_DEVICE_TOUCHSCREEN, h.secondDevice,
+                                                h.pageToLayout(pv, 300, 400), 1, ts, static_cast<GdkModifierType>(0),
+                                                reinterpret_cast<GdkEventSequence*>(1)));
+        };
+
+        pen(BUTTON_PRESS_EVENT, 100, 1000);
+        pen(MOTION_EVENT, 130, 1020);
+        pen(MOTION_EVENT, 160, 1040);
+        finger(BUTTON_PRESS_EVENT, 1050);
+        finger(BUTTON_RELEASE_EVENT, 1100);
+        pen(MOTION_EVENT, 200, 1120);
+        pen(MOTION_EVENT, 250, 1140);
+        pen(BUTTON_RELEASE_EVENT, 250, 1160);
+
+        const auto& elements = pv->getPage()->getSelectedLayer()->getElements();
+        ASSERT_EQ(elements.size(), 1U);
+        const auto* stroke = dynamic_cast<const Stroke*>(elements[0].get());
+        ASSERT_NE(stroke, nullptr);
+        EXPECT_NEAR(stroke->getPointVector().front().x, 100.0, 1.0);
+        EXPECT_NEAR(stroke->getPointVector().back().x, 250.0, 1.0);
+        for (const Point& p: stroke->getPointVector()) {
+            EXPECT_NEAR(p.y, 150.0, 1.0);
+        }
+    }
+};
+TEST_F(TouchTapDuringPenStrokeTest, tapDoesNotCutThePenStroke) {}
