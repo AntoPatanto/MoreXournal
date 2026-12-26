@@ -445,6 +445,9 @@ protected:
     void startSaving(fs::path target, std::function<void(bool)> callback);
 
 private:
+    /// The part of quit() that follows once the settings are saved, or the user has seen that they can't be
+    void closeAndQuit(bool allowCancel);
+
     /**
      * @brief Creates the specified geometric tool if it's not on the current page yet. Deletes it if it already exists.
      * @return true if a geometric tool was created
@@ -607,6 +610,7 @@ private:
     bool isBlocking;
     bool isPrinting = false;
     bool quitAfterPrinting = false;  ///< The user asked to quit while printing
+    bool savingBeforeQuit = false;   ///< quit() shows an error itself
 
     GladeSearchpath* gladeSearchPath;
 

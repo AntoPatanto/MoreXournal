@@ -311,7 +311,7 @@ void Control::saveSettings() {
 void Control::initWindow(MainWindow* win, bool disableAudio) {
     this->win = win;
     this->settings->setSaveErrorCallback([this](const std::string& msg) {
-        if (this->win) {
+        if (this->win && !this->savingBeforeQuit) {
             Util::execInUiThread([winPtr = getGtkWindow(), msg]() { XojMsgBox::showErrorToUser(winPtr, msg); });
         }
     });
@@ -2471,6 +2471,20 @@ void Control::quit(bool allowCancel) {
     }
 
     g_message("Quitting");
+
+    // The application shuts down without a chance to show an error, so the settings are saved while it still runs
+    this->savingBeforeQuit = true;
+    saveSettings();
+    this->savingBeforeQuit = false;
+    if (const auto& error = this->settings->getLastSaveError(); allowCancel && !error.empty()) {
+        XojMsgBox::askQuestion(getGtkWindow(), error, std::string(), {{_("Quit"), GTK_RESPONSE_OK}},
+                               [this](int) { this->closeAndQuit(true); });
+        return;
+    }
+    closeAndQuit(allowCancel);
+}
+
+void Control::closeAndQuit(bool allowCancel) {
     auto afterClosed = [this, allowCancel](bool closed) {
         if (!closed) {
             g_message("Closing document failed or cancelled");
