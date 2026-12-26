@@ -1047,3 +1047,100 @@ class FilteredTouchTapRestoresToolbarToolTest: public GtkTest {
     }
 };
 TEST_F(FilteredTouchTapRestoresToolbarToolTest, tapSelectionFloatingToolboxAndMultitouchRestoreTool) {}
+
+// Dragging with a finger using the image tool must draw the image box rather than scroll the page,
+// and losing grab mid-drag must cancel the selection without opening the file dialog
+class TouchImageToolDragTest: public GtkTest {
+    static GtkWidget* findFileChooser() {
+        GList* windows = gtk_window_list_toplevels();
+        GtkWidget* res = nullptr;
+        for (GList* l = windows; l; l = l->next) {
+            if (GTK_IS_FILE_CHOOSER_DIALOG(l->data) && gtk_widget_get_visible(GTK_WIDGET(l->data))) {
+                res = GTK_WIDGET(l->data);
+            }
+        }
+        g_list_free(windows);
+        return res;
+    }
+
+    void runTest(GtkApplication* app) override {
+        TestHarness h(app);
+        ASSERT_NE(h.pointerDevice, nullptr);
+
+        while (GtkWidget* grab = gtk_grab_get_current()) {
+            ASSERT_TRUE(GTK_IS_MESSAGE_DIALOG(grab));
+            gtk_dialog_response(GTK_DIALOG(grab), GTK_RESPONSE_CLOSE);
+            TestHarness::pumpForMs(20);
+        }
+
+        for (size_t i = 1; i <= 3; i++) {
+            h.control.insertNewPage(i, false);
+        }
+        h.window.getXournal()->layoutPages();
+        h.window.getXournal()->getLayout()->scrollAbs(0, 200);
+        TestHarness::pumpForMs(50);
+
+        Settings* settings = h.control.getSettings();
+        settings->setTouchDrawingEnabled(true);
+        settings->setDeviceClassForDevice(h.pointerDevice, InputDeviceTypeOption::Touchscreen);
+        h.control.selectTool(TOOL_IMAGE);
+
+        GtkWidget* widget = h.window.getXournal()->getWidget();
+        GtkAdjustment* vadj = GTK_XOURNAL(widget)->vadjustment;
+        const double scrollBefore = gtk_adjustment_get_value(vadj);
+        ASSERT_GT(scrollBefore, 100.0);
+
+        XojPageView* pv = h.pageView(0);
+        ASSERT_NE(pv, nullptr);
+
+        auto sendTouch = [&](GdkEventType type, double pageX, double pageY, guint32 time) {
+            const auto pos = h.pageToLayout(pv, pageX, pageY);
+            const double v = gtk_adjustment_get_value(vadj);
+            const double hx = gtk_adjustment_get_value(GTK_XOURNAL(widget)->hadjustment);
+            GdkEvent* ev = gdk_event_new(type);
+            ev->touch.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(widget)));
+            ev->touch.time = time;
+            ev->touch.x = pos.x - hx;
+            ev->touch.y = pos.y - v;
+            ev->touch.sequence = reinterpret_cast<GdkEventSequence*>(1);
+            ev->touch.device = h.pointerDevice;
+            gdk_event_set_source_device(ev, h.pointerDevice);
+            gtk_widget_event(widget, ev);
+            ev->touch.sequence = nullptr;
+            gdk_event_free(ev);
+        };
+
+        sendTouch(GDK_TOUCH_BEGIN, 100, 300, 1000);
+        sendTouch(GDK_TOUCH_UPDATE, 220, 420, 1050);
+        EXPECT_NEAR(gtk_adjustment_get_value(vadj), scrollBefore, 0.5);
+
+        sendTouch(GDK_TOUCH_END, 220, 420, 1100);
+        GtkWidget* chooser = findFileChooser();
+        ASSERT_NE(chooser, nullptr);
+        gtk_dialog_response(GTK_DIALOG(chooser), GTK_RESPONSE_CANCEL);
+        TestHarness::pumpForMs(50);
+        EXPECT_EQ(findFileChooser(), nullptr);
+
+        // Grab broken mid-drag with TOOL_IMAGE cancels cleanly and does not open the file dialog
+        MouseInputHandler mouse(h.inputContext());
+        const auto p1 = h.pageToLayout(pv, 100, 300);
+        const auto p2 = h.pageToLayout(pv, 220, 420);
+        mouse.handle(TestHarness::makeEvent(BUTTON_PRESS_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, p1, 1, 2000));
+        mouse.handle(TestHarness::makeEvent(MOTION_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, p2, 1, 2050));
+        mouse.handle(TestHarness::makeEvent(GRAB_BROKEN_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice, p2, 0, 2100));
+        TestHarness::pumpForMs(50);
+        EXPECT_EQ(findFileChooser(), nullptr);
+
+        // Next pen stroke works normally after the cancelled image drag
+        h.control.selectTool(TOOL_PEN);
+        mouse.handle(TestHarness::makeEvent(BUTTON_PRESS_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice,
+                                            h.pageToLayout(pv, 100, 300), 1, 2200));
+        mouse.handle(TestHarness::makeEvent(MOTION_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice,
+                                            h.pageToLayout(pv, 200, 300), 1, 2250));
+        mouse.handle(TestHarness::makeEvent(BUTTON_RELEASE_EVENT, INPUT_DEVICE_MOUSE, h.pointerDevice,
+                                            h.pageToLayout(pv, 200, 300), 1, 2300));
+        EXPECT_EQ(pv->getPage()->getSelectedLayer()->getElements().size(), 1U);
+    }
+};
+TEST_F(TouchImageToolDragTest, dragDoesNotScrollAndGrabBrokenCancelsWithoutDialog) {}
+

@@ -135,11 +135,10 @@ auto TouchDrawingInputHandler::handleImpl(InputEvent const& event) -> bool {
     if (mustEnd) {
         this->primarySequence = nullptr;
         this->primaryDeviceId = DeviceId{};
+        this->deviceClassPressed = false;
         if (this->inputRunning || this->sequenceStartPage) {
             this->actionEnd(event);
         }
-
-        this->deviceClassPressed = false;
 
         return false;  // Any alternates should also end.
     }
