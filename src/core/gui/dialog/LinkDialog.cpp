@@ -73,19 +73,20 @@ void LinkDialog::preset(XojFont font, std::string text, std::string url, TextAli
 std::string LinkDialog::getText() { return this->linkText; }
 
 std::string LinkDialog::getURL() {
-    std::string res = gtk_combo_box_text_get_active_text(this->linkTypeChooser);
-    if (res == "<custom>") {
-        res = "";
+    // Do not look at the text to tell whether it is a custom URL: that text is translated
+    static const auto CUSTOM_ID = std::to_string(static_cast<int>(URLPrefix::NONE));
+    if (gtk_combo_box_get_active_id(GTK_COMBO_BOX(this->linkTypeChooser)) == CUSTOM_ID) {
+        return this->linkURL;
     }
-    res = res + this->linkURL;
-    return res;
+    auto prefix = xoj::util::OwnedCString::assumeOwnership(gtk_combo_box_text_get_active_text(this->linkTypeChooser));
+    return prefix.get() + this->linkURL;
 }
 
 void LinkDialog::okButtonPressed() {
     GtkTextBuffer* text = gtk_text_view_get_buffer(this->textInput);
     GtkTextIter start, end;
     gtk_text_buffer_get_bounds(text, &start, &end);
-    this->linkText = std::string(gtk_text_buffer_get_text(text, &start, &end, TRUE));
+    this->linkText = xoj::util::OwnedCString::assumeOwnership(gtk_text_buffer_get_text(text, &start, &end, TRUE)).get();
     if (!this->isTextValid(this->linkText)) {
         this->linkText = "Link";
     }

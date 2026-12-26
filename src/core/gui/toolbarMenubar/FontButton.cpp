@@ -10,6 +10,7 @@
 #include "gui/toolbarMenubar/AbstractToolItem.h"  // for AbstractToolItem
 #include "model/Font.h"                           // for Font
 #include "util/GtkUtil.h"                         // for fixActionableInitialSensitivity
+#include "util/StringUtils.h"                     // for StringUtils
 #include "util/gtk4_helper.h"                     // for gtk_button_set_child
 #include "util/i18n.h"                            // for _
 #include "util/raii/GVariantSPtr.h"
@@ -26,7 +27,8 @@ static GtkWidget* makeChild(const char* desc) {
     gtk_widget_set_margin_start(box, 2);
     gtk_widget_set_margin_end(box, 2);
     GtkWidget* label = gtk_label_new(nullptr);
-    auto markup = "<span font=\"" + font.getName() + "\">" + font.getName() + "</span>";
+    const auto name = StringUtils::markup_escape(font.getName());
+    auto markup = "<span font=\"" + name + "\">" + name + "</span>";
     gtk_label_set_markup(GTK_LABEL(label), markup.c_str());
     gtk_box_append(GTK_BOX(box), label);
 

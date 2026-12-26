@@ -126,8 +126,11 @@ auto StringUtils::ellipsizeLeft(std::string_view sv, std::size_t max_width) -> s
 }
 
 auto StringUtils::markup_escape(std::string_view sv) -> std::string {
-    auto escaped = g_markup_escape_text(sv.data(), as_signed(sv.size()));
+    // Pango rejects the whole text if a single byte is not valid
+    auto valid = g_utf8_make_valid(sv.data(), as_signed(sv.size()));
+    auto escaped = g_markup_escape_text(valid, -1);
     std::string str{escaped};
     g_free(escaped);
+    g_free(valid);
     return str;
 }

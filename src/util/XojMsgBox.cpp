@@ -6,6 +6,7 @@
 #include <glib.h>         // for g_free, g_markup_escape_text, g_error_free
 
 #include "util/PopupWindowWrapper.h"
+#include "util/StringUtils.h"  // for StringUtils
 #include "util/Util.h"
 #include "util/gtk4_helper.h"
 #include "util/i18n.h"  // for _, FS, _F
@@ -153,7 +154,8 @@ auto XojMsgBox::askPluginQuestion(const std::string& pluginName, const std::stri
      */
     std::string header = "<i>Warning: The plugin interface function msgbox() is deprecated and will soon be removed. "
                          "Please adapt your plugin to use the function openDialog() instead</i>\n\n";
-    header += (error ? std::string("<b>Error in </b>") : "") + std::string("MoreXournal Plugin «") + pluginName + "»";
+    header += (error ? std::string("<b>Error in </b>") : "") +
+              StringUtils::markup_escape("MoreXournal Plugin «" + pluginName + "»");
 
     GtkWidget* dialog = gtk_message_dialog_new_with_markup(defaultWindow, GTK_DIALOG_MODAL,
                                                            error ? GTK_MESSAGE_ERROR : GTK_MESSAGE_QUESTION,

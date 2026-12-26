@@ -2,6 +2,7 @@
 
 #include "gui/toolbarMenubar/icon/ColorIcon.h"
 #include "util/PathUtil.h"
+#include "util/StringUtils.h"
 #include "util/XojMsgBox.h"
 #include "util/gtk4_helper.h"
 #include "util/i18n.h"
@@ -26,16 +27,19 @@ auto getGObjectPalettePath(GObject* gObject) -> fs::path {
     return *pathPointer;
 }
 
+static auto escape(const fs::path& path) -> std::string {
+    return StringUtils::markup_escape(char_cast(path.u8string()));
+}
+
+/// @return Pango markup
 auto getDisplayPalettePath(const fs::path& path) -> std::string {
     if (path.parent_path() == Util::getBuiltInPaletteDirectoryPath()) {
-        return std::string{"└─ "} + "<i>" + FS(_F("Built-in palettes")) + "/</i> " +
-               char_cast(path.filename().u8string().c_str());
+        return std::string{"└─ "} + "<i>" + FS(_F("Built-in palettes")) + "/</i> " + escape(path.filename());
     } else if (path.parent_path() == Util::getCustomPaletteDirectoryPath()) {
-        return std::string{"└─ "} + "<i>" + FS(_F("User palettes")) + "/</i> " +
-               char_cast(path.filename().u8string().c_str());
+        return std::string{"└─ "} + "<i>" + FS(_F("User palettes")) + "/</i> " + escape(path.filename());
     } else {
         g_warning("Unexpected type of palette path encountered %s", char_cast(path.parent_path().u8string().c_str()));
-        return std::string{"└─ "} + char_cast(path.u8string().c_str());
+        return std::string{"└─ "} + escape(path);
     }
 }
 
@@ -96,12 +100,13 @@ auto SettingsDialogPaletteTab::renderPaletteListBoxRow(GtkListBox* lb, const fs:
 }
 
 void SettingsDialogPaletteTab::renderColorPaletteExplainLabel() const {
-    gtk_label_set_label(colorPaletteExplainLabel, FS(_F("<i>The palettes shown below are obtained from the "
-                                                        "<a href=\"{1}\">Built-in palettes</a> and "
-                                                        "<a href=\"{2}\">User palettes</a> directories:</i>\n") %
-                                                     Util::toUri(Util::getBuiltInPaletteDirectoryPath()).value() %
-                                                     Util::toUri(Util::getCustomPaletteDirectoryPath()).value())
-                                                          .c_str());
+    gtk_label_set_label(colorPaletteExplainLabel,
+                        FS(_F("<i>The palettes shown below are obtained from the "
+                              "<a href=\"{1}\">Built-in palettes</a> and "
+                              "<a href=\"{2}\">User palettes</a> directories:</i>\n") %
+                           StringUtils::markup_escape(Util::toUri(Util::getBuiltInPaletteDirectoryPath()).value()) %
+                           StringUtils::markup_escape(Util::toUri(Util::getCustomPaletteDirectoryPath()).value()))
+                                .c_str());
     gtk_label_set_wrap(colorPaletteExplainLabel, true);
     gtk_label_set_use_markup(colorPaletteExplainLabel, true);
     g_signal_connect(colorPaletteExplainLabel, "activate-link", G_CALLBACK(+[](GtkLabel*, gchar* uri, gpointer) {
@@ -156,7 +161,7 @@ auto SettingsDialogPaletteTab::newErrorListBoxRow(const fs::path& palettePath, c
     GtkWidget* rowContent = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
     gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(listBoxRow), rowContent);
 
-    std::string const formattedError = colorize(FS(_F("Error")) + ": " + error, "red");
+    std::string const formattedError = colorize(FS(_F("Error")) + ": " + StringUtils::markup_escape(error), "red");
     GtkWidget* text = newPaletteTextBox(formattedError, palettePath);
     gtk_box_append(GTK_BOX(rowContent), text);
 
@@ -168,12 +173,12 @@ auto SettingsDialogPaletteTab::newPaletteListBoxRow(Palette& palette) -> GtkWidg
     GtkWidget* rowContent = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
     gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(listBoxRow), rowContent);
 
-    std::string const paletteName = palette.getHeader(std::string{FS(_F("Name"))});
+    std::string const paletteName = palette.getHeader("Name");
     GtkWidget* text = nullptr;
     if (paletteName.empty()) {
         text = newPaletteTextBox(std::string{"<i>" + FS(_F("Palette has no Name")) + "</i>"}, palette.getFilePath());
     } else {
-        text = newPaletteTextBox(paletteName, palette.getFilePath().u8string());
+        text = newPaletteTextBox(StringUtils::markup_escape(paletteName), palette.getFilePath().u8string());
     }
     gtk_box_append(GTK_BOX(rowContent), text);
 

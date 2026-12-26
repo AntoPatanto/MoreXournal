@@ -11,6 +11,14 @@
 
 
 #include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include <gtest/gtest.h>
 
@@ -226,4 +234,42 @@ TEST(UtilPath, pathGFilenameConvertion) {
 TEST(UtilPath, testConfigFolderIsNotSharedWithXournalpp) {
     // MoreXournal must not read or write the configuration of an installed Xournal++
     EXPECT_EQ(Util::getConfigFolder().filename(), fs::path("morexournal"));
+}
+
+TEST(UtilPath, tmpDirIsPrivate) {
+    const auto tex = Util::getTmpDirSubfolder("tex");
+    const auto base = tex.parent_path();
+    EXPECT_TRUE(fs::is_directory(tex));
+    EXPECT_EQ(base, Util::getTmpDirSubfolder("other").parent_path()) << "one folder per process";
+    EXPECT_TRUE(Util::isChildOrEquivalent(base, Util::fromGFilename(g_get_tmp_dir())));
+
+#ifndef _WIN32
+    struct stat st{};
+    ASSERT_EQ(lstat(base.c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0700);
+    EXPECT_EQ(st.st_uid, geteuid());
+
+    // The system cleaned up, and somebody else took the name
+    const auto trap = Util::getTmpDirSubfolder("trap");
+    const auto moved = fs::path(base) += "-moved";
+    fs::rename(base, moved);
+    fs::create_directory_symlink(moved / "trap", base);
+    const auto newTex = Util::getTmpDirSubfolder("tex");
+    EXPECT_NE(newTex.parent_path(), base);
+    EXPECT_TRUE(fs::is_directory(newTex));
+    EXPECT_TRUE(fs::is_empty(moved / "trap"));
+    fs::remove(base);
+    fs::remove_all(moved);
+#endif
+}
+
+TEST(UtilPath, listFilesSortedDoesNotThrow) {
+    const auto dir = Util::getTmpDirSubfolder("list");
+    std::ofstream(dir / "b") << "b";
+    std::ofstream(dir / "a") << "a";
+    EXPECT_EQ(Util::listFilesSorted(dir), (std::vector<fs::path>{dir / "a", dir / "b"}));
+
+    EXPECT_TRUE(Util::listFilesSorted(dir / "missing").empty());
+    EXPECT_TRUE(Util::listFilesSorted(dir / "a").empty()) << "a regular file";
+    fs::remove_all(dir);
 }

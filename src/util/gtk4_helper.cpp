@@ -68,10 +68,11 @@ void gtk_drawing_area_set_draw_func(GtkDrawingArea* area, GtkDrawingAreaDrawFunc
         GDestroyNotify destroy;
     };
     Data* data = new Data{user_data, draw_func, destroy};
-    g_signal_connect_data(area, "draw", G_CALLBACK(+[](GtkDrawingArea* self, cairo_t* cr, Data* d) {
+    g_signal_connect_data(area, "draw", G_CALLBACK(+[](GtkDrawingArea* self, cairo_t* cr, Data* d) -> gboolean {
                               GtkAllocation alloc;
                               gtk_widget_get_allocation(GTK_WIDGET(self), &alloc);
                               d->draw_func(self, cr, alloc.width, alloc.height, d->data);
+                              return FALSE;
                           }),
                           data, GClosureNotify(+[](gpointer d, GClosure*) {
                               auto* data = static_cast<Data*>(d);
@@ -174,7 +175,7 @@ gboolean gtk_im_context_filter_keypress(GtkIMContext* context, GdkEvent* event) 
 /**** GtkFileChooserDialog ****/
 gboolean gtk_file_chooser_add_shortcut_folder(GtkFileChooser* chooser, GFile* file, GError** error) {
     auto uri = xoj::util::OwnedCString::assumeOwnership(g_file_get_uri(file));
-    return gtk_file_chooser_add_shortcut_folder(chooser, uri.get(), error);
+    return gtk_file_chooser_add_shortcut_folder_uri(chooser, uri.get(), error);
 }
 gboolean gtk_file_chooser_set_current_folder(GtkFileChooser* chooser, GFile* file, GError** error) {
     return gtk_file_chooser_set_current_folder_file(chooser, file, error);

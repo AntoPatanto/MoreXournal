@@ -33,6 +33,7 @@
 #include "model/Font.h"        // for XojFont
 #include "util/StringUtils.h"  // for replace_pair, StringUtils
 #include "util/raii/CStringWrapper.h"
+#include "util/serdesstream.h"  // for serdes_stream
 
 class GladeSearchpath;
 
@@ -112,7 +113,7 @@ IntEdLatexDialog::IntEdLatexDialog(GladeSearchpath* gladeSearchPath, std::unique
 
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(this->texBox), texBoxWrapMode);
 
-    std::stringstream texBoxCssBuilder;
+    auto texBoxCssBuilder = serdes_stream<std::stringstream>();  // CSS wants a decimal point in every language
     if (settings.useCustomEditorFont) {
         std::string fontName = settings.editorFont.getName();
 

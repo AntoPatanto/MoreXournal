@@ -11,6 +11,9 @@
 
 #pragma once
 
+#include <cstddef>   // for size_t
+#include <optional>  // for optional
+
 #include <gio/gio.h>  // for GMenu
 #include <glib.h>     // for gulong
 #include <gtk/gtk.h>
@@ -19,6 +22,7 @@
 #include "util/raii/GObjectSPtr.h"
 
 #include "AbstractSubmenu.h"
+#include "filesystem.h"  // for path
 
 class Control;
 class Menubar;
@@ -42,6 +46,9 @@ public:
 private:
     static void openFileCallback(GSimpleAction* ga, GVariant* parameter, RecentDocumentsSubmenu* self);
     static void removeFileCallback(GSimpleAction* ga, GVariant* parameter, RecentDocumentsSubmenu* self);
+
+    /// @return nullopt if the list has changed and there is no such entry any more
+    std::optional<fs::path> getFile(size_t index) const;
 
     gulong recentHandlerId{};
 
