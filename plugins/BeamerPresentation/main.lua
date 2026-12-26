@@ -31,7 +31,8 @@ function BeamerClean()
     for p=#struct.pages,2,-1 do
         local page = struct.pages[p].pdfBackgroundPageNo
         local prev = struct.pages[p-1].pdfBackgroundPageNo
-        if app.getPageLabel(page) == app.getPageLabel(prev) then
+        local lp = app.getPageLabel(page)
+        if lp ~= nil and lp == app.getPageLabel(prev) then
             app.setCurrentPage(p)
             app.activateAction("delete-page")
         end

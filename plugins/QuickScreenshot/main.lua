@@ -17,9 +17,9 @@
 -- The programmer must ensure that the argument to
 -- existsUtility() is sanitized (not malicious).
 local function existsUtility(utility)
-  if operatingSystem == "Windows" then
+  if OperatingSystem == "Windows" then
     -- Windows not supported yet.
-  elseif operatingSystem == "Darwin" then
+  elseif OperatingSystem == "Darwin" then
     -- macOS not supported yet.
   else
     local f = assert(io.popen("command -v " .. utility))
@@ -38,7 +38,7 @@ local function findOS()
     local f = assert(io.popen("uname -s", 'r'))
     local s = assert(f:read('*a'))
     f:close()
-    return s
+    return s:match("^%s*(.-)%s*$")
   end
 end
 
@@ -96,7 +96,9 @@ function Go()
     local utilityName = command:match("%S+")
     if existsUtility(utilityName) then
       foundUtility = true
-      TmpFilename = os.tmpname() .. ".png" -- global, because needed in Save callback
+      local baseTmp = os.tmpname()
+      os.remove(baseTmp)
+      TmpFilename = baseTmp .. ".png" -- global, because needed in Save callback
       -- The file extension is added in order to avoid the giblib error: no image grabbed
       -- see https://stackoverflow.com/questions/26326664/scrot-giblib-error-saving-to-file-failed
       local runCommand = assert(io.popen(command .. TmpFilename .. " &"))
@@ -120,7 +122,7 @@ function Go()
 end
 
 function Save(filename)
-  if not filename then
+  if not filename or filename == "" then
     os.remove(TmpFilename)
     return
   end

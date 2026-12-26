@@ -123,8 +123,9 @@ function app.registerUi(opts) end
 
 --- *
 --- Change the action's state, triggering callbacks. Actions with state from an enum
---- (like ToolType, ToolSize, EraserSize, OrderChange) should be accessed via the app.C
---- table of constants for consistency between different versions of Xournal++
+--- (like ToolType, ToolSize, EraserType, Alignment) should be accessed via the app.C
+--- table of constants for consistency between different versions of Xournal++.
+--- Raises an error if the action has no state or the provided value is out of range.
 --- @param action Action
 --- @param state any
 --- 
@@ -137,11 +138,12 @@ function app.registerUi(opts) end
 function app.changeActionState(action, state) end
 
 --- *
---- Get the action's state. For actions with state from an enum
---- (like ToolType, ToolSize, EraserSize, OrderChange) the return value should
+--- Get the action's state, or nil if the action has no state. For actions with state from an enum
+--- (like ToolType, ToolSize, EraserType, Alignment) the return value should
 --- be compared to the app.C table of constants for consistency between different
 --- versions of Xournal++
 --- @param action Action
+--- @return any|nil
 --- 
 --- Example 1: if app.getActionState("select-tool") == app.C.Tool_text then
 ---               print("Currently the text tool is selected")
@@ -154,13 +156,14 @@ function app.changeActionState(action, state) end
 function app.getActionState(action) end
 
 --- *
---- Activate the action, triggering callbacks. Actions with state from an enum
---- (like ToolType, ToolSize, EraserSize, OrderChange) should be accessed via the app.C
---- table of constants for consistency between different versions of Xournal++
+--- Activate the action, triggering callbacks. Actions with state or parameter from an enum
+--- (like ToolType, ToolSize, EraserType, OrderChange, Alignment) should be accessed via the app.C
+--- table of constants for consistency between different versions of Xournal++.
+--- Raises an error if a required parameter is missing or out of range.
 --- @param action Action
 --- @param state nil | any
 --- 
---- Example 1: app.activateAction("arrange-selection-order", app.C.OrderChange.bringForward)
+--- Example 1: app.activateAction("arrange-selection-order", app.C.OrderChange_bringForward)
 --- Example 2: app.activateAction("setsquare")
 --- Example 3: app.activateAction("tool-fill")
 function app.activateAction(action, state) end
@@ -452,7 +455,8 @@ function app.getTexts(type) end
 --- Parameters per link:
 ---   - text string: displayed text (required)
 ---   - url string: url this link refers to (required)
----   - alignment integer: text alignment, use app.C.Alignment_* (default: app.C.Alignment_left = 0)
+---   - alignment integer: text alignment, one of app.C.Alignment_* (default: app.C.Alignment_left = 0; raises an error
+--- if out of range)
 ---   - font table {name string, size number} (default: currently configured font/size from the settings)
 ---   - color integer: RGB hex code for the text-color (default: color of text tool)
 ---   - x number: x-position of the box (upper left corner) (required)
@@ -947,9 +951,11 @@ function app.getZoom() end
 --- Changes zoom level to 2.5
 function app.setZoom(zoom) end
 
---- Exports the current document as a pdf or as a svg or png image
+--- Exports the current document as a pdf or as a svg or png image.
+--- Raises an error if outputFile is missing or does not end in .pdf, .svg, or .png (case-insensitive).
 --- 
---- @param opts {outputFile:string, range:string, background:string, progressiveMode: boolean, backend: string}
+--- @param opts {outputFile:string, range:string, layerRange:string, background:string, progressiveMode:boolean,
+--- backend:string, pngDpi:integer, pngWidth:integer, pngHeight:integer}
 --- 
 --- Example 1:
 --- app.export({["outputFile"] = "Test.pdf", ["range"] = "2-5; 7", ["background"] = "none", ["progressiveMode"] = true})
@@ -1087,6 +1093,8 @@ function app.clearSelection() end
 
 --- Adds those elements from the current layer to the current selection,
 --- whose addresses are in refs. If there is no selection create one.
+--- If an existing selection belongs to another page or layer, it is cleared first.
+--- Does nothing if none of the references match an element on the current layer.
 --- 
 --- @param refs lightuserdata[] references to elements from the current layer
 --- 

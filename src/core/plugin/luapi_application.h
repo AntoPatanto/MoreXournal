@@ -10,12 +10,15 @@
  */
 #pragma once
 
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <exception>  // for exception
 #include <limits>     // for numeric_limits
 #include <memory>
 #include <shared_mutex>
 #include <sstream>
+#include <string_view>
 #include <unordered_set>
 
 #include <gtk/gtk.h>
@@ -68,9 +71,11 @@
 #include "util/PopupWindowWrapper.h"  // for PopupWindowWrapper
 #include "util/StringUtils.h"
 #include "util/XojMsgBox.h"
-#include "util/i18n.h"              // for _
-#include "util/raii/GObjectSPtr.h"  // for GObjectSPtr (font validation)
-#include "util/safe_casts.h"        // for round_cast, as_signed, as_unsigned
+#include "util/i18n.h"                 // for _
+#include "util/raii/CStringWrapper.h"  // for OwnedCString
+#include "util/raii/GObjectSPtr.h"     // for GObjectSPtr (font validation)
+#include "util/raii/GVariantSPtr.h"    // for GVariantSPtr
+#include "util/safe_casts.h"           // for round_cast, as_signed, as_unsigned
 
 #include "ActionBackwardCompatibilityLayer.h"
 
@@ -99,7 +104,7 @@ static std::tuple<std::optional<std::string>,       // Error
                           const Element*,           // return the element
                           std::optional<size_t>,    // its page when type == all
                           std::optional<size_t>>>>  // its layer when type == all
-        getElementsFromHelper(Control* control, const std::string& type, ElementType elType) {
+        getElementsFromHelper(Control* control, std::string_view type, ElementType elType) {
     std::vector<std::tuple<const Element*, std::optional<size_t>, std::optional<size_t>>> elements = {};
 
     const auto collectLayerElements = [&](const Layer* layer, const InsertionOrder* selectionInsertionOrder,
@@ -176,13 +181,12 @@ static std::tuple<std::optional<std::string>,       // Error
     return std::make_tuple(std::nullopt, elements);
 }
 
-static int luaLErrorAfterUnlock(lua_State* L, std::shared_lock<Document>& lock, const std::string& message) {
-    // Lua errors may use longjmp and bypass destructors unless Lua is compiled as C++:
-    // https://www.lua.org/manual/5.4/manual.html#4.4
-    // https://www.lua.org/pil/24.3.2.html
-    // http://lua-users.org/wiki/ErrorHandlingBetweenLuaAndCplusplus
-    lock.unlock();
-    return luaL_error(L, "%s", message.c_str());
+static void pushLuaErrorMessage(lua_State* L, std::string_view message) {
+    // Push the formatted error onto the Lua stack before unwinding C++ scopes so lua_error's
+    // longjmp does not bypass destructors or interpret '%' sequences in dynamic strings.
+    luaL_where(L, 1);
+    lua_pushlstring(L, message.data(), message.size());
+    lua_concat(L, 2);
 }
 
 
@@ -215,22 +219,29 @@ static int luaLErrorAfterUnlock(lua_State* L, std::shared_lock<Document>& lock, 
  * Returns 1 on success, and (nil, message) on failure.
  */
 static int applib_glib_rename(lua_State* L) {
-    GError* err = nullptr;
-    xoj::util::GObjectSPtr<GFile> to(g_file_new_for_path(lua_tostring(L, -1)), xoj::util::adopt);
-    xoj::util::GObjectSPtr<GFile> from(g_file_new_for_path(lua_tostring(L, -2)), xoj::util::adopt);
+    const char* fromPath = luaL_checkstring(L, 1);
+    const char* toPath = luaL_checkstring(L, 2);
 
-    g_file_move(from.get(), to.get(), G_FILE_COPY_OVERWRITE, nullptr, nullptr, nullptr, &err);
-    if (err) {
+    GError* err = nullptr;
+    xoj::util::GObjectSPtr<GFile> from(g_file_new_for_path(fromPath), xoj::util::adopt);
+    xoj::util::GObjectSPtr<GFile> to(g_file_new_for_path(toPath), xoj::util::adopt);
+
+    const gboolean ok = g_file_move(from.get(), to.get(), G_FILE_COPY_OVERWRITE, nullptr, nullptr, nullptr, &err);
+    if (!ok || err) {
         // return nil, error message
         lua_pushnil(L);
-        lua_pushfstring(L, "%s (error code: %d)", err->message, err->code);
-        g_error_free(err);
+        if (err) {
+            lua_pushfstring(L, "%s (error code: %d)", err->message, err->code);
+            g_error_free(err);
+        } else {
+            lua_pushliteral(L, "Failed to move file");
+        }
         return 2;
-    } else {
-        // return 1
-        lua_pushinteger(L, 1);
-        return 1;
     }
+
+    // return 1
+    lua_pushinteger(L, 1);
+    return 1;
 }
 
 
@@ -337,6 +348,26 @@ static int applib_fileDialogSave(lua_State* L) {
  *   path = app.getFilePath({'*.bmp', '*.png'})
  */
 static int applib_getFilePath(lua_State* L) {
+    // Discard extra arguments and validate the format table before constructing C++ objects
+    // so luaL_error's longjmp cannot leak them.
+    lua_settop(L, 1);
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_pushnil(L);
+    while (lua_next(L, 1) != 0) {
+        luaL_checkstring(L, -1);
+        lua_pop(L, 1);
+    }
+
+    // Get vector of supported formats from Lua stack
+    std::vector<std::string> formats;
+    lua_pushnil(L);
+    while (lua_next(L, 1) != 0) {
+        const char* value = lua_tostring(L, -1);
+        formats.emplace_back(value);
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);  // Stack is now the same as it was on entry to this function
+
     xoj::util::GObjectSPtr<GtkFileChooserNative> native(
             gtk_file_chooser_native_new(_("Open file"), nullptr, GTK_FILE_CHOOSER_ACTION_OPEN, nullptr, nullptr),
             xoj::util::adopt);
@@ -344,24 +375,10 @@ static int applib_getFilePath(lua_State* L) {
     int args_returned = 0;  // change to 1 if user chooses file
     char* filename;
 
-    // Get vector of supported formats from Lua stack
-    std::vector<std::string> formats;
-    // stack now contains: -1 => table
-    lua_pushnil(L);
-    // stack now contains: -1 => nil; -2 => table
-    while (lua_next(L, -2)) {
-        // stack now contains: -1 => value; -2 => key; -3 => table
-        const char* value = lua_tostring(L, -1);
-        formats.push_back(value);
-        lua_pop(L, 1);
-        // stack now contains: -1 => key; -2 => table
-    }
-    // stack now contains: -1 => table
-    lua_pop(L, 1);  // Stack is now the same as it was on entry to this function
-    if (formats.size() > 0) {
+    if (!formats.empty()) {
         GtkFileFilter* filterSupported = gtk_file_filter_new();
         gtk_file_filter_set_name(filterSupported, _("Supported files"));
-        for (std::string format: formats) {
+        for (const std::string& format: formats) {
             gtk_file_filter_add_pattern(filterSupported, format.c_str());
         }
         gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(native.get()), filterSupported);
@@ -372,9 +389,11 @@ static int applib_getFilePath(lua_State* L) {
     // Return the filename chosen to lua
     if (res == GTK_RESPONSE_ACCEPT) {
         filename = static_cast<char*>(gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(native.get())));
-        lua_pushlstring(L, filename, strlen(filename));
-        g_free(static_cast<gchar*>(filename));
-        args_returned = 1;
+        if (filename != nullptr) {
+            lua_pushlstring(L, filename, strlen(filename));
+            g_free(static_cast<gchar*>(filename));
+            args_returned = 1;
+        }
     }
     // Destroy the dialog and free memory
     return args_returned;
@@ -396,18 +415,22 @@ static int applib_fileDialogOpen(lua_State* L) {
     // discard any extra arguments passed in
     lua_settop(L, 2);
     const char* callback = luaL_checkstring(L, 1);
+    luaL_checktype(L, 2, LUA_TTABLE);
+
+    // Validate format entries before allocating std::vector so luaL_error cannot leak it.
+    lua_pushnil(L);
+    while (lua_next(L, 2) != 0) {
+        luaL_checkstring(L, -1);
+        lua_pop(L, 1);
+    }
 
     // Get vector of supported formats from Lua stack
     std::vector<std::string> formats;
-    // stack now contains: -1 => table
     lua_pushnil(L);
-    // stack now contains: -1 => nil; 2 => table, 1 => string
-    while (lua_next(L, 2)) {
-        // stack now contains: -1 => value; -2 => key; 2 => table, 1 => string
+    while (lua_next(L, 2) != 0) {
         const char* value = lua_tostring(L, -1);
-        formats.push_back(value);
+        formats.emplace_back(value);
         lua_pop(L, 1);
-        // stack now contains: -1 => key; 2 => table, 1 => string
     }
     lua_pop(L, 1);  // Stack is now the same as it was on entry to this function
 
@@ -499,8 +522,9 @@ static int applib_openDialog(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
 
     const std::string& pluginName = plugin->getName();
-    auto header =
-            (error ? std::string("<b>Error in </b>") : "") + std::string("MoreXournal Plugin «") + pluginName + "»";
+    auto escapedPluginName = xoj::util::OwnedCString::assumeOwnership(g_markup_escape_text(pluginName.c_str(), -1));
+    auto header = (error ? std::string("<b>Error in </b>") : "") + std::string("MoreXournal Plugin «") +
+                  escapedPluginName.get() + "»";
 
     XojMsgBox::askQuestionWithMarkup(nullptr, header, msg, buttons, [cb, plugin](int response) {
         if (cb != "" && response >= 1) {
@@ -597,18 +621,18 @@ static int applib_registerUi(lua_State* L) {
     return 1;
 }
 
-/**
- * Helper function to convert Lua stack items to GVariant*
+/*
+ * Helper function to convert Lua stack items to GVariant*, validating enum and range constraints
+ * for the target action before constructing the GVariant so luaL_error cannot leak it.
  * Returns a floating reference to a new GVariant instance.
  */
-GVariant* lua_to_gvariant(lua_State* L, int idx, const GVariantType* typeHint) {
+static GVariant* lua_to_gvariant(lua_State* L, Action action, int idx, const GVariantType* typeHint) {
     if (!typeHint) {
         return nullptr;
     }
-    std::string typeString =
-            std::string(g_variant_type_peek_string(typeHint), g_variant_type_get_string_length(typeHint));
-    if (typeString.length() > 1) {
-        g_warning("Unsupported type: %s", typeString.c_str());
+    std::string_view typeString(g_variant_type_peek_string(typeHint), g_variant_type_get_string_length(typeHint));
+    if (typeString.length() != 1) {
+        g_warning("Unsupported type: %.*s", static_cast<int>(typeString.length()), typeString.data());
         return nullptr;
     }
     const char* luaTypeName = lua_typename(L, lua_type(L, idx));
@@ -616,42 +640,107 @@ GVariant* lua_to_gvariant(lua_State* L, int idx, const GVariantType* typeHint) {
     switch (typeString[0]) {
         case 'b':  // Expecting boolean
             return g_variant_new_boolean(lua_toboolean(L, idx));
-        case 'i':  // Expecting int32
+        case 'i': {  // Expecting int32
             if (!lua_isinteger(L, idx)) {
                 luaL_error(L, "Expected: int32, provided: %s", luaTypeName);
             }
-            return g_variant_new_int32(lua_tointeger(L, idx));
-        case 't':  // Expecting uint64
+            const lua_Integer value = lua_tointeger(L, idx);
+            if (value < std::numeric_limits<int32_t>::min() || value > std::numeric_limits<int32_t>::max()) {
+                luaL_error(L, "Value %I out of range for int32 in action \"%s\"", value, Action_toString(action));
+            }
+            if (action == Action::SET_COLUMNS_OR_ROWS && (value == 0 || value == std::numeric_limits<int32_t>::min())) {
+                luaL_error(L, "Invalid columns/rows value %I for action \"%s\"", value, Action_toString(action));
+            } else if (action == Action::PAIRED_PAGES_OFFSET && value < 0) {
+                luaL_error(L, "Invalid paired pages offset %I for action \"%s\"", value, Action_toString(action));
+            }
+            return g_variant_new_int32(static_cast<gint32>(value));
+        }
+        case 't': {  // Expecting uint64 (enums and layer indices)
             if (!lua_isinteger(L, idx)) {
                 luaL_error(L, "Expected: uint64, provided: %s", luaTypeName);
             }
-            return g_variant_new_uint64(as_unsigned(lua_tointeger(L, idx)));
-        case 'u':  // Expecting uint32 (Color)
+            const lua_Integer value = lua_tointeger(L, idx);
+            if (value < 0) {
+                luaL_error(L, "Value %I must be non-negative for action \"%s\"", value, Action_toString(action));
+            }
+            switch (action) {
+                case Action::TOOL_PEN_SIZE:
+                case Action::TOOL_ERASER_SIZE:
+                case Action::TOOL_HIGHLIGHTER_SIZE:
+                case Action::TOOL_SIZE:
+                    if (value < TOOL_SIZE_VERY_FINE || value >= TOOL_SIZE_NONE) {
+                        luaL_error(L, "Invalid tool size %I for action \"%s\"", value, Action_toString(action));
+                    }
+                    break;
+                case Action::SELECT_TOOL:
+                    if (value < TOOL_NONE || value >= TOOL_END_ENTRY) {
+                        luaL_error(L, "Invalid tool type %I for action \"%s\"", value, Action_toString(action));
+                    }
+                    break;
+                case Action::TOOL_ERASER_TYPE:
+                    if (value < ERASER_TYPE_NONE || value > ERASER_TYPE_DELETE_STROKE) {
+                        luaL_error(L, "Invalid eraser type %I for action \"%s\"", value, Action_toString(action));
+                    }
+                    break;
+                case Action::TEXT_ALIGNMENT:
+                    if (value < TextAlignment::LEFT || value > TextAlignment::RIGHT) {
+                        luaL_error(L, "Invalid text alignment %I for action \"%s\"", value, Action_toString(action));
+                    }
+                    break;
+                case Action::ARRANGE_SELECTION_ORDER:
+                    if (value < static_cast<lua_Integer>(EditSelection::OrderChange::BringToFront) ||
+                        value > static_cast<lua_Integer>(EditSelection::OrderChange::SendToBack)) {
+                        luaL_error(L, "Invalid order change %I for action \"%s\"", value, Action_toString(action));
+                    }
+                    break;
+                default:
+                    break;
+            }
+            return g_variant_new_uint64(static_cast<guint64>(value));
+        }
+        case 'u': {  // Expecting uint32 (Color)
             if (!lua_isinteger(L, idx)) {
                 luaL_error(L, "Expected: uint32, provided: %s", luaTypeName);
             }
-            return g_variant_new_uint32(as_unsigned(lua_tointeger(L, idx)));
-        case 'd':  // Expecting double
+            const lua_Integer value = lua_tointeger(L, idx);
+            if (value < 0 || static_cast<uint64_t>(value) > std::numeric_limits<uint32_t>::max()) {
+                luaL_error(L, "Value %I out of range for uint32 in action \"%s\"", value, Action_toString(action));
+            }
+            return g_variant_new_uint32(static_cast<guint32>(value));
+        }
+        case 'd': {  // Expecting double
             if (!lua_isnumber(L, idx)) {
                 luaL_error(L, "Expected double, provided: %s", luaTypeName);
             }
-            return g_variant_new_double(lua_tonumber(L, idx));
+            const double value = lua_tonumber(L, idx);
+            if (!std::isfinite(value)) {
+                luaL_error(L, "Expected finite number for action \"%s\"", Action_toString(action));
+            }
+            if (action == Action::ZOOM && (value < DEFAULT_ZOOM_MIN || value > DEFAULT_ZOOM_MAX)) {
+                luaL_error(L, "Zoom value %f out of range [%f, %f]", value, static_cast<double>(DEFAULT_ZOOM_MIN),
+                           static_cast<double>(DEFAULT_ZOOM_MAX));
+            }
+            return g_variant_new_double(value);
+        }
         case 's':  // Expecting string
             if (!lua_isstring(L, idx)) {
                 luaL_error(L, "Expected string, provided: %s", luaTypeName);
             }
             return g_variant_new_string(lua_tostring(L, idx));
         default:
-            g_warning("Unhandled type: %s", typeString.c_str());
+            g_warning("Unhandled type: %.*s", static_cast<int>(typeString.length()), typeString.data());
             return nullptr;
     }
 }
 
-void lua_push_gvariant(lua_State* L, GVariant* state, const GVariantType* typeHint) {
-    std::string typeString =
-            std::string(g_variant_type_peek_string(typeHint), g_variant_type_get_string_length(typeHint));
-    if (typeString.length() > 1) {
-        g_warning("Unsupported type: %s", typeString.c_str());
+static void lua_push_gvariant(lua_State* L, GVariant* state, const GVariantType* typeHint) {
+    if (!state || !typeHint) {
+        lua_pushnil(L);
+        return;
+    }
+    std::string_view typeString(g_variant_type_peek_string(typeHint), g_variant_type_get_string_length(typeHint));
+    if (typeString.length() != 1) {
+        g_warning("Unsupported type: %.*s", static_cast<int>(typeString.length()), typeString.data());
         lua_pushnil(L);
         return;
     }
@@ -676,15 +765,16 @@ void lua_push_gvariant(lua_State* L, GVariant* state, const GVariantType* typeHi
             lua_pushstring(L, getGVariantValue<const char*>(state));
             break;
         default:
-            g_warning("Unhandled type: %s", typeString.c_str());
+            g_warning("Unhandled type: %.*s", static_cast<int>(typeString.length()), typeString.data());
             lua_pushnil(L);
     }
 }
 
 /***
  * Change the action's state, triggering callbacks. Actions with state from an enum
- * (like ToolType, ToolSize, EraserSize, OrderChange) should be accessed via the app.C
- * table of constants for consistency between different versions of Xournal++
+ * (like ToolType, ToolSize, EraserType, Alignment) should be accessed via the app.C
+ * table of constants for consistency between different versions of Xournal++.
+ * Raises an error if the action has no state or the provided value is out of range.
  * @param action Action
  * @param state any
  *
@@ -712,18 +802,25 @@ static int applib_changeActionState(lua_State* L) {
     GAction* gAction = G_ACTION(actionDB->getAction(action).get());
 
     auto* type = g_action_get_state_type(gAction);
-    GVariant* state = lua_to_gvariant(L, 2, type);
+    if (!type) {
+        return luaL_error(L, "Action \"%s\" has no state", actionStr);
+    }
+    GVariant* state = lua_to_gvariant(L, action, 2, type);
+    if (!state) {
+        return luaL_error(L, "Unsupported state type for action \"%s\"", actionStr);
+    }
 
     actionDB->fireChangeActionState(action, state);
     return 0;
 }
 
 /***
- * Get the action's state. For actions with state from an enum
- * (like ToolType, ToolSize, EraserSize, OrderChange) the return value should
+ * Get the action's state, or nil if the action has no state. For actions with state from an enum
+ * (like ToolType, ToolSize, EraserType, Alignment) the return value should
  * be compared to the app.C table of constants for consistency between different
  * versions of Xournal++
  * @param action Action
+ * @return any|nil
  *
  * Example 1: if app.getActionState("select-tool") == app.C.Tool_text then
  *               print("Currently the text tool is selected")
@@ -748,20 +845,25 @@ static int applib_getActionState(lua_State* L) {
     Control* control = plugin->getControl();
     auto* actionDB = control->getActionDatabase();
     GAction* gAction = G_ACTION(actionDB->getAction(action).get());
-    auto* state = g_action_get_state(gAction);
     auto* type = g_action_get_state_type(gAction);
-    lua_push_gvariant(L, state, type);
+    if (!type) {
+        lua_pushnil(L);
+        return 1;
+    }
+    xoj::util::GVariantSPtr state(g_action_get_state(gAction), xoj::util::adopt);
+    lua_push_gvariant(L, state.get(), type);
     return 1;
 }
 
 /***
- * Activate the action, triggering callbacks. Actions with state from an enum
- * (like ToolType, ToolSize, EraserSize, OrderChange) should be accessed via the app.C
- * table of constants for consistency between different versions of Xournal++
+ * Activate the action, triggering callbacks. Actions with state or parameter from an enum
+ * (like ToolType, ToolSize, EraserType, OrderChange, Alignment) should be accessed via the app.C
+ * table of constants for consistency between different versions of Xournal++.
+ * Raises an error if a required parameter is missing or out of range.
  * @param action Action
  * @param state nil | any
  *
- * Example 1: app.activateAction("arrange-selection-order", app.C.OrderChange.bringForward)
+ * Example 1: app.activateAction("arrange-selection-order", app.C.OrderChange_bringForward)
  * Example 2: app.activateAction("setsquare")
  * Example 3: app.activateAction("tool-fill")
  */
@@ -781,8 +883,11 @@ static int applib_activateAction(lua_State* L) {
     GAction* gAction = G_ACTION(actionDB->getAction(action).get());
 
     auto* type = g_action_get_parameter_type(gAction);
-    GVariant* state = lua_to_gvariant(L, 2, type);
-    if (state) {
+    if (type) {
+        GVariant* state = lua_to_gvariant(L, action, 2, type);
+        if (!state) {
+            return luaL_error(L, "Unsupported parameter type for action \"%s\"", actionStr);
+        }
         actionDB->fireActivateAction(action, state);
     } else {
         actionDB->fireActivateAction(action);
@@ -1430,7 +1535,8 @@ static int applib_addStrokes(lua_State* L) {
         // Check and make sure there's enough points (need at least 2)
         if (xStream.size() < 2) {
             g_warning("Stroke shorter than two points. Discarding. (Has %zu/2)", xStream.size());
-            return 1;
+            lua_pop(L, 1);  // cleanup stroke table
+            continue;
         }
         // Add points to the stroke. Include pressure, if it exists.
         if (pressureStream.size() > 0) {
@@ -1452,30 +1558,18 @@ static int applib_addStrokes(lua_State* L) {
         lua_pop(L, 1);  // cleanup stroke table
     }
 
+    // Stack is now the same as it was on entry to this function
+    lua_pop(L, 1);  // cleanup strokes table
+
     // stack now has following:
     //  1 = table arg
-    // -1 = strokes
 
     // Check how the user wants to handle undoing
     lua_getfield(L, 1, "allowUndoRedoAction");
     allowUndoRedoAction = luaL_optstring(L, -1, "grouped");
-    if (strcmp("grouped", allowUndoRedoAction) == 0) {
-        PageRef const& page = ctrl->getCurrentPage();
-        Layer* layer = page->getSelectedLayer();
-        UndoRedoHandler* undo = ctrl->getUndoRedoHandler();
-        undo->addUndoAction(std::make_unique<InsertsUndoAction>(page, layer, strokes));
-    } else if (strcmp("individual", allowUndoRedoAction) == 0) {
-        PageRef const& page = ctrl->getCurrentPage();
-        Layer* layer = page->getSelectedLayer();
-        UndoRedoHandler* undo = ctrl->getUndoRedoHandler();
-        for (const Element* element: strokes) {
-            undo->addUndoAction(std::make_unique<InsertUndoAction>(page, layer, element));
-        }
-    } else if (strcmp("none", allowUndoRedoAction) == 0)
-        g_warning("Not allowing undo/redo action.");
-    else {
-        return luaL_error(L, "Unrecognized undo/redo option: %s", allowUndoRedoAction);
-    }
+    lua_pop(L, 1);
+    handleUndoRedoActionHelper(L, ctrl, allowUndoRedoAction, strokes);
+
     refsHelper(L, strokes);
     return 1;
 }
@@ -1551,8 +1645,6 @@ static int applib_addTexts(lua_State* L) {
 
     size_t numTexts = lua_rawlen(L, -1);
     for (size_t a = 1; a <= numTexts; a++) {
-        auto text = std::make_unique<Text>();
-
         // Fetch table of X values from the Lua stack
         lua_pushinteger(L, as_signed(a));
         lua_gettable(L, -2);  // get current text
@@ -1594,19 +1686,14 @@ static int applib_addTexts(lua_State* L) {
         if (!lua_isstring(L, -8)) {
             return luaL_error(L, "Missing text!/'text' must be a string");
         }
-        std::string textContent = lua_tostring(L, -8);
-
-        XojFont font{};
-        font.setName(luaL_optstring(L, -6, default_font.getName().c_str()));
-        font.setSize(luaL_optnumber(L, -5, default_font.getSize()));
 
         Color textColor = default_color;
         if (lua_isinteger(L, -4)) {  // Check if the color was provided
             uint32_t color = static_cast<uint32_t>(as_unsigned(lua_tointeger(L, -4)));
             if (color > 0xffffff) {
-                std::stringstream msg;
-                msg << "Color 0x" << std::hex << color << " is no valid RGB color.";
-                return luaL_error(L, msg.str().c_str());  // luaL_error does not support %x for hex numbers
+                char msg[64];
+                std::snprintf(msg, sizeof(msg), "Color 0x%x is no valid RGB color.", color);
+                return luaL_error(L, "%s", msg);  // luaL_error does not support %x for hex numbers
             }
             textColor = Color(color | 0xff000000U);
         } else if (!lua_isnil(L, -4)) {
@@ -1619,13 +1706,21 @@ static int applib_addTexts(lua_State* L) {
         if (!lua_isnumber(L, -2)) {  // Check if y was provided
             return luaL_error(L, "Missing Y-Coordinate!/must be a number");
         }
+
+        const char* fontName = luaL_optstring(L, -6, default_font.getName().c_str());
+        const double fontSize = luaL_optnumber(L, -5, default_font.getSize());
         const double x = lua_tonumber(L, -3);
         const double y = lua_tonumber(L, -2);
         const double wrap = luaL_optnumber(L, -1, Text::NO_WRAP);
+        std::string textContent = lua_tostring(L, -8);
+
+        XojFont font{};
+        font.setName(fontName);
+        font.setSize(fontSize);
 
         lua_pop(L, 9);  // remove values read out from the text table + text-table itself
 
-        text = xoj::control::createTextElement(std::move(textContent), font, textColor, x, y, wrap);
+        auto text = xoj::control::createTextElement(std::move(textContent), font, textColor, x, y, wrap);
 
         // Finish building the Text and apply it to the layer.
         texts.push_back(text.get());
@@ -1704,7 +1799,7 @@ static int applib_addTexts(lua_State* L) {
  */
 static int applib_getTexts(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
-    std::string type = luaL_checkstring(L, 1);
+    const char* type = luaL_checkstring(L, 1);
     Control* control = plugin->getControl();
 
     // Discard any extra arguments passed in
@@ -1712,9 +1807,12 @@ static int applib_getTexts(lua_State* L) {
     luaL_checktype(L, 1, LUA_TSTRING);
 
     auto lock = std::shared_lock(*control->getDocument());
-    const auto& [err, elements] = getElementsFromHelper(control, type, ELEMENT_TEXT);
+    auto [err, elements] = getElementsFromHelper(control, type, ELEMENT_TEXT);
     if (err.has_value()) {
-        return luaLErrorAfterUnlock(L, lock, err.value());
+        lock.unlock();
+        pushLuaErrorMessage(L, err.value());
+        err.reset();
+        return lua_error(L);
     }
 
     lua_newtable(L);  // create table of the elements
@@ -1801,7 +1899,8 @@ static int applib_getTexts(lua_State* L) {
  * Parameters per link:
  *   - text string: displayed text (required)
  *   - url string: url this link refers to (required)
- *   - alignment integer: text alignment, use app.C.Alignment_* (default: app.C.Alignment_left = 0)
+ *   - alignment integer: text alignment, one of app.C.Alignment_* (default: app.C.Alignment_left = 0; raises an error
+ * if out of range)
  *   - font table {name string, size number} (default: currently configured font/size from the settings)
  *   - color integer: RGB hex code for the text-color (default: color of text tool)
  *   - x number: x-position of the box (upper left corner) (required)
@@ -1860,8 +1959,6 @@ static int applib_addLinks(lua_State* L) {
 
     size_t numLinks = lua_rawlen(L, -1);
     for (size_t a = 1; a <= numLinks; a++) {
-        auto link = std::make_unique<Link>();
-
         // Fetch table of X values from the Lua stack
         lua_pushinteger(L, as_signed(a));
         lua_gettable(L, -2);  // get current link
@@ -1905,31 +2002,32 @@ static int applib_addLinks(lua_State* L) {
         if (!lua_isstring(L, -9)) {
             return luaL_error(L, "Missing text!/'text' must be a string");
         }
-        link->setText(lua_tostring(L, -9));
 
         if (!lua_isstring(L, -8)) {
             return luaL_error(L, "Missing url!/'url' must be a string");
         }
-        link->setUrl(lua_tostring(L, -8));
 
-        link->setAlignment(static_cast<TextAlignment::Value>(luaL_optinteger(L, -7, TextAlignment::LEFT)));
+        lua_Integer alignment = TextAlignment::LEFT;
+        if (!lua_isnil(L, -7)) {
+            if (!lua_isinteger(L, -7)) {
+                return luaL_error(L, "'alignment' must be an integer or unset");
+            }
+            alignment = lua_tointeger(L, -7);
+            if (alignment < TextAlignment::LEFT || alignment > TextAlignment::RIGHT) {
+                return luaL_error(L, "Invalid alignment value: %I", alignment);
+            }
+        }
 
-        XojFont font{};
-        font.setName(luaL_optstring(L, -5, default_font.getName().c_str()));
-        font.setSize(luaL_optnumber(L, -4, default_font.getSize()));
-        link->setFont(font);
-
+        Color linkColor = default_color;
         if (lua_isinteger(L, -3)) {  // Check if the color was provided
             uint32_t color = static_cast<uint32_t>(as_unsigned(lua_tointeger(L, -3)));
             if (color > 0xffffff) {
-                std::stringstream msg;
-                msg << "Color 0x" << std::hex << color << " is no valid RGB color.";
-                return luaL_error(L, msg.str().c_str());  // luaL_error does not support %x for hex numbers
+                char msg[64];
+                std::snprintf(msg, sizeof(msg), "Color 0x%x is no valid RGB color.", color);
+                return luaL_error(L, "%s", msg);  // luaL_error does not support %x for hex numbers
             }
-            link->setColor(Color(color | 0xff000000U));
-        } else if (lua_isnil(L, -3)) {
-            link->setColor(default_color);
-        } else {
+            linkColor = Color(color | 0xff000000U);
+        } else if (!lua_isnil(L, -3)) {
             return luaL_error(L, "'color' must be an integer/hex-code or unset");
         }
 
@@ -1939,7 +2037,22 @@ static int applib_addLinks(lua_State* L) {
         if (!lua_isnumber(L, -1)) {  // Check if y was provided
             return luaL_error(L, "Missing Y-Coordinate!/must be a number");
         }
-        link->setTransformation(xoj::util::Matrix::TRANSLATION(lua_tonumber(L, -2), lua_tonumber(L, -1)));
+
+        const char* fontName = luaL_optstring(L, -5, default_font.getName().c_str());
+        const double fontSize = luaL_optnumber(L, -4, default_font.getSize());
+        const double x = lua_tonumber(L, -2);
+        const double y = lua_tonumber(L, -1);
+
+        auto link = std::make_unique<Link>();
+        link->setText(lua_tostring(L, -9));
+        link->setUrl(lua_tostring(L, -8));
+        link->setAlignment(static_cast<TextAlignment::Value>(alignment));
+        XojFont font{};
+        font.setName(fontName);
+        font.setSize(fontSize);
+        link->setFont(font);
+        link->setColor(linkColor);
+        link->setTransformation(xoj::util::Matrix::TRANSLATION(x, y));
 
         lua_pop(L, 10);  // remove values read out from the link table + link-table itself
 
@@ -2024,7 +2137,7 @@ static int applib_addLinks(lua_State* L) {
  */
 static int applib_getLinks(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
-    std::string type = luaL_checkstring(L, 1);
+    const char* type = luaL_checkstring(L, 1);
     Control* control = plugin->getControl();
 
     // Discard any extra arguments passed in
@@ -2032,9 +2145,12 @@ static int applib_getLinks(lua_State* L) {
     luaL_checktype(L, 1, LUA_TSTRING);
 
     auto lock = std::shared_lock(*control->getDocument());
-    const auto& [err, elements] = getElementsFromHelper(control, type, ELEMENT_LINK);
+    auto [err, elements] = getElementsFromHelper(control, type, ELEMENT_LINK);
     if (err.has_value()) {
-        return luaLErrorAfterUnlock(L, lock, err.value());
+        lock.unlock();
+        pushLuaErrorMessage(L, err.value());
+        err.reset();
+        return lua_error(L);
     }
 
     lua_newtable(L);  // create table of the elements
@@ -2168,7 +2284,7 @@ static int applib_getLinks(lua_State* L) {
  */
 static int applib_getStrokes(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
-    std::string type = luaL_checkstring(L, 1);
+    const char* type = luaL_checkstring(L, 1);
     Control* control = plugin->getControl();
 
     // Discard any extra arguments passed in
@@ -2176,9 +2292,12 @@ static int applib_getStrokes(lua_State* L) {
     luaL_checktype(L, 1, LUA_TSTRING);
 
     auto lock = std::shared_lock(*control->getDocument());
-    const auto& [err, elements] = getElementsFromHelper(control, type, ELEMENT_STROKE);
+    auto [err, elements] = getElementsFromHelper(control, type, ELEMENT_STROKE);
     if (err.has_value()) {
-        return luaLErrorAfterUnlock(L, lock, err.value());
+        lock.unlock();
+        pushLuaErrorMessage(L, err.value());
+        err.reset();
+        return lua_error(L);
     }
 
     lua_newtable(L);  // create table of the elements
@@ -2243,7 +2362,11 @@ static int applib_getStrokes(lua_State* L) {
         } else if (tool == StrokeTool::HIGHLIGHTER) {
             lua_pushstring(L, "highlighter");
         } else {
-            return luaLErrorAfterUnlock(L, lock, "Unknown StrokeTool::Value.");
+            elements.clear();
+            elements.shrink_to_fit();
+            lock.unlock();
+            pushLuaErrorMessage(L, "Unknown StrokeTool::Value.");
+            return lua_error(L);
         }
         lua_setfield(L, -2, "tool");  // add tool to stroke
 
@@ -2416,9 +2539,9 @@ static int applib_changeToolColor(lua_State* L) {
     if (lua_isinteger(L, -1)) {
         color = static_cast<uint32_t>(as_unsigned(lua_tointeger(L, -1)));
         if (color > 0xffffff) {
-            std::stringstream msg;
-            msg << "Color 0x" << std::hex << color << " is too large. Use 0xRRGGBB format.";
-            return luaL_error(L, msg.str().c_str());  // luaL_error does not support %x for hex numbers
+            char msg[80];
+            std::snprintf(msg, sizeof(msg), "Color 0x%x is too large. Use 0xRRGGBB format.", color);
+            return luaL_error(L, "%s", msg);  // luaL_error does not support %x for hex numbers
         }
     } else if (!lua_isnil(L, -1)) {
         return luaL_error(L, " "
@@ -2492,7 +2615,7 @@ static int applib_changeBackgroundPdfPageNr(lua_State* L) {
         XojPdfPageSPtr p = doc->getPdfPage(selected);
         page->setSize(p->getWidth(), p->getHeight());
     } else {
-        return luaL_error(L, "Pdf page number %d does not exist!", selected + 1);
+        return luaL_error(L, "Pdf page number %I does not exist!", static_cast<lua_Integer>(selected + 1));
     }
 
     return 0;
@@ -3083,15 +3206,23 @@ static int applib_getPageLabel(lua_State* L) {
     const Control* control = plugin->getControl();
     const XojPdfDocument& doc = control->getDocument()->getPdfDocument();
 
-    const size_t pagenr = static_cast<size_t>(luaL_checkinteger(L, 1)) - 1;
+    const lua_Integer pageArg = luaL_checkinteger(L, 1);
 
-    if (pagenr >= doc.getPageCount()) {
+    if (pageArg < 1 || static_cast<size_t>(pageArg - 1) >= doc.getPageCount()) {
         lua_pushnil(L);
-        lua_pushfstring(L, "page nr %zu is out of range", pagenr);
+        lua_pushfstring(L, "page nr %I is out of range", pageArg);
         return 2;
     }
 
-    std::string label = doc.getPage(pagenr)->getPageLabel();
+    const size_t pagenr = static_cast<size_t>(pageArg - 1);
+    XojPdfPageSPtr pdfPage = doc.getPage(pagenr);
+    if (!pdfPage) {
+        lua_pushnil(L);
+        lua_pushfstring(L, "page nr %I is out of range", pageArg);
+        return 2;
+    }
+
+    std::string label = pdfPage->getPageLabel();
     lua_pushlstring(L, label.c_str(), label.length());
     return 1;
 }
@@ -3196,7 +3327,7 @@ static int applib_setCurrentLayer(lua_State* L) {
     size_t layerId = as_unsigned(luaL_checkinteger(L, 1));
 
     if (layerId > layerCount) {
-        return luaL_error(L, "No layer with layer ID %d", layerId);
+        return luaL_error(L, "No layer with layer ID %I", static_cast<lua_Integer>(layerId));
     }
 
     bool update = false;
@@ -3336,9 +3467,11 @@ static int applib_setZoom(lua_State* L) {
 
 
 /**
- * Exports the current document as a pdf or as a svg or png image
+ * Exports the current document as a pdf or as a svg or png image.
+ * Raises an error if outputFile is missing or does not end in .pdf, .svg, or .png (case-insensitive).
  *
- * @param opts {outputFile:string, range:string, background:string, progressiveMode: boolean, backend: string}
+ * @param opts {outputFile:string, range:string, layerRange:string, background:string, progressiveMode:boolean,
+ * backend:string, pngDpi:integer, pngWidth:integer, pngHeight:integer}
  *
  * Example 1:
  * app.export({["outputFile"] = "Test.pdf", ["range"] = "2-5; 7", ["background"] = "none", ["progressiveMode"] = true})
@@ -3372,7 +3505,12 @@ static int applib_export(lua_State* L) {
     lua_getfield(L, 1, "progressiveMode");
     lua_getfield(L, 1, "pngDpi");
     lua_getfield(L, 1, "pngWidth");
-    lua_getfield(L, 1, "dpiHeight");
+    lua_getfield(L, 1, "pngHeight");
+    if (lua_isnil(L, -1)) {
+        // Backwards compatibility with the historical typo "dpiHeight".
+        lua_pop(L, 1);
+        lua_getfield(L, 1, "dpiHeight");
+    }
 
     // stack now has following:
     //    1 = param table
@@ -3384,7 +3522,7 @@ static int applib_export(lua_State* L) {
     //   -4 = progressiveMode
     //   -3 = pngDpi
     //   -2 = pngWidth
-    //   -1 = dpiHeight
+    //   -1 = pngHeight
 
     const char* outputFile = luaL_optstring(L, -8, nullptr);
     const char* range = luaL_optstring(L, -7, nullptr);
@@ -3416,17 +3554,32 @@ static int applib_export(lua_State* L) {
         return luaL_error(L, "Missing output file!");
     }
 
-    fs::path file = fs::path(outputFile);
-    auto extension = file.extension();
+    bool hasError = false;
+    {
+        fs::path file = fs::path(outputFile);
+        std::string extension = StringUtils::toLowerCase(file.extension().string());
+        std::string errMsg;
 
-    try {
-        if (extension == ".pdf") {
-            ExportHelper::exportPdf(doc, outputFile, range, layerRange, bgType, progressiveMode, backendType);
-        } else if (extension == ".svg" || extension == ".png") {
-            ExportHelper::exportImg(doc, outputFile, range, layerRange, pngDpi, pngWidth, pngHeight, bgType);
+        try {
+            if (extension == ".pdf") {
+                ExportHelper::exportPdf(doc, outputFile, range, layerRange, bgType, progressiveMode, backendType);
+            } else if (extension == ".svg" || extension == ".png") {
+                ExportHelper::exportImg(doc, outputFile, range, layerRange, pngDpi, pngWidth, pngHeight, bgType);
+            } else {
+                errMsg = "Unsupported output file extension '" + extension + "' (expected .pdf, .svg, or .png)";
+                hasError = true;
+            }
+        } catch (const std::exception& e) {
+            errMsg = std::string("Error exporting document: ") + e.what();
+            hasError = true;
         }
-    } catch (const std::exception& e) {
-        return luaL_error(L, "Error exporting document: %s", e.what());
+
+        if (hasError) {
+            pushLuaErrorMessage(L, errMsg);
+        }
+    }
+    if (hasError) {
+        return lua_error(L);
     }
 
     return 0;
@@ -3467,6 +3620,41 @@ static int applib_openFile(lua_State* L) {
     control->openFile(fs::path(filename), [](bool) {}, scrollToPage - 1, forceOpen);
     lua_pushboolean(L, true);  // Todo replace with callback
     return 1;
+}
+
+/*
+ * Validate raw image bytes with GdkPixbufLoader before constructing an Image so invalid or empty
+ * buffers are rejected cleanly without asserting in Image::setImage or leaving format == nullptr.
+ */
+static std::optional<std::string> validateImageData(const char* data, size_t dataLen) {
+    if (dataLen == 0) {
+        return "image data is empty";
+    }
+    xoj::util::GObjectSPtr<GdkPixbufLoader> loader(gdk_pixbuf_loader_new(), xoj::util::adopt);
+    GError* err = nullptr;
+    if (!gdk_pixbuf_loader_write(loader.get(), reinterpret_cast<const guchar*>(data), dataLen, &err)) {
+        std::string msg = err ? err->message : "invalid image data";
+        if (err) {
+            g_error_free(err);
+        }
+        gdk_pixbuf_loader_close(loader.get(), nullptr);
+        return msg;
+    }
+    if (!gdk_pixbuf_loader_close(loader.get(), &err)) {
+        std::string msg = err ? err->message : "invalid image data";
+        if (err) {
+            g_error_free(err);
+        }
+        return msg;
+    }
+    GdkPixbuf* pixbuf = gdk_pixbuf_loader_get_pixbuf(loader.get());
+    if (!gdk_pixbuf_loader_get_format(loader.get()) || !pixbuf) {
+        return "unrecognized image format";
+    }
+    if (gdk_pixbuf_get_width(pixbuf) <= 0 || gdk_pixbuf_get_height(pixbuf) <= 0) {
+        return "invalid image dimensions";
+    }
+    return std::nullopt;
 }
 
 /**
@@ -3625,11 +3813,28 @@ static int applib_addImages(lua_State* L) {
                 continue;
             }
         } else {  // data was provided instead
+            if (auto err = validateImageData(data, dataLen); err.has_value()) {
+                lua_pushfstring(L, "Error: creating the image from data failed: %s", err->c_str());  // soft error
+                lua_settable(L, -4);                                                                 // insert
+                continue;
+            }
             img = std::make_unique<Image>();
             img->setImage(std::string(data, dataLen));
+            if (auto err = img->renderBuffer(); err.has_value() || !img->getImageFormat()) {
+                lua_pushfstring(L, "Error: creating the image from data failed: %s",
+                                err.has_value() ? err->c_str() : "unrecognized image format");  // soft error
+                lua_settable(L, -4);                                                            // insert
+                continue;
+            }
         }
 
         auto [width, height] = img->getNaturalSize();
+        if (width <= 0 || height <= 0) {
+            lua_pushfstring(L, "Error: creating the image (%s) failed: invalid dimensions.",
+                            path ? path : "<data>");  // soft error
+            lua_settable(L, -4);                      // insert
+            continue;
+        }
 
         // apply width/height parameter
         if (maxWidthParam != -1 && maxHeightParam != -1) {
@@ -3670,17 +3875,17 @@ static int applib_addImages(lua_State* L) {
         // already sets width/height in the image
         ImageHandler::automaticScaling(*img, {x, y, width, height}, page);
 
-        // store the image to later build the undo/redo action chain
-        images.push_back(img.get());
-
-        auto ptr = static_cast<void*>(img.get());
+        auto* imgPtr = img.get();
         bool succ = ImageHandler::addImageToDocument(std::move(img), page, control, false);
         if (!succ) {
-            lua_pushfstring(L, "Error: Inserting the image (%s) failed.", path);  // soft error
+            lua_pushfstring(L, "Error: Inserting the image (%s) failed.", path ? path : "<data>");  // soft error
             lua_settable(L, -4);
+            continue;
         }
-        lua_pushlightuserdata(L, ptr);  // value
-        lua_settable(L, -4);            // insert
+        // Only record the image for undo after insertion succeeds so a failed insert cannot dangle.
+        images.push_back(imgPtr);
+        lua_pushlightuserdata(L, static_cast<void*>(imgPtr));  // value
+        lua_settable(L, -4);                                   // insert
     }
     // Check how the user wants to handle undoing
     lua_getfield(L, 1, "allowUndoRedoAction");
@@ -3730,16 +3935,19 @@ static int applib_addImages(lua_State* L) {
  */
 static int applib_getImages(lua_State* L) {
     Plugin* plugin = Plugin::getPluginFromLua(L);
-    std::string type = luaL_checkstring(L, 1);
+    const char* type = luaL_checkstring(L, 1);
     Control* control = plugin->getControl();
 
     // Discard any extra arguments passed in
     lua_settop(L, 1);
 
     auto lock = std::shared_lock(*control->getDocument());
-    const auto& [err, elements] = getElementsFromHelper(control, type, ELEMENT_IMAGE);
+    auto [err, elements] = getElementsFromHelper(control, type, ELEMENT_IMAGE);
     if (err.has_value()) {
-        return luaLErrorAfterUnlock(L, lock, err.value());
+        lock.unlock();
+        pushLuaErrorMessage(L, err.value());
+        err.reset();
+        return lua_error(L);
     }
 
     lua_newtable(L);  // create table of all images
@@ -3774,7 +3982,12 @@ static int applib_getImages(lua_State* L) {
         lua_setfield(L, -2, "data");
 
         // format: string
-        lua_pushstring(L, gdk_pixbuf_format_get_name(im->getImageFormat()));
+        if (GdkPixbufFormat* format = im->getImageFormat()) {
+            auto formatName = xoj::util::OwnedCString::assumeOwnership(gdk_pixbuf_format_get_name(format));
+            lua_pushstring(L, formatName.get());
+        } else {
+            lua_pushnil(L);
+        }
         lua_setfield(L, -2, "format");
 
         auto imageSize = im->getNaturalSize();
@@ -3858,6 +4071,8 @@ static int applib_clearSelection(lua_State* L) {
 /**
  * Adds those elements from the current layer to the current selection,
  * whose addresses are in refs. If there is no selection create one.
+ * If an existing selection belongs to another page or layer, it is cleared first.
+ * Does nothing if none of the references match an element on the current layer.
  *
  * @param refs lightuserdata[] references to elements from the current layer
  *
@@ -3868,34 +4083,48 @@ static int applib_clearSelection(lua_State* L) {
  *
  */
 static int applib_addToSelection(lua_State* L) {
+    lua_settop(L, 1);
+    luaL_checktype(L, 1, LUA_TTABLE);
+
     Plugin* plugin = Plugin::getPluginFromLua(L);
     Control* control = plugin->getControl();
+    if (!control->getCurrentPage()) {
+        return luaL_error(L, "No page!");
+    }
     PageRef page = control->getCurrentPage();
     XournalView* xournal = control->getWindow()->getXournal();
     EditSelection* sel = xournal->getSelection();
     XojPageView* view = xournal->getViewFor(control->getCurrentPageNo());
 
     std::unordered_set<void*> refs;
-    // stack now contains: -1 => table
     lua_pushnil(L);
-    // stack now contains: -1 => nil; -2 => table
-    while (lua_next(L, -2)) {
-        // stack now contains: -1 => value; -2 => key; -3 => table
+    while (lua_next(L, 1) != 0) {
         void* ref = lua_touserdata(L, -1);
-        refs.emplace(ref);
+        if (ref != nullptr) {
+            refs.emplace(ref);
+        }
         lua_pop(L, 1);
-        // stack now contains: -1 => key; -2 => table
     }
-    // stack now contains: -1 => table
     lua_pop(L, 1);  // Stack is now the same as it was on entry to this function
 
+    Layer* currentLayer = page->getSelectedLayer();
     InsertionOrderRef insertionOrder;
     insertionOrder.reserve(refs.size());
     Element::Index n = 0;
-    for (auto&& e: page->getSelectedLayer()->getElementsView()) {
+    for (auto&& e: currentLayer->getElementsView()) {
         if (refs.count(const_cast<void*>(static_cast<const void*>(e)))) {
-            insertionOrder.emplace_back(e, n++);
+            insertionOrder.emplace_back(e, n);
         }
+        ++n;
+    }
+
+    if (insertionOrder.empty()) {
+        return 0;
+    }
+
+    if (sel && (sel->getSourcePage() != page || sel->getSourceLayer() != currentLayer || sel->getView() != view)) {
+        xournal->clearSelection();
+        sel = nullptr;
     }
 
     auto newSel = sel ? SelectionFactory::addElementsFromActiveLayer(control, sel, insertionOrder) :
