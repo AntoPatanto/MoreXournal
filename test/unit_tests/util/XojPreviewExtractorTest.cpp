@@ -38,6 +38,21 @@ TEST(UtilXojPreviewExtractor, testNonExistingFile) {
     EXPECT_EQ(PREVIEW_RESULT_COULD_NOT_OPEN_FILE, result);
 }
 
+TEST(UtilXojPreviewExtractor, testHugePngIsRefused) {
+    auto extract = [](const string& width, const string& height) {
+        const string png = string("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16) + width + height + string("\x08\x06\0\0\0", 5);
+        gchar* base64 = g_base64_encode(reinterpret_cast<const guchar*>(png.data()), png.size());
+        string xml = string("<xournal><preview>") + base64 + "</preview>";
+        g_free(base64);
+        return XojPreviewExtractor{}.readPreview(xml.data(), static_cast<int>(xml.size()));
+    };
+    const string normal("\0\0\0\x80", 4);
+    const string huge("\0\0\x75\x30", 4);  // 30000
+    EXPECT_EQ(PREVIEW_RESULT_IMAGE_READ, extract(normal, normal));
+    EXPECT_EQ(PREVIEW_RESULT_ERROR_READING_PREVIEW, extract(huge, normal));
+    EXPECT_EQ(PREVIEW_RESULT_ERROR_READING_PREVIEW, extract(normal, huge));
+}
+
 TEST(UtilXojPreviewExtractor, testExtensionCheck) {
     XojPreviewExtractor extractor;
     PreviewExtractResult result = extractor.readFile(GET_TESTFILE(u8"test.xoi"));
