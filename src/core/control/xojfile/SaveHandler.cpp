@@ -65,7 +65,7 @@ void SaveHandler::prepareSave(const Document* doc, const fs::path& target, const
         // cleanup old data
         backgroundImages.clear();
     }
-    savedBackgroundImageIds.clear();
+    attachedImageNames.clear();
 
     this->firstPdfPageVisited = false;
     this->attachBgId = 1;
@@ -378,26 +378,19 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
 
         const auto& bgImg = p->getBackgroundImage();
         const GdkPixbuf* pixbuf = bgImg.getPixbuf();
-        int cloneId = bgImg.getCloneId();
-        if (cloneId == -1 && pixbuf) {
-            if (auto it = savedBackgroundImageIds.find(pixbuf); it != savedBackgroundImageIds.end()) {
-                cloneId = it->second;
+        if (bgImg.isAttached() && pixbuf) {
+            // Pages with the same image repeat the file name. Don't use Domain::CLONE: MoreXournal up to 0.2.1 and many
+            // versions of Xournal++ show such pages without background.
+            auto [it, isNew] = attachedImageNames.try_emplace(pixbuf);
+            if (isNew) {
+                it->second = xoj::util::OwnedCString::assumeOwnership(
+                                     g_strdup_printf(ATTACHED_IMAGE_NAME, this->attachBgId++))
+                                     .get();
+                // Store the changed info to update the document in updateDocumentInfo()
+                backgroundImages.emplace_back(ImageInfo{bgImg, fs::path(it->second), id});
             }
-        }
-        if (cloneId != -1) {
-            background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::CLONE]);
-            char* filename = g_strdup_printf("%i", cloneId);
-            background->setAttrib(xoj::xml_attrs::FILENAME_STR, filename);
-            g_free(filename);
-        } else if (bgImg.isAttached() && pixbuf) {
-            char* filename = g_strdup_printf(ATTACHED_IMAGE_NAME, this->attachBgId++);
             background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ATTACH]);
-            background->setAttrib(xoj::xml_attrs::FILENAME_STR, filename);
-
-            // Store the changed info to update the document in updateDocumentInfo()
-            savedBackgroundImageIds.emplace(pixbuf, id);
-            backgroundImages.emplace_back(ImageInfo{bgImg, fs::path(filename), id});
-            g_free(filename);
+            background->setAttrib(xoj::xml_attrs::FILENAME_STR, it->second);
         } else {
             // "absolute" just means path. For backward compatibility, it is hard to change the word
             background->setAttrib(xoj::xml_attrs::DOMAIN_STR, Domain::NAMES[Domain::ABSOLUTE]);
@@ -406,9 +399,6 @@ void SaveHandler::visitPage(XmlNode* root, ConstPageRef p, const Document* doc, 
             background->setAttrib(xoj::xml_attrs::FILENAME_STR, normalizedPath.c_str());
 
             // Store the changed info to update the document in updateDocumentInfo()
-            if (pixbuf) {
-                savedBackgroundImageIds.emplace(pixbuf, id);
-            }
             backgroundImages.emplace_back(ImageInfo{bgImg, std::nullopt, id});
         }
     } else {

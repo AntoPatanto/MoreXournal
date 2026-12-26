@@ -119,5 +119,6 @@ protected:
         int newId;
     };
     std::vector<ImageInfo> backgroundImages{};
-    std::unordered_map<const GdkPixbuf*, int> savedBackgroundImageIds{};
+    /// The names of the attached images, for the pages that share one
+    std::unordered_map<const GdkPixbuf*, std::string> attachedImageNames{};
 };

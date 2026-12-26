@@ -22,6 +22,7 @@
 #include <zip.h>  // for zip_t
 
 #include "control/xojfile/DocumentBuilderInterface.h"  // for DocumentBuilderInterface
+#include "model/BackgroundImage.h"                     // for BackgroundImage
 #include "model/Document.h"                            // for Document
 #include "model/DocumentHandler.h"                     // for DocumentHandler
 #include "model/PageRef.h"                             // for PageRef
@@ -202,6 +203,8 @@ private:
 
     std::vector<PageRef> pages;
     std::unordered_map<fs::path, fs::path> audioFiles;
+    /// By file name, because several pages may have the same image
+    std::unordered_map<fs::path, BackgroundImage> attachedBackgrounds;
 
     PageRef page;
     std::unique_ptr<Layer> layer;

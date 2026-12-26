@@ -1341,7 +1341,7 @@ TEST(ControlLoadHandler, testClonedBackgroundImagesLoadAndDeduplicateOnSave) {
     EXPECT_EQ(doc->getPage(0)->getBackgroundImage().getPixbuf(), doc->getPage(1)->getBackgroundImage().getPixbuf());
     EXPECT_EQ(doc->getPage(0)->getBackgroundImage().getPixbuf(), doc->getPage(2)->getBackgroundImage().getPixbuf());
 
-    // Saving must emit only one bg_1.png and clone references for pages 1 and 2 (FILES-23).
+    // Saving must emit only one bg_1.png (FILES-23). All pages name it, because many versions cannot read clones.
     const fs::path outXopp = srcDir / "resaved.xopp";
     SaveHandler saver;
     saver.prepareSave(doc.get(), outXopp);
@@ -1351,6 +1351,14 @@ TEST(ControlLoadHandler, testClonedBackgroundImagesLoadAndDeduplicateOnSave) {
     EXPECT_TRUE(fs::exists(srcDir / "resaved.xopp.bg_1.png"));
     EXPECT_FALSE(fs::exists(srcDir / "resaved.xopp.bg_2.png"));
     EXPECT_FALSE(fs::exists(srcDir / "resaved.xopp.bg_3.png"));
+    const std::string savedXml = readGzXml(outXopp);
+    EXPECT_EQ(savedXml.find("domain=\"clone\""), std::string::npos);
+    size_t references = 0;
+    for (size_t pos = 0; (pos = savedXml.find("domain=\"attach\" filename=\"bg_1.png\"", pos)) != std::string::npos;
+         ++pos) {
+        ++references;
+    }
+    EXPECT_EQ(references, 3U);
 
     std::vector<std::string> reloadErrors;
     auto reloaded = LoadHandler(&reloadErrors).loadDocument(outXopp);
