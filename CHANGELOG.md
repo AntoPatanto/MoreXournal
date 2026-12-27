@@ -27,6 +27,7 @@
 * Sidebar page previews kept showing the old PDF after undoing or redoing "Replace missing PDF" (#57)
 * Cached PDF pages used four times as much memory as needed on HiDPI screens (#57)
 * Closing a window leaked its canvas widget, and background rendering and export progress updates had thread data races (#57)
+* Undoing or redoing a background or page size change across all pages of a long annotated PDF was slow because the PDF page index and bookmarks were rebuilt once per page (#58)
 
 #### Selecting and moving
 

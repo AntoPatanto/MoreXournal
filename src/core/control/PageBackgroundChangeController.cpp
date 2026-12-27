@@ -21,7 +21,6 @@
 #include "model/PageType.h"                              // for PageType
 #include "model/XojPage.h"                               // for XojPage
 #include "pdf/base/XojPdfPage.h"                         // for XojPdfPageSPtr
-#include "undo/GroupUndoAction.h"                        // for GroupUndoAction
 #include "undo/MissingPdfUndoAction.h"                   // for MissingPdfUn...
 #include "undo/PageBackgroundChangedUndoAction.h"        // for PageBackgrou...
 #include "undo/UndoAction.h"                             // for UndoAction
@@ -46,7 +45,7 @@ void PageBackgroundChangeController::applyBackgroundToAllPages(const PageType& p
     control->clearSelectionEndText();
 
     auto apply = [pt, this](CommitParameter param = std::nullopt) {
-        auto groupUndoAction = std::make_unique<GroupUndoAction>();
+        auto groupUndoAction = std::make_unique<PageBackgroundsChangedUndoAction>();
 
         Document* doc = control->getDocument();
         doc->lock();
@@ -85,7 +84,7 @@ void PageBackgroundChangeController::applyPageSizeToAllPages(const PaperSize& pa
 
     Document* doc = control->getDocument();
 
-    auto groupUndoAction = std::make_unique<GroupUndoAction>();
+    auto groupUndoAction = std::make_unique<PageBackgroundsChangedUndoAction>();
 
     for (size_t p = 0; p < doc->getPageCount(); p++) {
         auto undoAction = commitPageSizeChange(p, paperSize);

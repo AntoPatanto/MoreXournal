@@ -19,7 +19,8 @@
 #include "util/Color.h"             // for Color
 #include "util/Util.h"              // for npos
 
-#include "UndoAction.h"  // for UndoAction
+#include "GroupUndoAction.h"  // for GroupUndoAction
+#include "UndoAction.h"       // for UndoAction
 
 class Control;
 
@@ -50,4 +51,11 @@ private:
     double newW = 0;
     double newH = 0;
     Color newColor{};
+};
+
+/// The background changes of several pages, undone in one step
+class PageBackgroundsChangedUndoAction: public GroupUndoAction {
+public:
+    bool undo(Control* control) override;
+    bool redo(Control* control) override;
 };
