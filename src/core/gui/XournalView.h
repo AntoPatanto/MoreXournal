@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <atomic>  // for atomic
 #include <cstddef>  // for size_t
 #include <limits>   // for numeric_limits
 #include <memory>   // for shared_ptr, unique_ptr
@@ -120,6 +121,7 @@ public:
 
     Control* getControl() const;
     double getZoom() const;
+    /// Can be called from any thread
     int getDpiScaleFactor() const;
     Document* getDocument() const;
     /// Can be called from any thread. A job using the cache must keep the pointer: the cache may be replaced meanwhile.
@@ -200,6 +202,9 @@ private:
     ScrollHandling* scrollHandling = nullptr;
 
     GtkWidget* widget = nullptr;
+
+    /// Of the widget. Kept up to date by the UI thread, as the jobs must not call GTK from their thread.
+    std::atomic<int> dpiScaleFactor = 1;
 
     std::vector<std::unique_ptr<XojPageView>> viewPages;
 

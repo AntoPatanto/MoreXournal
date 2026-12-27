@@ -121,6 +121,22 @@ public:
     /// background type or the pdf page number of a page of the document.
     void updateIndexPageNumbers();
 
+    /**
+     * While it exists, updateIndexPageNumbers() waits, and the index is refreshed once at the end if needed. For
+     * background changes of many pages, as each refresh goes through all the pages and bookmarks. Don't add or delete
+     * pages meanwhile. Create and destroy it with the document unlocked.
+     */
+    class IndexUpdateDelay {
+    public:
+        explicit IndexUpdateDelay(Document& doc);
+        ~IndexUpdateDelay();
+        IndexUpdateDelay(const IndexUpdateDelay&) = delete;
+        IndexUpdateDelay& operator=(const IndexUpdateDelay&) = delete;
+
+    private:
+        Document& doc;
+    };
+
     bool isAttachPdf() const;
 
     xoj::util::CairoSurfaceSPtr getPreview() const;
@@ -180,6 +196,9 @@ private:
      * The cached page index
      */
     std::unique_ptr<PageIndex> pageIndex;
+
+    unsigned int indexUpdateDelays = 0;  ///< Number of IndexUpdateDelay%s, protected by the document lock
+    bool indexUpdatePending = false;
 
     /**
      * Creates an index from pdf page number to document page number

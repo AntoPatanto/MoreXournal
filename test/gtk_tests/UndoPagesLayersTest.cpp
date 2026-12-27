@@ -44,6 +44,7 @@
 #include "gui/sidebar/previews/page/SidebarPreviewPages.h"
 #include "model/Document.h"
 #include "model/Layer.h"
+#include "model/LinkDestination.h"
 #include "model/Point.h"
 #include "model/Stroke.h"
 #include "model/Text.h"
@@ -57,6 +58,10 @@
 
 #include "config-test.h"
 #include "filesystem.h"
+
+#ifdef GDK_WINDOWING_X11
+#include <gdk/gdkx.h>  // last, as the macros of X11 break other headers
+#endif
 
 namespace {
 
@@ -650,6 +655,77 @@ TEST_F(UndoPagesLayers, pdfPageIndexFollowsTheBackgrounds) {
     fire(Action::REDO);
     EXPECT_EQ(doc()->findPdfPage(0), npos);
 }
+
+TEST_F(UndoPagesLayers, undoingABackgroundOfAllPagesRefreshesTheBookmarksOnce) {
+    constexpr int PAGES = 5;
+    const fs::path pdf = profile.dir / "bookmarks.pdf";
+    cairo_surface_t* surface = cairo_pdf_surface_create(Util::toGFilename(pdf).c_str(), 200, 300);
+    cairo_t* cr = cairo_create(surface);
+    for (int i = 1; i <= PAGES; i++) {
+        cairo_pdf_surface_add_outline(surface, CAIRO_PDF_OUTLINE_ROOT, "Bookmark",
+                                      ("page=" + std::to_string(i)).c_str(), CAIRO_PDF_OUTLINE_FLAG_OPEN);
+        cairo_show_page(cr);
+    }
+    cairo_destroy(cr);
+    cairo_surface_destroy(surface);
+    ASSERT_TRUE(doc()->readPdf(pdf, false, false));
+    page()->setBackgroundPdfPageNr(0);
+    for (size_t i = 1; i < PAGES; i++) {
+        auto page = std::make_shared<XojPage>(200, 300);
+        page->setBackgroundPdfPageNr(i);
+        control->insertPage(page, i);
+    }
+
+    GtkTreeModel* bookmarks = doc()->getContentsModel();
+    ASSERT_NE(bookmarks, nullptr);
+    ASSERT_EQ(gtk_tree_model_iter_n_children(bookmarks, nullptr), PAGES);
+    int refreshed = 0;
+    const auto handler =
+            g_signal_connect_swapped(bookmarks, "row-changed", G_CALLBACK(+[](int* n) { ++*n; }), &refreshed);
+    auto expectIndex = [&](bool pdfPages) {
+        for (int i = 0; i < PAGES; i++) {
+            EXPECT_EQ(doc()->findPdfPage(static_cast<size_t>(i)), pdfPages ? static_cast<size_t>(i) : npos);
+            GtkTreeIter iter;
+            ASSERT_TRUE(gtk_tree_model_iter_nth_child(bookmarks, &iter, nullptr, i));
+            gchar* label = nullptr;
+            gtk_tree_model_get(bookmarks, &iter, DOCUMENT_LINKS_COLUMN_PAGE_NUMBER, &label, -1);
+            EXPECT_EQ(label ? std::string(label) : "", pdfPages ? std::to_string(i + 1) : "");
+            g_free(label);
+        }
+    };
+    expectIndex(true);
+
+    control->getPageBackgroundChangeController()->applyBackgroundToAllPages(PageType(PageTypeFormat::Plain));
+    EXPECT_EQ(refreshed, PAGES);
+    expectIndex(false);
+
+    refreshed = 0;
+    fire(Action::UNDO);
+    EXPECT_EQ(refreshed, PAGES);
+    expectIndex(true);
+
+    refreshed = 0;
+    fire(Action::REDO);
+    EXPECT_EQ(refreshed, PAGES);
+    expectIndex(false);
+
+    g_signal_handler_disconnect(bookmarks, handler);
+}
+
+#ifdef GDK_WINDOWING_X11
+TEST_F(UndoPagesLayers, theCanvasFollowsTheScaleOfTheScreen) {
+    GdkDisplay* display = gdk_display_get_default();
+    if (!GDK_IS_X11_DISPLAY(display)) {
+        GTEST_SKIP() << "The scale can only be set on X11";
+    }
+    for (int scale: {2, 1}) {
+        gdk_x11_display_set_window_scale(display, scale);
+        pump();
+        EXPECT_EQ(gtk_widget_get_scale_factor(view()->getWidget()), scale);
+        EXPECT_EQ(view()->getDpiScaleFactor(), scale);
+    }
+}
+#endif
 
 TEST_F(UndoPagesLayers, openingAnImageLaysOutItsSize) {
     const fs::path png = profile.dir / "large.png";

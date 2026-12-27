@@ -7,6 +7,7 @@
 #include <iomanip>
 #include <locale>
 #include <memory>
+#include <mutex>  // for lock_guard
 #include <sstream>
 #include <string>  // for string
 #include <string_view>
@@ -362,9 +363,26 @@ auto Document::fillPageLabels(GtkTreeModel* treeModel, GtkTreePath* path, GtkTre
 }
 
 void Document::updateIndexPageNumbers() {
+    if (this->indexUpdateDelays > 0) {
+        this->indexUpdatePending = true;
+        return;
+    }
+    this->indexUpdatePending = false;
     indexPdfPages();
     if (this->contentsModel) {
         gtk_tree_model_foreach(this->contentsModel.get(), xoj::util::wrap_v<fillPageLabels>, this);
+    }
+}
+
+Document::IndexUpdateDelay::IndexUpdateDelay(Document& doc): doc(doc) {
+    std::lock_guard lock(doc);
+    doc.indexUpdateDelays++;
+}
+
+Document::IndexUpdateDelay::~IndexUpdateDelay() {
+    std::lock_guard lock(doc);
+    if (--doc.indexUpdateDelays == 0 && doc.indexUpdatePending) {
+        doc.updateIndexPageNumbers();
     }
 }
 

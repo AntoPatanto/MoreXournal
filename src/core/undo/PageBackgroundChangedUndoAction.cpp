@@ -105,3 +105,13 @@ auto PageBackgroundChangedUndoAction::redo(Control* control) -> bool {
 }
 
 auto PageBackgroundChangedUndoAction::getText() -> std::string { return _("Page background changed"); }
+
+auto PageBackgroundsChangedUndoAction::undo(Control* control) -> bool {
+    const Document::IndexUpdateDelay delay(*control->getDocument());
+    return GroupUndoAction::undo(control);
+}
+
+auto PageBackgroundsChangedUndoAction::redo(Control* control) -> bool {
+    const Document::IndexUpdateDelay delay(*control->getDocument());
+    return GroupUndoAction::redo(control);
+}
