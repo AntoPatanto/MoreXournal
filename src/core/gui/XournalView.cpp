@@ -86,6 +86,11 @@ XournalView::XournalView(GtkWidget* parent, Control* control, ScrollHandling* sc
     gtk_container_add(GTK_CONTAINER(parent), this->widget);
     gtk_widget_show(this->widget);
 
+    this->dpiScaleFactor = gtk_widget_get_scale_factor(this->widget);
+    g_signal_connect(this->widget, "notify::scale-factor", G_CALLBACK(+[](GtkWidget* widget, GParamSpec*, gpointer d) {
+                         static_cast<XournalView*>(d)->dpiScaleFactor = gtk_widget_get_scale_factor(widget);
+                     }),
+                     this);
 
     g_signal_connect(getWidget(), "realize", G_CALLBACK(+[](GtkWidget* widget, gpointer) {
                          // Disable event compression
@@ -710,7 +715,7 @@ void XournalView::pageInserted(size_t page) {
 
 auto XournalView::getZoom() const -> double { return control->getZoomControl()->getZoom(); }
 
-auto XournalView::getDpiScaleFactor() const -> int { return gtk_widget_get_scale_factor(widget); }
+auto XournalView::getDpiScaleFactor() const -> int { return this->dpiScaleFactor; }
 
 void XournalView::clearSelection() {
     if (MainWindow* win = control->getWindow()) {
